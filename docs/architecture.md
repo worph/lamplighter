@@ -92,9 +92,10 @@ These are the rules the design is built around. Code that breaks one is a bug ev
 8. **Attention is a budget.** The scheduler may not open a PR, push a branch or raise an item past
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject
-   a proposal that has not left Lamplighter (saying no changes no repository). It cannot approve,
-   merge, push or delete, and it never acts on a forge, so a delivered proposal is rejected only by
-   a person in Activity, or the chat with a typed confirmation.
+   a proposal that has not been delivered (waiting on CI, ready or held). It cannot approve,
+   merge, push or delete, and it never acts on a forge: a branch pushed only for CI is left on the
+   forge, and a delivered proposal is rejected only by a person in Activity, or the chat with a
+   typed confirmation.
 10. **Diagnosable with every port broken.** No forge, no inference, no network: the app still boots,
     serves its UI, and says what is wrong.
 11. **Who raises does not admit.** A producer records findings and never decides whether

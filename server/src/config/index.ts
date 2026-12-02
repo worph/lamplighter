@@ -129,7 +129,7 @@ schedule:
   slots: 2                   # concurrent agent sessions
   sessions_per_hour: 2       # agent sessions per rolling hour across the fleet; detector-only rounds are free
   deliveries_per_hour: 2     # branches / PRs / pushes per rolling hour across the fleet
-  open_items_per_repo: 5     # attention cap: no new proposal while a repo has this many open items
+  open_items_per_repo: 5     # attention cap: no new proposal while a repo has this many open items waiting on a person (records and reports do not count)
 
 sandbox:                     # a credential-free container per session, to run tests, package managers and scanners
   enabled: __SANDBOX_ENABLED__
