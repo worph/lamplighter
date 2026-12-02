@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ago, api, type ProposalRow } from '../api'
+import { ago, api, type CiGate, type ProposalRow } from '../api'
 import { Badge, Button, Card, ErrorNote, Markdown, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export function Diff({ patch }: { patch: string }) {
@@ -63,7 +63,7 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
         {p.state === 'submitted' && p.delivery !== 'pr' && <Confirmed label="Merge (fast-forward)" word={p.id} onConfirm={() => merge.mutate()} busy={busy} />}
         {p.state === 'submitted' && ref.url && <a className="text-sm underline" href={ref.url} target="_blank" rel="noreferrer">Open PR #{ref.number} ↗</a>}
         {p.state === 'landed' && p.delivery === 'push' && <Confirmed label="Revert" variant="danger" word={p.id} onConfirm={() => revert.mutate()} busy={busy || blocked} />}
-        {['ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{p.state === 'submitted' ? 'Close' : 'Reject'}…</Button>}
+        {['ci', 'ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{p.state === 'submitted' ? 'Close' : 'Reject'}…</Button>}
       </div>
       {rejecting && (
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); reject.mutate(); setRejecting(false) }}>
@@ -77,10 +77,40 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
   )
 }
 
+const CI_TITLE: Record<CiGate['state'], string> = {
+  pending: 'CI — waiting',
+  success: 'CI ✓ passed',
+  failure: 'CI ✗ failed',
+  none: 'CI — none on the branch',
+  timeout: 'CI — timed out',
+  error: 'CI — could not run or be read',
+}
+
+function CiCard({ ci }: { ci: CiGate }) {
+  return (
+    <Card title={CI_TITLE[ci.state]}>
+      <p className="text-xs text-stone-500 mb-2">
+        The repository’s own CI on <Sha sha={ci.sha} />, started {ago(ci.started_at)}{ci.checked_at ? `, last read ${ago(ci.checked_at)}` : ''}.
+      </p>
+      {ci.detail && <p className="text-sm text-stone-600 dark:text-stone-400 mb-2">{ci.detail}</p>}
+      <ul className="space-y-1 text-sm">
+        {ci.checks.map((c) => (
+          <li key={c.name} className="flex items-center gap-2">
+            <Badge tone={stateTone(c.state)}>{c.state}</Badge>
+            {c.url ? <a className="underline" href={c.url} target="_blank" rel="noreferrer">{c.name} ↗</a> : c.name}
+            {ci.base_failing?.includes(c.name) && <span className="text-xs text-stone-500">fails on the base too</span>}
+          </li>
+        ))}
+        {!ci.checks.length && <li className="text-stone-500">Nothing reported yet.</li>}
+      </ul>
+    </Card>
+  )
+}
+
 export default function Proposal() {
   const id = useParams().id!
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['proposal', id], queryFn: () => api.proposal(id), refetchInterval: (d) => (['drafting', 'validating'].includes(d.state.data?.state ?? '') ? 4000 : false) })
+  const q = useQuery({ queryKey: ['proposal', id], queryFn: () => api.proposal(id), refetchInterval: (d) => (['drafting', 'validating', 'ci'].includes(d.state.data?.state ?? '') ? 4000 : false) })
   const p = q.data
   if (q.error) return <ErrorNote error={q.error} />
   if (!p) return <p className="text-sm text-stone-500">Loading…</p>
@@ -121,6 +151,7 @@ export default function Proposal() {
           ) : <p className="text-sm text-stone-500">{p.state === 'drafting' ? 'The fix is being written.' : 'Not validated yet.'}</p>}
         </Card>
       </div>
+      {p.ci && <CiCard ci={p.ci} />}
       {lines.length > 1 && <Card title="Description (from the fixing session)"><Markdown text={lines.slice(1).join('\n')} /></Card>}
       {p.patch && <Card title="Patch"><Diff patch={p.patch} /></Card>}
     </div>

@@ -43,9 +43,9 @@ export function severityTone(s: string) {
 }
 
 export function stateTone(s: string): 'stone' | 'amber' | 'red' | 'green' | 'blue' | 'violet' {
-  if (['open', 'admitted', 'running', 'validating', 'drafting', 'queued'].includes(s)) return 'amber'
-  if (['failed', 'blocked', 'stale'].includes(s)) return 'red'
-  if (['fixed', 'landed', 'done', 'ready', 'merged'].includes(s)) return 'green'
+  if (['open', 'admitted', 'running', 'validating', 'drafting', 'queued', 'ci', 'pending'].includes(s)) return 'amber'
+  if (['failed', 'blocked', 'stale', 'failure'].includes(s)) return 'red'
+  if (['fixed', 'landed', 'done', 'ready', 'merged', 'success'].includes(s)) return 'green'
   if (['proposed', 'submitted', 'held'].includes(s)) return 'blue'
   if (['dismissed', 'declined', 'rejected', 'reverted'].includes(s)) return 'violet'
   return 'stone'

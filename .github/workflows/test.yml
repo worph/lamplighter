@@ -1,0 +1,40 @@
+name: Test
+
+# Typecheck and tests on every branch but main (docker-publish.yml runs the same gate there before it builds the image),
+# and on pull requests. This is also what Lamplighter's own CI gate waits for: it pushes `lamplighter/<check>/…` and
+# reads this run's result before a proposal for this repository is ready.
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test

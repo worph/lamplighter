@@ -57,7 +57,7 @@ describe('auto-submit', () => {
     expect(app.checks.get('docs')!.defaults.auto_submit).toBe(true)
     await afterReady(app, 'p1')
     expect(getProposal(db, 'p1')!.state).toBe('ready')
-    expect((db.prepare("SELECT body FROM activity WHERE ref_id = 'p1'").get() as { body: string }).body).toMatch(/not auto-submitted: no tests ran/)
+    expect((db.prepare("SELECT body FROM activity WHERE ref_id = 'p1'").get() as { body: string }).body).toMatch(/not auto-submitted: neither CI nor tests ran/)
   })
 })
 

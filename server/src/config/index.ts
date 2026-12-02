@@ -79,12 +79,24 @@ export const sandboxSchema = z.object({
 })
 export type SandboxConfig = z.infer<typeof sandboxSchema>
 
+/**
+ * The CI gate (§7.3 step 4): a validated proposal's branch is pushed and the repository's own CI
+ * (GitHub checks and statuses, Gitea Actions) must pass on it before it is ready.
+ */
+export const ciSchema = z.object({
+      enabled: z.boolean().default(true),
+      appear_min: z.number().int().min(1).max(240).default(10),
+      timeout_min: z.number().int().min(5).max(1440).default(120),
+})
+export type CiConfig = z.infer<typeof ciSchema>
+
 export const configSchema = z.object({
   public_url: z.string().default('http://lamplighter-backend:8080'),
   inference: inferenceSchema.default({}),
   identity: identitySchema.default({}),
   schedule: scheduleSchema.default({}),
   sandbox: sandboxSchema.default({}),
+  ci: ciSchema.default({}),
   checks: z.record(z.string(), checkSettingsSchema).default({}),
 })
 export type Config = z.infer<typeof configSchema>
@@ -130,6 +142,11 @@ sandbox:                     # a credential-free container per session, to run t
   run_timeout_s: 600         # one \`run\` call by the model
   command_timeout_s: 1800    # one validation command (install + tests)
   cache_max_gb: 20           # toolchain and package caches; past this they are emptied
+
+ci:                          # the repository's own CI as the last gate: push the fix branch, wait for its checks
+  enabled: true
+  appear_min: 10             # no CI reported on the branch after this long: the repo has none for it, go on without
+  timeout_min: 120           # CI still running after this long: stop waiting, a person decides
 
 # Per-check overrides of the defaults in checks/<kind>.md. Group and repo settings override these.
 checks: {}

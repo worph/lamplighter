@@ -3,7 +3,7 @@ import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
 import { listRepos, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { runAuthor, runRound, type QueueRow } from '../sessions/engine.js'
-import { pollPullRequests, retryAutoSubmits } from '../delivery/index.js'
+import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js'
 import { checkAllForges } from '../repos/access.js'
 import { openAlert } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
@@ -21,6 +21,8 @@ const DAY_MS = 86_400_000
 const AUTH_CHECK_MS = 30 * 60_000
 /** How often open pull requests are followed. */
 const PR_POLL_MS = 5 * 60_000
+/** How often proposals waiting on the repository's CI ask the forge for its verdict. */
+const CI_POLL_MS = 60_000
 /** The most repos fetched in one tick, so a large fleet does not stall the tick. */
 const MAX_POLLS_PER_TICK = 20
 
@@ -67,6 +69,7 @@ export class Scheduler {
   private ticking = false
   private running = new Map<string, Promise<void>>()
   private lastPrPoll = 0
+  private lastCiPoll = 0
   private lastAuthCheck = 0
   /** The credential re-check in flight, if any: it runs beside the tick, never inside it. */
   private authCheck: Promise<void> | undefined
@@ -120,6 +123,11 @@ export class Scheduler {
         this.lastPrPoll = Date.now()
         // Best effort: pollPullRequests logs per-PR failures itself; the next due tick tries again.
         await pollPullRequests(this.app).catch(() => undefined)
+      }
+      if (Date.now() - this.lastCiPoll > CI_POLL_MS) {
+        this.lastCiPoll = Date.now()
+        // Best effort: pollCi logs per-proposal failures itself; the next due tick tries again.
+        await pollCi(this.app).catch(() => undefined)
       }
       // Best effort: retryAutoSubmits logs each failed delivery itself; the next tick tries again.
       await retryAutoSubmits(this.app).catch(() => undefined)

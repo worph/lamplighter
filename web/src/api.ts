@@ -126,6 +126,24 @@ export interface RoundRow {
   usage_json?: string | null
 }
 
+/** The repository's own CI on the proposal's branch (server: delivery/index.ts CiGate). */
+export interface CiGate {
+  state: 'pending' | 'success' | 'failure' | 'none' | 'timeout' | 'error'
+  sha: string
+  branch_pushed: boolean
+  started_at: string
+  checked_at?: string
+  checks: { name: string; state: 'pending' | 'success' | 'failure' | 'skipped'; url?: string }[]
+  base_failing?: string[]
+  detail?: string
+}
+
+export interface CiConfig {
+  enabled: boolean
+  appear_min: number
+  timeout_min: number
+}
+
 export interface ProposalRow {
   id: string
   repo_key?: string
@@ -141,6 +159,7 @@ export interface ProposalRow {
   patch?: string | null
   sensitive?: number
   validation?: { ok: boolean; round: string; verdict: string; remaining: { title: string; anchor: string; category: string; body: string }[] } | null
+  ci?: CiGate | null
   findings?: { id: string; title: string; anchor: string; category: string; severity: string; state: string }[]
   write?: WriteAccess
   created_at: string
@@ -271,6 +290,7 @@ export interface SettingsView {
     identity: { name: string; email: string }
     schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; slots: number; sessions_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
     sandbox: SandboxConfig
+    ci: CiConfig
     checks: Record<string, Partial<CheckSettings>>
   }
   inference_bearer: string | null
@@ -319,6 +339,7 @@ export const api = {
   testInference: () => request<{ ok: boolean; detail: string }>('/api/v1/settings/inference/test', { method: 'POST' }),
   putSchedule: (b: Partial<SettingsView['config']['schedule']>) => request('/api/v1/settings/schedule', { method: 'PUT', json: b }),
   putSandbox: (b: Partial<SandboxConfig>) => request('/api/v1/settings/sandbox', { method: 'PUT', json: b }),
+  putCi: (b: Partial<CiConfig>) => request('/api/v1/settings/ci', { method: 'PUT', json: b }),
   testSandbox: () => request<{ ok: boolean; detail: string }>('/api/v1/settings/sandbox/test', { method: 'POST' }),
   putGeneral: (b: { public_url?: string; identity?: Partial<SettingsView['config']['identity']> }) => request('/api/v1/settings/general', { method: 'PUT', json: b }),
   putCheck: (check: string, s: Partial<CheckSettings>) => request(`/api/v1/settings/checks/${check}`, { method: 'PUT', json: s }),

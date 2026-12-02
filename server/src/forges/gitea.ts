@@ -1,4 +1,4 @@
-import type { CredentialRow, ForgeApi, ForgeHealth, ForgeRow, PrRef, RemoteRepo } from './types.js'
+import { foldCi, type CiStatus, type CredentialRow, type ForgeApi, type ForgeHealth, type ForgeRow, type PrRef, type RemoteRepo } from './types.js'
 import { basicAuthHeader, jsonRequest } from './http.js'
 
 interface GtRepo {
@@ -118,5 +118,19 @@ export class GiteaForge implements ForgeApi {
   async prState(owner: string, name: string, number: number): Promise<'open' | 'merged' | 'closed'> {
     const pr = await this.req<{ state: string; merged: boolean }>(`/repos/${owner}/${name}/pulls/${number}`)
     return pr.merged ? 'merged' : pr.state === 'open' ? 'open' : 'closed'
+  }
+
+  /** Gitea Actions (and external CI) report as commit statuses; the combined view keeps the latest per context. */
+  async ciStatus(owner: string, name: string, sha: string): Promise<CiStatus> {
+    const combined = await this.req<{ statuses: { context: string; status: string; target_url?: string | null }[] | null }>(
+      `/repos/${owner}/${name}/commits/${sha}/status`,
+    )
+    return foldCi(
+      (combined.statuses ?? []).map((s) => ({
+        name: s.context,
+        state: s.status === 'success' || s.status === 'warning' ? 'success' : s.status === 'pending' ? 'pending' : s.status === 'skipped' ? 'skipped' : 'failure',
+        url: s.target_url ?? undefined,
+      })),
+    )
   }
 }

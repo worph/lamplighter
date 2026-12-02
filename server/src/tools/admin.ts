@@ -130,12 +130,12 @@ export const ADMIN_TOOLS: AdminTool[] = [
   }),
   tool({
     name: 'get_proposal', title: 'Proposal detail', scope: 'both', readOnly: true,
-    description: 'One proposal: state, delivery, description, validation verdict and its patch.',
+    description: 'One proposal: state (ci = waiting on the repository\u2019s CI), delivery, description, validation verdict, CI result and its patch.',
     schema: z.object({ id: z.string() }),
     async run(app, { id }) {
       const p = getProposal(app.db, id)
       if (!p) throw new Error(`no proposal ${id}`)
-      return { ...p, validation: p.validation ? JSON.parse(p.validation) : null }
+      return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null }
     },
   }),
   tool({
@@ -254,7 +254,8 @@ export const ADMIN_TOOLS: AdminTool[] = [
     name: 'reject_proposal', title: 'Reject a proposal', scope: 'both',
     description:
       'Refuse a proposal with a reason. Its findings stay admitted and are not proposed again until the code they are about changes. ' +
-      'Over MCP only a proposal that has not left Lamplighter (ready or held); a delivered one (an open PR or branch) is rejected in Activity, since that deletes its branch on the forge. ' +
+      'Over MCP only a proposal that has not been delivered (waiting on CI, ready or held); a delivered one (an open PR or branch) is rejected in Activity, since that deletes its branch on the forge. ' +
+      'Over MCP a branch pushed only for CI is left on the forge. ' +
       'In the chat it needs typed confirmation.',
     schema: z.object({ id: z.string(), reason: z.string().min(3) }),
     confirm: ({ id }) => id,
@@ -264,7 +265,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
       if (caller === 'mcp' && state === 'submitted') {
         throw new Error(`proposal ${id} is delivered (an open PR or branch): reject it in Lamplighter's Activity page, where its branch on the forge is deleted too`)
       }
-      const p = await rejectProposal(app, id, reason, caller)
+      const p = await rejectProposal(app, id, reason, caller, { forge: caller !== 'mcp' })
       return { id: p.id, state: p.state }
     },
   }),

@@ -1,4 +1,4 @@
-import type { CredentialRow, ForgeApi, ForgeHealth, ForgeRow, PrRef, RemoteRepo } from './types.js'
+import { foldCi, type CiCheck, type CiStatus, type CredentialRow, type ForgeApi, type ForgeHealth, type ForgeRow, type PrRef, type RemoteRepo } from './types.js'
 import { basicAuthHeader, jsonRequest } from './http.js'
 
 interface GhRepo {
@@ -126,4 +126,35 @@ export class GitHubForge implements ForgeApi {
     const pr = await this.req<{ state: string; merged: boolean }>(`/repos/${owner}/${name}/pulls/${number}`)
     return pr.merged ? 'merged' : pr.state === 'open' ? 'open' : 'closed'
   }
+
+  /**
+   * Both ways GitHub reports CI: check runs (Actions and most apps; the latest run per name) and the
+   * older commit statuses (the latest per context). A fine-grained token needs Checks and Commit
+   * statuses, read-only.
+   */
+  async ciStatus(owner: string, name: string, sha: string): Promise<CiStatus> {
+    const [runs, combined] = await Promise.all([
+      this.req<{ check_runs: { name: string; status: string; conclusion: string | null; html_url?: string; details_url?: string }[] }>(
+        `/repos/${owner}/${name}/commits/${sha}/check-runs?per_page=100`,
+      ),
+      this.req<{ statuses: { context: string; state: string; target_url?: string | null }[] }>(`/repos/${owner}/${name}/commits/${sha}/status?per_page=100`),
+    ])
+    const checks: CiCheck[] = [
+      ...runs.check_runs.map((r) => ({ name: r.name, state: runConclusion(r.status, r.conclusion), url: r.html_url ?? r.details_url })),
+      ...combined.statuses.map((s) => ({ name: s.context, state: statusState(s.state), url: s.target_url ?? undefined })),
+    ]
+    return foldCi(checks)
+  }
+}
+
+function runConclusion(status: string, conclusion: string | null): CiCheck['state'] {
+  if (status !== 'completed') return 'pending'
+  if (conclusion === 'success' || conclusion === 'neutral') return 'success'
+  if (conclusion === 'skipped') return 'skipped'
+  // failure, timed_out, cancelled, action_required, startup_failure, stale: no green proof.
+  return 'failure'
+}
+
+function statusState(s: string): CiCheck['state'] {
+  return s === 'success' ? 'success' : s === 'pending' ? 'pending' : 'failure'
 }

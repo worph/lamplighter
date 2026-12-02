@@ -55,6 +55,34 @@ export interface PrRef {
   url: string
 }
 
+/** One CI job reported on a commit: a GitHub check run or commit status, a Gitea commit status. */
+export interface CiCheck {
+  name: string
+  state: 'pending' | 'success' | 'failure' | 'skipped'
+  url?: string
+}
+
+/**
+ * The repository's own CI on one commit, folded: any failure fails it, else anything still running
+ * keeps it pending, else it passed. `none`: nothing that ran has reported on the commit (yet);
+ * jobs that were all skipped prove nothing, so they count as none.
+ */
+export interface CiStatus {
+  state: 'pending' | 'success' | 'failure' | 'none'
+  checks: CiCheck[]
+}
+
+export function foldCi(checks: CiCheck[]): CiStatus {
+  const state = checks.every((c) => c.state === 'skipped')
+    ? 'none'
+    : checks.some((c) => c.state === 'failure')
+      ? 'failure'
+      : checks.some((c) => c.state === 'pending')
+        ? 'pending'
+        : 'success'
+  return { state, checks }
+}
+
 export interface ForgeHealth {
   ok: boolean
   detail: string
@@ -78,4 +106,6 @@ export interface ForgeApi {
   listRepos(owner: string): Promise<RemoteRepo[]>
   openPr?(owner: string, name: string, args: { head: string; base: string; title: string; body: string }): Promise<PrRef>
   prState?(owner: string, name: string, number: number): Promise<'open' | 'merged' | 'closed'>
+  /** What the repository's CI reports on `sha`. Read-only; needs the token to see checks/statuses. */
+  ciStatus?(owner: string, name: string, sha: string): Promise<CiStatus>
 }

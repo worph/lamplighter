@@ -11,9 +11,32 @@ import { addItem, openItemFor, recordOverride, resolveFor } from '../activity/in
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { deleteOwnBranch, fastForwardLine, LineMovedError, pushOwnBranch } from '../repos/push.js'
 import { renderMechanical, type Mechanical } from '../sandbox/validate.js'
+import type { CiCheck } from '../forges/types.js'
 
 export type ProposalState =
-  | 'drafting' | 'validating' | 'ready' | 'held' | 'submitted' | 'landed' | 'rejected' | 'failed' | 'stale' | 'reverted'
+  | 'drafting' | 'validating' | 'ci' | 'ready' | 'held' | 'submitted' | 'landed' | 'rejected' | 'failed' | 'stale' | 'reverted'
+
+/** States in which a proposal is still in flight for its (repo, check): no second one is started. */
+export const IN_FLIGHT = ['drafting', 'validating', 'ci', 'ready', 'held', 'submitted'] as const
+export const IN_FLIGHT_SQL = IN_FLIGHT.map((s) => `'${s}'`).join(',')
+
+/**
+ * The CI gate's record on a proposal (§7.3 step 4). `success`/`failure`: what the repository's CI
+ * said on the branch (a failure the base shares does not count). `none`: nothing reported within
+ * `ci.appear_min`. `timeout`: still running after `ci.timeout_min`. `error`: the branch could not be
+ * pushed or the CI could not be read. The last three leave the decision to a person.
+ */
+export interface CiGate {
+  state: 'pending' | 'success' | 'failure' | 'none' | 'timeout' | 'error'
+  sha: string
+  branch_pushed: boolean
+  started_at: string
+  checked_at?: string
+  checks: CiCheck[]
+  /** Failing checks that fail on the base too: shown, not gating. */
+  base_failing?: string[]
+  detail?: string
+}
 
 export interface ProposalRow {
   id: string
@@ -32,6 +55,8 @@ export interface ProposalRow {
   submitted_ref: string | null
   /** Ready, auto-submit on, held back only by the hourly delivery cap: the tick retries it. */
   auto_waiting: number
+  /** JSON `CiGate`, once the CI gate ran or started. */
+  ci: string | null
   error: string | null
   created_at: string
   updated_at: string
@@ -110,11 +135,21 @@ async function visibility(app: App, repo: RepoRow): Promise<RepoRow['visibility'
   }
 }
 
-/** A validated proposal: hold it, ask for approval, or deliver it, per the switches. */
+export function ciOf(p: ProposalRow): CiGate | undefined {
+  return p.ci ? (JSON.parse(p.ci) as CiGate) : undefined
+}
+
+function setCi(app: App, id: string, ci: CiGate) {
+  app.db.prepare('UPDATE proposals SET ci = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(ci), now(), id)
+}
+
+/**
+ * A validated proposal: hold it, or send it through the CI gate, then ask for approval or deliver
+ * it per the switches. A sensitive fix on a public repo is held *before* anything is pushed.
+ */
 export async function afterReady(app: App, id: string): Promise<void> {
   const p = mustGet(app, id)
   const repo = getRepo(app.db, p.repo_key)
-  const def = app.checks.get(p.check_kind)
   if (p.sensitive && (await visibility(app, repo)) === 'public') {
     setState(app, id, 'held')
     addItem(app.db, {
@@ -124,20 +159,151 @@ export async function afterReady(app: App, id: string): Promise<void> {
     })
     return
   }
+  if ((await startCi(app, p, repo)) === 'waiting') return
+  await offer(app, id)
+}
+
+/**
+ * Step 4 of validation: push the proposal's own branch and let the repository's CI run on it.
+ * Lamplighter runs none of the workflows; it reads what the forge reports (`pollCi`). Skipped on
+ * bare git (no CI to read) and when `ci.enabled` is off.
+ */
+async function startCi(app: App, p: ProposalRow, repo: RepoRow): Promise<'waiting' | 'skipped'> {
+  if (!app.config.current.ci.enabled || !p.head_sha || forgeRow(app.db, repo.forge_id).kind === 'git') return 'skipped'
+  if (!apiFor(app.db, repo).ciStatus) return 'skipped'
+  const gate: CiGate = { state: 'pending', sha: p.head_sha, branch_pushed: false, started_at: now(), checks: [] }
+  try {
+    assertCanDeliver(app, repo)
+    await pushOwnBranch(app.mirrors, repo, asOwnBranch(p.branch), p.head_sha)
+  } catch (err) {
+    setCi(app, p.id, { ...gate, state: 'error', detail: `the branch could not be pushed for CI: ${(err as Error).message.slice(0, 300)}` })
+    return 'skipped'
+  }
+  setCi(app, p.id, { ...gate, branch_pushed: true })
+  setState(app, p.id, 'ci')
+  logEvent(app.db, { code: 'CI_WAITING', repo: repo.key, message: `${p.check_kind} proposal: ${p.branch} pushed, waiting for the repository's CI`, detail: { proposal: p.id } })
+  return 'waiting'
+}
+
+/** How long after the push a green result is trusted: workflows that start a little late are not missed. */
+const CI_SETTLE_MS = 60_000
+
+/** The tick's half of the CI gate: read the forge's verdict for every proposal waiting on it. */
+export async function pollCi(app: App): Promise<void> {
+  const cfg = app.config.current.ci
+  const waiting = app.db.prepare("SELECT * FROM proposals WHERE state = 'ci'").all() as ProposalRow[]
+  for (const p of waiting) {
+    try {
+      const gate = ciOf(p)
+      if (!gate) {
+        await settleCi(app, p, { state: 'error', sha: p.head_sha ?? '', branch_pushed: false, started_at: now(), checks: [], detail: 'no CI record' })
+        continue
+      }
+      const repo = getRepo(app.db, p.repo_key)
+      const api = apiFor(app.db, repo)
+      const elapsed = Date.now() - Date.parse(gate.started_at)
+      let status
+      try {
+        status = await api.ciStatus!(repo.owner, repo.name, gate.sha)
+      } catch (err) {
+        const code = (err as { status?: number }).status
+        // Refused or not found will not get better by waiting; anything else is retried until the timeout.
+        if (code === 401 || code === 403 || code === 404 || elapsed > cfg.timeout_min * 60_000) {
+          await settleCi(app, p, { ...gate, state: 'error', checked_at: now(), detail: `the CI could not be read: ${(err as Error).message.slice(0, 300)}${code === 403 ? ' (a fine-grained GitHub token needs Checks and Commit statuses, read-only)' : ''}` })
+        }
+        continue
+      }
+      const next: CiGate = { ...gate, checks: status.checks, checked_at: now() }
+      if (status.state === 'failure') {
+        const failing = status.checks.filter((c) => c.state === 'failure').map((c) => c.name)
+        const onBase = await baseFailing(api, repo, p.base_sha)
+        const own = failing.filter((n) => !onBase.has(n))
+        if (own.length) await ciFailed(app, p, repo, { ...next, state: 'failure' }, own)
+        else if (status.checks.some((c) => c.state === 'pending')) setCi(app, p.id, { ...next, base_failing: failing })
+        else await settleCi(app, p, { ...next, state: 'success', base_failing: failing, detail: `failing on the base too, so not counted: ${failing.join(', ')}` })
+      } else if (status.state === 'success' && elapsed >= CI_SETTLE_MS) {
+        await settleCi(app, p, { ...next, state: 'success' })
+      } else if (status.state === 'none' && elapsed >= cfg.appear_min * 60_000) {
+        await settleCi(app, p, { ...next, state: 'none', detail: `no CI reported on the branch within ${cfg.appear_min} min` })
+      } else if (elapsed >= cfg.timeout_min * 60_000) {
+        await settleCi(app, p, { ...next, state: 'timeout', detail: `CI still running after ${cfg.timeout_min} min` })
+      } else {
+        setCi(app, p.id, next)
+      }
+    } catch (err) {
+      logEvent(app.db, { level: 'warn', code: 'CI_POLL_FAILED', repo: p.repo_key, message: (err as Error).message, detail: { proposal: p.id } })
+    }
+  }
+}
+
+/** Names of the checks failing on the base commit. Unreadable counts as none: the proposal is then judged on its own. */
+async function baseFailing(api: ReturnType<typeof apiFor>, repo: RepoRow, base: string): Promise<Set<string>> {
+  try {
+    const s = await api.ciStatus!(repo.owner, repo.name, base)
+    return new Set(s.checks.filter((c) => c.state === 'failure').map((c) => c.name))
+  } catch {
+    return new Set()
+  }
+}
+
+/** The gate is done without a failure: the proposal is ready, and goes on to approval or auto-submit. */
+async function settleCi(app: App, p: ProposalRow, gate: CiGate) {
+  setCi(app, p.id, gate)
+  setState(app, p.id, 'ready')
+  logEvent(app.db, {
+    level: gate.state === 'success' || gate.state === 'none' ? 'info' : 'warn',
+    code: `CI_${gate.state.toUpperCase()}`,
+    repo: p.repo_key,
+    message: `${p.check_kind} proposal: CI ${gate.state}${gate.detail ? ` (${gate.detail})` : ''}`,
+    detail: { proposal: p.id },
+  })
+  await offer(app, p.id)
+}
+
+/** Red where the base was not: the proposal fails like a failed validation, and its branch goes. */
+async function ciFailed(app: App, p: ProposalRow, repo: RepoRow, gate: CiGate, failing: string[]) {
+  // Best effort: a leftover own branch is harmless; the CI's logs stay on the forge under the commit.
+  await deleteOwnBranch(app.mirrors, repo, asOwnBranch(p.branch)).catch(() => undefined)
+  setCi(app, p.id, { ...gate, branch_pushed: false })
+  const links = gate.checks.filter((c) => failing.includes(c.name)).map((c) => (c.url ? `${c.name} (${c.url})` : c.name))
+  failProposal(app, p.id, `CI failed on ${gate.sha.slice(0, 10)}: ${links.join(', ')}`)
+}
+
+/** Ask a person, or deliver by itself when the check auto-submits and the evidence allows it. */
+async function offer(app: App, id: string): Promise<void> {
+  const p = mustGet(app, id)
+  const repo = getRepo(app.db, p.repo_key)
+  const def = app.checks.get(p.check_kind)
   const s = def ? settingsFor(app, repo, def) : undefined
+  const ci = ciOf(p)
   let waiting = ''
-  // Passing validation is the approval only when it included the repository's own tests (§7.3).
-  if (s?.auto_submit && !testsOf(p)?.ran) waiting = ' (not auto-submitted: no tests ran on it)'
-  else if (s?.auto_submit) {
-    const r = await autoSubmit(app, id)
-    if (r === 'delivered') return
-    waiting = r
+  if (s?.auto_submit) {
+    // Passing validation is the approval only with machine evidence (§7.3): the repository's CI
+    // passed, or, where the repository has no CI for the branch, its tests ran in the sandbox.
+    const ciPassed = ci?.state === 'success'
+    const noCi = !ci || ci.state === 'none'
+    if (!ciPassed && !(noCi && testsOf(p)?.ran)) {
+      waiting = ci && !noCi ? ` (not auto-submitted: CI ${ci.state}${ci.detail ? `, ${ci.detail}` : ''})` : ' (not auto-submitted: neither CI nor tests ran on it)'
+    } else {
+      const r = await autoSubmit(app, id)
+      if (r === 'delivered') return
+      waiting = r
+    }
   }
   addItem(app.db, {
     kind: 'proposal-ready', repo: repo.key, ref: id, sensitive: !!p.sensitive,
     title: title(p),
-    body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${waiting}`,
+    body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${ci ? ` · CI: ${ci.state}` : ''}${waiting}`,
   })
+}
+
+/** The branch pushed for CI, if it is still there: removed once the proposal lands, goes stale or is rejected. */
+async function dropCiBranch(app: App, p: ProposalRow, repo: RepoRow) {
+  const ci = ciOf(p)
+  if (!ci?.branch_pushed) return
+  // Best effort: a leftover own branch is harmless.
+  await deleteOwnBranch(app.mirrors, repo, asOwnBranch(p.branch)).catch(() => undefined)
+  setCi(app, p.id, { ...ci, branch_pushed: false })
 }
 
 /**
@@ -189,6 +355,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
   try {
     if (p.delivery === 'push') {
       await fastForwardLine(app.mirrors, repo, p.head_sha)
+      await dropCiBranch(app, p, repo)
       markLanded(app, p, 'delivered')
       addItem(app.db, { kind: 'pushed', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Pushed to ${repo.line}: ${title(p)}`, body: `${p.head_sha.slice(0, 10)} fast-forwarded ${repo.line}. Revert is one click.` })
     } else if (p.delivery === 'pr' && forge.kind !== 'git') {
@@ -213,6 +380,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
     }
   } catch (err) {
     if (err instanceof LineMovedError) {
+      await dropCiBranch(app, p, repo)
       markStale(app, p, err.message)
       logEvent(app.db, { level: 'warn', code: 'PROPOSAL_STALE', repo: repo.key, message: err.message, detail: { proposal: id } })
     }
@@ -235,8 +403,15 @@ function prBody(p: ProposalRow): string {
   if (p.sensitive) return 'Maintenance change prepared by Lamplighter.'
   const body = (p.summary ?? '').split('\n').slice(1).join('\n').trim()
   const tests = testsOf(p)
-  const evidence = tests?.ran ? `\n\n### Tests, base and proposal, each in a fresh sandbox\n\n${renderMechanical(tests)}` : ''
-  const by = tests?.ran ? "the repository's tests and an independent review session" : 'an independent review session'
+  const ci = ciOf(p)
+  const ciPassed = ci?.state === 'success'
+  let evidence = tests?.ran ? `\n\n### Tests, base and proposal, each in a fresh sandbox\n\n${renderMechanical(tests)}` : ''
+  if (ciPassed) {
+    evidence += `\n\n### The repository's CI on ${ci.sha.slice(0, 10)}\n\n${ci.checks.map((c) => `- ${c.state === 'success' ? '✅' : c.state === 'failure' ? '❌' : '➖'} ${c.url ? `[${c.name}](${c.url})` : c.name}`).join('\n')}`
+    if (ci.base_failing?.length) evidence += `\n\nFailing on the base too, so not counted: ${ci.base_failing.join(', ')}.`
+  }
+  const proofs = [ciPassed && "the repository's CI", tests?.ran && "the repository's tests in a sandbox"].filter(Boolean)
+  const by = [...proofs, 'an independent review session'].join(', ')
   return `${body}${evidence}\n\n---\n_Prepared by Lamplighter (${p.check_kind}), validated by ${by}. Proposal \`${p.id}\`._`
 }
 
@@ -261,13 +436,17 @@ export async function mergeBranch(app: App, id: string, by: string): Promise<Pro
   return mustGet(app, id)
 }
 
-/** A person says no — to a ready proposal, a held one, or a delivered branch. */
-export async function rejectProposal(app: App, id: string, reason: string, by: string): Promise<ProposalRow> {
+/**
+ * A person says no — to a proposal waiting on CI, a ready one, a held one, or a delivered branch.
+ * `forge: false` (the MCP, invariant 9) leaves a branch pushed for CI where it is.
+ */
+export async function rejectProposal(app: App, id: string, reason: string, by: string, opts: { forge?: boolean } = {}): Promise<ProposalRow> {
   const p = mustGet(app, id)
-  if (!['ready', 'held', 'submitted'].includes(p.state)) throw new Error(`proposal is ${p.state}`)
+  if (!['ci', 'ready', 'held', 'submitted'].includes(p.state)) throw new Error(`proposal is ${p.state}`)
   const repo = getRepo(app.db, p.repo_key)
   // Best effort: a leftover own branch is harmless; the rejection is recorded either way.
   if (p.state === 'submitted') await deleteOwnBranch(app.mirrors, repo, asOwnBranch(p.branch)).catch(() => undefined)
+  else if (opts.forge !== false) await dropCiBranch(app, p, repo)
   const item = openItemFor(app.db, id)
   recordOverride(app.db, { activity: item?.id, proposed: { proposal: id, summary: p.summary }, decided: 'rejected', reason })
   setState(app, id, 'rejected', { error: reason || undefined })

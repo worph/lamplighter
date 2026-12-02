@@ -19,7 +19,7 @@ import { detect, hasImageDetectors } from '../sandbox/detect.js'
 import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWorkspace } from '../sandbox/index.js'
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
-import { afterReady, failProposal, getProposal, type ProposalRow } from '../delivery/index.js'
+import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, type ProposalRow } from '../delivery/index.js'
 
 export interface QueueRow {
   id: string
@@ -250,7 +250,7 @@ export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground 
   if (!access.ok) return `blocked: ${access.why}`
   if (!foreground && !s.armed) return 'check not armed'
   const inflight = app.db
-    .prepare("SELECT id FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN ('drafting','validating','ready','held','submitted')")
+    .prepare(`SELECT id FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL})`)
     .get(repo.key, def.kind)
   if (inflight) return 'a proposal for this check is already in flight'
   if (!foreground && openCount(app.db, repo.key) >= app.config.current.schedule.open_items_per_repo) return 'attention cap reached for this repo'

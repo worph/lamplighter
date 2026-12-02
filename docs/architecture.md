@@ -25,6 +25,7 @@ work) is built since **0.8.0, 2026-11-26**. Findings from forge issues and feedb
 | D7 | Review flow | Branches and PRs raise an item in **Activity** for a person to act on, the Newsdesk flow. |
 | D8 | Running repo code | **A container per session** (the sandbox, §10.1), driven from outside through the Docker API. The agent stays outside; only its tools run inside. Credential-free: what it protects is the forge tokens, and only that. Shell and network allowed inside. No image of our own: an official base plus toolchains installed on demand. *Decided and built 2026-11-25 (0.7.0).* It replaced the "runner sidecar" first planned. |
 | D9 | What becomes work | **Producer and arbiter.** A round's session stays narrow and only *raises* findings; a separate **arbiter**, per repo and across checks, with the policy and the history of past decisions, **admits**, **defers** or **declines** each one with a rationale. A person can take any deferred or declined item. The lamp stays binary in spirit (green = nothing admitted is left). Severity is not a gate. *Built 2026-11-26 (0.8.0)* (§6.4). |
+| D11 | Whose CI judges a fix | **The repository's own CI, on the forge.** After validation Lamplighter pushes the proposal's own branch and waits for what GitHub (check runs, commit statuses) or Gitea (commit statuses, Actions) reports on it (§7.3 step 4). It runs no workflow itself: workflows also build and publish with secrets, and replaying them outside the forge is never exact. *Decided and built 2026-12-02 (0.9.0).* |
 | D10 | Where findings come from | **Rounds, forge issues and user feedback**, all as findings with a `source`, all through the same arbiter. Issue text is untrusted data, restated by an intake session before anything acts on it. *Designed 2026-11-26, future* (§6.5): 0.8.0 has the `source` columns and nothing that fills them but rounds. |
 
 ---
@@ -375,8 +376,9 @@ place becomes one `request` finding with *"unclear"* and goes to the arbiter lik
 ### 7.1 Lifecycle
 
 ```
-drafting → validating → ready → (awaiting approval) → submitted → landed | rejected | abandoned
+drafting → validating → ci → ready → (awaiting approval) → submitted → landed | rejected | abandoned
                       ↘ failed (with reason; remembered against its input)
+                              ↘ failed (CI red where the base was not)
 ```
 
 ### 7.2 Authoring
@@ -413,13 +415,33 @@ lockfile.
    step; it never fails a proposal (invariant 6).
 3. **Confirming round.** A fresh session runs the same check at `diff` scope on the proposal.
    The addressed findings must be gone and no new finding may appear (invariant 3).
+4. **The repository's CI** (D11, `ci` in config, built 0.9.0). Lamplighter pushes the proposal's own
+   branch (`lamplighter/<check>/…`; state `ci`) and reads, once a minute, what the forge reports on
+   that commit: GitHub check runs and commit statuses, Gitea commit statuses. It runs none of the
+   workflows. The same rule as step 1: a check **failing on the proposal and not on the base** fails
+   it, and its branch is deleted (the CI's logs stay on the forge, linked from the reason); a check
+   red on both is shown, not counted. A green result is trusted only a minute after the push, so a
+   workflow that starts late is not missed. Nothing reported within `ci.appear_min` (default 10)
+   means the repository has no CI for the branch: it goes on as `none`. Still running after
+   `ci.timeout_min` (default 120), an unreadable CI (a fine-grained GitHub token needs *Checks* and
+   *Commit statuses*, read-only) or a branch that could not be pushed: `timeout` / `error`, and a
+   person decides. Not on bare git (no CI to read). A sensitive fix on a public repository is
+   **held before** this step, so nothing of it is pushed. For a repository to be gated, its CI must
+   run on pushes to `lamplighter/**`, not only on the line or on pull requests.
+
+   The branch stays while the proposal waits for approval; `pr` and `branch` delivery reuse it, a
+   `push` delivery deletes it once the line is fast-forwarded, and a rejection deletes it (not over
+   the MCP, invariant 9: there it is left).
 
 The results go on the proposal (`validation.mechanical`, `validation.scan`) and into the PR body
 as evidence: commands, base against head, durations; for a CVE, the advisories come from OSV, not
-from the model.
+from the model. The CI result goes on `proposals.ci` and, when it passed, into the PR body with a
+link per check.
 
-A repo whose tests cannot run (no command, toolchain missing) validates with the confirming round
-alone, and its proposals are **never auto-submitted**, whatever the switch says.
+**Auto-submit needs machine evidence**: the repository's CI passed (step 4), or, where it has no
+CI for the branch (`none`) or the gate is off, its tests ran in the sandbox (step 1). A repo with
+neither, or whose CI timed out or could not be read, validates without it, and its proposals are
+**never auto-submitted**, whatever the switch says.
 
 ### 7.4 Batching
 

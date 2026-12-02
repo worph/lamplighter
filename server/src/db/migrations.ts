@@ -285,4 +285,6 @@ export const MIGRATIONS: string[] = [
   DROP TABLE queue;
   ALTER TABLE queue_new RENAME TO queue;
   `,
+  // 0.9.0: the CI gate. JSON `CiGate` while and after a proposal waits on the repository's own CI.
+  `ALTER TABLE proposals ADD COLUMN ci TEXT;`,
 ]

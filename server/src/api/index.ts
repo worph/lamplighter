@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { checkSettingsSchema, identitySchema, inferenceSchema, sandboxSchema, scheduleSchema } from '../config/index.js'
+import { checkSettingsSchema, ciSchema, identitySchema, inferenceSchema, sandboxSchema, scheduleSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { now } from '../db/index.js'
 import { listEvents, logEvent } from '../events.js'
@@ -222,7 +222,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
     if (!p) throw Object.assign(new Error('no such proposal'), { statusCode: 404 })
     const ids = JSON.parse(p.finding_ids) as string[]
     const findings = ids.map((id) => app.db.prepare('SELECT id, title, anchor, category, severity, state FROM findings WHERE id = ?').get(id)).filter(Boolean)
-    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
+    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null, findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
   })
   f.post('/api/v1/proposals/:id/approve', async (req) => deliver(app, (req.params as { id: string }).id, 'operator'))
   f.post('/api/v1/proposals/:id/reject', async (req) => {
@@ -276,6 +276,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.put('/api/v1/settings/schedule', async (req) => app.config.update(['schedule'], scheduleSchema.partial().parse(req.body)).schedule)
   f.put('/api/v1/settings/sandbox', async (req) => app.config.update(['sandbox'], sandboxSchema.partial().parse(req.body)).sandbox)
   f.post('/api/v1/settings/sandbox/test', async () => probeSandbox(app))
+  f.put('/api/v1/settings/ci', async (req) => app.config.update(['ci'], ciSchema.partial().parse(req.body)).ci)
   f.put('/api/v1/settings/general', async (req) => {
     const body = z.object({ public_url: z.string().url().optional(), identity: identitySchema.partial().optional() }).parse(req.body)
     if (body.identity) app.config.update(['identity'], body.identity)

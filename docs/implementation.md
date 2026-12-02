@@ -83,13 +83,19 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
 5. **Validation.** A fresh session reviews `base..head` as a diff, with the claimed fixes
    listed. If it records anything, the proposal fails, and the findings return to open with
    `blocked_input` set, so the same input is not tried again.
-6. **Ready.** If the change is sensitive and the repo is public (visibility re-read), it is
-   **held**. Otherwise, with auto-submit and under the hourly delivery cap, it is **delivered**;
+6. **CI** (`delivery/index.ts` `startCi` / `pollCi`, architecture §7.3 step 4). If the change is
+   sensitive and the repo is public (visibility re-read), it is **held** first and nothing is
+   pushed. Otherwise, on GitHub and Gitea with `ci.enabled`, the own branch is pushed and the
+   proposal waits in state `ci`; the tick reads the forge's checks and statuses on its commit once
+   a minute. Red where the base is not → `failed`, branch deleted. Green, none within
+   `ci.appear_min`, a timeout or an unreadable CI → **ready**, with the result on `proposals.ci`.
+7. **Ready.** With auto-submit, machine evidence (CI passed, or no CI and the sandbox tests ran),
+   and under the hourly delivery cap, it is **delivered**;
    failing that, an Activity item asks for approval. One held back only by the cap is marked
    `auto_waiting`, and the tick delivers it when the hour allows.
-7. **Delivery.**
+8. **Delivery.**
    - `push` fast-forwards the line: the remote rejects anything else, and `fastForwardLine`
-     checks ancestry first.
+     checks ancestry first. A branch pushed for CI is then deleted.
    - `branch` pushes the own branch; Merge (typed confirmation) fast-forwards and deletes it.
    - `pr` pushes the branch and opens a labelled PR. A poll every five minutes follows it:
      merged → landed and branch deleted; closed → rejected, branch deleted, findings blocked
@@ -116,7 +122,7 @@ there — you, an organisation's token, a bot. A fine-grained GitHub token reach
 owner, so personal and organisation repos on github.com are two credentials on one forge. Tokens
 are set the way Touchstone sets its GitHub token: in Settings → Forges & credentials, with a guide
 to what kind of token to make and how to scope it (fine-grained; Contents and Pull requests
-read/write; only the monitored repositories). The exception is a repo owned by another personal
+read/write, Checks and Commit statuses read-only for the CI gate; only the monitored repositories). The exception is a repo owned by another personal
 account where the token's account is only a collaborator: fine-grained tokens cannot reach it, so
 that credential is a classic token with `public_repo` (or `repo` for private ones) and no `workflow`. They are stored in the database and **write-only**:
 no route returns them (`PUT|DELETE /api/v1/credentials/:id/token`), and no chat or admin-MCP tool

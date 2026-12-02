@@ -4,6 +4,7 @@ import { logEvent } from '../events.js'
 import { decide, DecisionError, type FindingRow } from '../findings/index.js'
 import { getGroup, getRepo, settingsFor } from '../repos/registry.js'
 import { openCount } from '../activity/index.js'
+import { IN_FLIGHT_SQL } from '../delivery/index.js'
 import { arbiterPrompt } from '../sessions/prompt.js'
 import type { Session } from '../sessions/session.js'
 import { LocalWorkspace } from '../sessions/workspace.js'
@@ -45,7 +46,7 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
     for (const r of app.db.prepare("SELECT check_kind, COUNT(*) AS n FROM findings WHERE repo_key = ? AND state IN ('admitted','proposed') GROUP BY check_kind").all(repo.key) as { check_kind: string; n: number }[]) {
       backlog[r.check_kind] = r.n
     }
-    const inFlight = (app.db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE repo_key = ? AND state IN ('drafting','validating','ready','held','submitted')").get(repo.key) as { n: number }).n
+    const inFlight = (app.db.prepare(`SELECT COUNT(*) AS n FROM proposals WHERE repo_key = ? AND state IN (${IN_FLIGHT_SQL})`).get(repo.key) as { n: number }).n
     const prompt = arbiterPrompt({
       repo, worktree, groupPolicy: getGroup(app.db, repo.group_id).policy,
       candidates: candidates.map((finding) => {

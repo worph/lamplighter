@@ -14,6 +14,7 @@ export default function Settings() {
       <h1 className="text-xl font-semibold">Settings</h1>
       <Inference s={s} />
       <Sandbox s={s} />
+      <Ci s={s} />
       <General s={s} />
       <Forges s={s} />
       <Checks s={s} />
@@ -142,6 +143,34 @@ function Sandbox({ s }: { s: SettingsView }) {
       </div>
       {test.data && <p className={`mt-2 text-sm ${test.data.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-300'}`}>{test.data.detail}</p>}
       <ErrorNote error={save.error || test.error} />
+    </Card>
+  )
+}
+
+function Ci({ s }: { s: SettingsView }) {
+  const refresh = useRefresh()
+  const [f, setF] = useState(s.config.ci)
+  useEffect(() => { setF(s.config.ci) }, [s.config.ci])
+  const save = useMutation({ mutationFn: () => api.putCi(f), onSuccess: refresh })
+  const dirty = JSON.stringify(f) !== JSON.stringify(s.config.ci)
+  const num = (k: 'appear_min' | 'timeout_min', label: string, hint?: string) => (
+    <Field label={label} hint={hint}><input type="number" className={inputCls} value={f[k]} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) })} /></Field>
+  )
+  return (
+    <Card title="CI gate" actions={<Button variant="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Button>}>
+      <p className="text-xs text-stone-500 mb-3">
+        After validation, Lamplighter pushes the proposal’s own <code>lamplighter/…</code> branch and waits for the repository’s CI on it (GitHub checks and
+        statuses, Gitea Actions). It runs none of the workflows itself. Red where the base was green fails the proposal; green lets auto-submit deliver it.
+        No CI on the branch, a timeout or an unreadable CI leave the decision to a person. For this to gate, the repository’s CI must run on pushes to
+        <code> lamplighter/**</code>, and a fine-grained GitHub token needs Checks and Commit statuses, read-only. Never on bare git, and a sensitive fix on a
+        public repository is held before anything is pushed.
+      </p>
+      <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Wait for the repository’s CI before a proposal is ready</label>
+      <div className="grid gap-3 md:grid-cols-3">
+        {num('appear_min', 'Wait for CI to appear (min)', 'nothing reported by then: the repo has no CI for the branch')}
+        {num('timeout_min', 'Give up after (min)', 'still running: a person decides')}
+      </div>
+      <ErrorNote error={save.error} />
     </Card>
   )
 }
@@ -282,7 +311,7 @@ function TokenGuide({ forge: x, owners }: { forge: Forge; owners: string[] }) {
           <li>Open <a className="underline" href={GH_TOKENS_URL} target="_blank" rel="noreferrer">github.com/settings/tokens</a> → <em>Fine-grained tokens</em> → <em>Generate new token</em> (or go <a className="underline" href={GH_NEW_FINE_GRAINED_URL} target="_blank" rel="noreferrer">straight to the form</a>).</li>
           <li><strong>Resource owner:</strong> one token reaches one owner, so add <strong>one credential per owner</strong>{owners.length ? <> ({list(owners)})</> : ''}. Each repository then uses the credential that may push there, with no pinning. For an organisation, pick the organisation, not your own account.</li>
           <li><strong>Repository access:</strong> <em>Only select repositories</em> → the ones Lamplighter monitors under that owner. Add new ones to the token as you add them here.</li>
-          <li><strong>Repository permissions:</strong> <em>Contents</em> read and write (to push its <code>lamplighter/…</code> branches, or the line for <code>push</code> delivery), <em>Pull requests</em> read and write, <em>Metadata</em> read-only (GitHub adds it). Nothing else.</li>
+          <li><strong>Repository permissions:</strong> <em>Contents</em> read and write (to push its <code>lamplighter/…</code> branches, or the line for <code>push</code> delivery), <em>Pull requests</em> read and write, <em>Checks</em> and <em>Commit statuses</em> read-only (the CI gate reads the repository’s CI on its branches), <em>Metadata</em> read-only (GitHub adds it). Nothing else.</li>
           <li><strong>Expiration</strong> is your call. When it lapses the credential turns failing and an alert opens; paste a new one here.</li>
           <li>If the organisation requires approval, an owner approves it under the organisation’s <em>Settings → Personal access tokens</em>; until then GitHub refuses it.</li>
         </ol>
