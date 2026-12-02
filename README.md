@@ -104,6 +104,9 @@ Where only a model can see it, the model does both, and the result is held to th
    bot), set in Settings → Forges, Touchstone-style (write-only, checked on save). A repo uses
    the credential pinned on it or its group, else the one that may push there; a repo no
    credential can push to is **blocked from fixing** (rounds and reports only) and says so in the UI.
+   A repository can also speak for itself: its own **`.lamplighter/config.yaml`** can turn checks
+   off or make them more careful (a gentler delivery, approval required, a longer cadence), never
+   less, and **`.lamplighter/checks/<check>.md`** adds its guidance to a check's prompts.
 6. **Activity.** Everything that needs a person lands in Activity, Newsdesk-style: a PR to
    review, a branch to merge, a report to read, a proposal to approve, an alert. Each item has its
    actions inline (approve, reject, dismiss with reason), and every decision is recorded
@@ -172,4 +175,7 @@ points at the box's Beacon and claude-code out of the box. Details in
 |---|---|
 | **v1** ✅ | GitHub / Gitea / bare git, bare clones, polling + webhooks + loop guard; nine check files; OSV and npm detectors; LLM review, fix and independent validation sessions through a workspace toolset; claude-code, OpenAI-compatible and text-only drivers; findings with dedup and dismissal memory; delivery report / branch / PR / push with approve, reject, merge, revert and PR follow-up; scheduler with tiers, debounce, slots, session budget and attention caps; Chat, Repos, Activity, Settings; admin MCP |
 | **0.7** ✅ | the session sandbox: a credential-free container per session (docker-socket-proxy, buildpack-deps + mise, caches on volumes) with a `run` tool; mechanical validation on base and proposal; scanners in their official images (osv-scanner, Gitleaks) with SARIF; re-scan of every proposal; `osv-scanner fix` in fixing sessions, so `cve`/`deps` fixes refresh the lockfile |
+| **0.8** ✅ | admission: a rule per check, a per-repo arbiter with precedents, and a person decide which findings become work; not-now findings beside the lamp |
+| **0.9** ✅ | the repository's own CI as the last gate: the fix branch is pushed and GitHub/Gitea Actions judge it before it is ready; auto-submit needs that evidence |
+| **0.10** ✅ | the repository's `.lamplighter/` folder: `config.yaml` narrows the operator's settings for that repo, `checks/<kind>.md` adds its guidance |
 | **next** | sandbox hardening (egress allowlist, gVisor); GitHub private advisories; batching of cleanup PRs; web push; policy-from-overrides review; onboarding the ~200-repo fleet in waves |

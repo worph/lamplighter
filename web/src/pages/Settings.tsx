@@ -56,6 +56,13 @@ function Inference({ s }: { s: SettingsView }) {
         repository through Lamplighter’s workspace endpoint at the public URL. <b>openai</b> is any OpenAI-compatible <code>/chat/completions</code> with function calling; Lamplighter runs the tool loop itself.
         <b>text</b> is the same loop for an endpoint with no function calling, such as Claude Code’s OpenAI API: the tools are described in the prompt and the backend needs no route back to Lamplighter.
       </p>
+      {f.driver === 'claude-code' && (
+        <div role="note" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+          <strong>The agent gets a shell where the backend runs.</strong> claude-code sessions read repository content (untrusted) with Bash, in the backend’s container:
+          its Claude login and every MCP server it reaches (through a Beacon, the box’s other apps) are one prompt injection away. Lamplighter’s own tokens are not there.
+          On a shared container, prefer <b>text</b> against Claude Code’s OpenAI API (<code>OPENAI_API_ENABLED=true</code>): Lamplighter runs the tools itself and turns the CLI’s own tools off.
+        </div>
+      )}
       <div className="grid gap-3 md:grid-cols-3">
         <Field label="Driver">
           <select className={inputCls} value={f.driver} onChange={(e) => setF({ ...f, driver: e.target.value as typeof f.driver })}>

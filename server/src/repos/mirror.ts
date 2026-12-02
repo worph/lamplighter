@@ -6,6 +6,7 @@ import { apiFor } from '../forges/auth.js'
 import { git } from '../forges/gitcli.js'
 import { TRAILER_ROUND } from '../forges/refs.js'
 import type { RepoRow } from './registry.js'
+import { refreshRepoConfig } from './inrepo.js'
 
 /**
  * One bare clone per repo under `<data>/repos/`, fetched into `refs/remotes/origin/*` so a fetch
@@ -66,6 +67,7 @@ export class Mirrors {
       await git(['fetch', '--prune', '--quiet', 'origin'], { gitDir: dir, config: this.auth(repo), timeoutMs: 300_000 })
       const head = (await git(['rev-parse', `refs/remotes/origin/${repo.line}`], { gitDir: dir })).trim()
       this.db.prepare('UPDATE repos SET last_fetch_at = ?, fetch_error = NULL WHERE key = ?').run(now(), repo.key)
+      await refreshRepoConfig(this.db, repo.key, dir, head)
       return head
     } catch (err) {
       this.db.prepare('UPDATE repos SET last_fetch_at = ?, fetch_error = ? WHERE key = ?').run(now(), (err as Error).message, repo.key)

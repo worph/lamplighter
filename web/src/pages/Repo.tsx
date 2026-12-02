@@ -129,6 +129,8 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
                   <td className="px-4 py-2">
                     <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} /> <span className="font-medium">{c.title}</span></div>
                     <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={() => set.mutate({ check: c.kind, s: null })}>reset to group/global</button></>}</div>
+                    {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}
+                    {c.repo_ignored.length > 0 && <div className="text-[11px] text-amber-700 dark:text-amber-400 ml-5">ignored from .lamplighter: {c.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}
                   </td>
                   <td className="px-2 py-2"><input type="checkbox" checked={c.settings.enabled} onChange={(e) => patch(c.kind, { enabled: e.target.checked })} /></td>
                   <td className="px-2 py-2">
@@ -150,8 +152,23 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
           </tbody>
         </table>
       </div>
+      <RepoConfigNote c={r.repo_config} />
       <ErrorNote error={round.error || fix.error || set.error} />
     </Card>
+  )
+}
+
+/** What the repository's own `.lamplighter/` folder says, under the checks it narrows. */
+function RepoConfigNote({ c }: { c: RepoDetail['repo_config'] }) {
+  if (!c || !c.present) {
+    return <p className="mt-3 -mb-1 text-[11px] text-stone-500">No <code>.lamplighter/config.yaml</code> in this repository. One can turn checks off and make delivery more careful for this repo, never less; <code>.lamplighter/checks/&lt;check&gt;.md</code> adds the repository's own guidance to a check.</p>
+  }
+  return (
+    <div className="mt-3 -mb-1 text-[11px] text-stone-500">
+      <code>{c.path}</code> read at <Sha sha={c.sha} />
+      {c.error ? <span className="text-red-600"> — unusable: {c.error}</span> : <> — it can only narrow what the settings above allow.</>}
+      {c.unknown.length > 0 && <span className="text-amber-700 dark:text-amber-400"> Unknown keys, not used: {c.unknown.join(', ')}.</span>}
+    </div>
   )
 }
 

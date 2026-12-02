@@ -287,4 +287,6 @@ export const MIGRATIONS: string[] = [
   `,
   // 0.9.0: the CI gate. JSON `CiGate` while and after a proposal waits on the repository's own CI.
   `ALTER TABLE proposals ADD COLUMN ci TEXT;`,
+  // 0.10.0: the repository's own `.lamplighter/config.yaml`, cached at the head it was read from (JSON `RepoConfig`).
+  `ALTER TABLE repos ADD COLUMN repo_config TEXT;`,
 ]

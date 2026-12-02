@@ -38,7 +38,7 @@ server/src/
   checks/             check files, settings resolution (default → config → group → repo)
   checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest)
   forges/             gitcli, refs (OwnBranch brand, trailers), github, gitea, git, http, auth (credential resolution)
-  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes)
+  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
   inference/          types, claude-code (MCP query_claude), openai (tool loop), text (tool loop without function calling), driverFor, extractJson
   tools/              workspace (the session toolset), admin (the MCP + chat registry)
   sessions/           session registry, prompts, engine (round, author, validate)
@@ -104,6 +104,7 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
 ## 4. Configuration
 
 `/DATA/config.yaml` is seeded on first boot from env and is what runs afterwards. Settings writes it back.
+A repository's own `.lamplighter/config.yaml` can then narrow a check's settings for that repo only (architecture §5.4).
 
 | Env (first boot only) | Key | Meaning |
 |---|---|---|

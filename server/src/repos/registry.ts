@@ -1,4 +1,5 @@
-import { resolveSettings, type CheckDef } from '../checks/index.js'
+import { resolveSettings, type CheckDef, type ResolvedSettings } from '../checks/index.js'
+import { narrow, repoConfigOf, type Narrowed } from './inrepo.js'
 import type { App } from '../context.js'
 import type { Db } from '../db/index.js'
 import { now } from '../db/index.js'
@@ -23,6 +24,8 @@ export interface RepoRow {
   last_head: string | null
   fetch_error: string | null
   created_at: string
+  /** JSON `RepoConfig`: `.lamplighter/config.yaml` at the last fetched head (repos/inrepo.ts). */
+  repo_config: string | null
 }
 
 export interface GroupRow {
@@ -107,10 +110,19 @@ export function parseSettings(json: string): Record<string, unknown> {
   }
 }
 
-/** A repo's effective settings for one check: defaults, then config, then its group, then itself. */
-export function settingsFor(app: App, repo: RepoRow, def: CheckDef) {
+/**
+ * A repo's effective settings for one check: defaults, then config, then its group, then itself —
+ * then whatever the repository's own `.lamplighter/config.yaml` narrows (repos/inrepo.ts).
+ */
+export function settingsFor(app: App, repo: RepoRow, def: CheckDef): ResolvedSettings {
+  return settingsDetail(app, repo, def).settings
+}
+
+/** `settingsFor`, with what the repository's file changed and what it was refused. */
+export function settingsDetail(app: App, repo: RepoRow, def: CheckDef): Narrowed<ResolvedSettings> {
   const group = getGroup(app.db, repo.group_id)
-  return resolveSettings(def, app.config.current, parseSettings(group.settings_json), parseSettings(repo.settings_json))
+  const operator = resolveSettings(def, app.config.current, parseSettings(group.settings_json), parseSettings(repo.settings_json))
+  return narrow(operator, repoConfigOf(repo.repo_config)?.checks?.[def.kind])
 }
 
 // ── writes: one seam for every surface (REST, chat, admin MCP) ───────────────────────────

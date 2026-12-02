@@ -11,7 +11,9 @@ import { addCredential, asAnyCredential, assertPinnable, credentialFor, credenti
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
 import { getItem, listItems, resolveItem } from '../activity/index.js'
-import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor } from '../repos/registry.js'
+import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
+import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
+import type { ResolvedSettings } from '../checks/index.js'
 import { probeSandbox } from '../sandbox/index.js'
 import { enqueueRound } from '../scheduler/index.js'
 import { maybePropose } from '../sessions/engine.js'
@@ -28,6 +30,19 @@ type Lamp = 'lit' | 'dim' | 'out' | 'unlit' | 'off'
  * admitted, or in a proposal), or clean. What admission put aside does not dim it (§6.4); `later`
  * counts it, so green cannot be reached by deferring quietly.
  */
+
+/** One check's effective settings on a repo, and what the repository's own file did to them. */
+function detailView(d: Narrowed<ResolvedSettings>) {
+  return { settings: d.settings, repo_applied: d.applied, repo_ignored: d.ignored }
+}
+
+/** The repository's `.lamplighter/config.yaml` as last read, for the repo page. */
+function repoConfigView(json: string | null) {
+  const c = repoConfigOf(json)
+  if (!c) return null
+  return { path: REPO_CONFIG_PATH, sha: c.sha, present: c.checks !== null || !!c.error, checks: c.checks, error: c.error ?? null, unknown: c.unknown ?? [] }
+}
+
 export function lamps(app: App, repoKey: string): Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string }> {
   const repo = getRepo(app.db, repoKey)
   const out: Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string }> = {}
@@ -132,7 +147,8 @@ export function registerApi(f: FastifyInstance, app: App): void {
       write: writeAccess(app, r),
       credential: credentialOf(app, r),
       credentials: listCredentialsView(app, r.forge_id),
-      checks: app.checks.list().map((def) => ({ kind: def.kind, title: def.title, scopes: def.scopes, agent: def.agent, settings: settingsFor(app, r, def) })),
+      checks: app.checks.list().map((def) => ({ kind: def.kind, title: def.title, scopes: def.scopes, agent: def.agent, ...detailView(settingsDetail(app, r, def)) })),
+      repo_config: repoConfigView(r.repo_config),
       findings: listFindings(app.db, { repo: key, limit: 500 }).map((x) => ({ ...x, decision: lastDecision(app.db, x.id) })),
       rounds: app.db.prepare('SELECT id, check_kind, kind, scope, status, summary, error, trigger, base_sha, head_sha, proposal_id, started_at, ended_at FROM rounds WHERE repo_key = ? ORDER BY started_at DESC LIMIT 60').all(key),
       proposals: app.db.prepare('SELECT id, check_kind, state, delivery, branch, base_sha, head_sha, summary, error, submitted_ref, created_at, updated_at FROM proposals WHERE repo_key = ? ORDER BY created_at DESC LIMIT 30').all(key),

@@ -5,6 +5,7 @@ import type { DetectorResult } from '../checks/detectors/index.js'
 import type { FindingRow } from '../findings/index.js'
 import type { Precedent } from '../admission/index.js'
 import type { RepoRow } from '../repos/registry.js'
+import { checkGuidance } from '../repos/inrepo.js'
 
 /**
  * Prompts are driver-agnostic: they say what to do and with which tools *by name*. How the tools
@@ -15,8 +16,12 @@ import type { RepoRow } from '../repos/registry.js'
 const CONTEXT_FILES = ['LAMPLIGHTER.md', 'CLAUDE.md']
 const CONTEXT_CHARS = 8000
 
-function repoContext(worktree: string): string {
+function repoContext(worktree: string, kind?: string): string {
   const parts: string[] = []
+  const guidance = kind ? checkGuidance(worktree, kind) : ''
+  if (guidance) parts.push(`### .lamplighter/checks/${kind}.md (from the repository: its guidance for this check)
+
+${guidance}`)
   for (const f of CONTEXT_FILES) {
     const p = join(worktree, f)
     if (!existsSync(p)) continue
@@ -113,7 +118,7 @@ export function roundPrompt(a: RoundPromptArgs): string {
     `## Scope\n\n${scope}`,
     '',
     policyBlock(a.groupPolicy, a.repo.policy),
-    repoContext(a.worktree),
+    repoContext(a.worktree, a.check.kind),
     sandboxBlock(a.sandbox, false),
     hintsBlock(a.hints),
     existing,
@@ -148,7 +153,7 @@ export function authorPrompt(a: AuthorPromptArgs): string {
     `## The check\n\n${a.check.prompt}`,
     '',
     policyBlock(a.groupPolicy, a.repo.policy),
-    repoContext(a.worktree),
+    repoContext(a.worktree, a.check.kind),
     sandboxBlock(a.sandbox, true),
     '',
     '## Findings to fix',

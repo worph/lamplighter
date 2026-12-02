@@ -221,11 +221,32 @@ export interface RepoDetail extends RepoSummary {
   group: Group
   /** The pin choices: the forge's credentials. */
   credentials: { id: string; label: string; is_default: boolean; login?: string }[]
-  checks: { kind: string; title: string; scopes: string[]; agent: string; settings: CheckSettings }[]
+  checks: {
+    kind: string
+    title: string
+    scopes: string[]
+    agent: string
+    settings: CheckSettings
+    /** Keys the repository's own `.lamplighter/config.yaml` narrowed. */
+    repo_applied: string[]
+    /** Keys it set that would have widened the operator's setting: not used. */
+    repo_ignored: { key: string; why: string }[]
+  }[]
+  /** `.lamplighter/config.yaml` as read at the last fetched head; null before the first fetch. */
+  repo_config: RepoConfigView | null
   findings: Finding[]
   rounds: RoundRow[]
   proposals: ProposalRow[]
   events: EventRow[]
+}
+
+export interface RepoConfigView {
+  path: string
+  sha: string
+  present: boolean
+  checks: Record<string, Partial<CheckSettings>> | null
+  error: string | null
+  unknown: string[]
 }
 
 export interface Group {
