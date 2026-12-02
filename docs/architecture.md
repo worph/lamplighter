@@ -5,7 +5,8 @@ describes, the section says so in a **v1:** note; everything else is how the cod
 session sandbox (D8, §10.1) is built since **0.7.0, 2026-11-25**; a **v1 mode:** note says what a
 box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
-work) is built since **0.8.0, 2026-11-26**. Findings from forge issues and feedback (D10, §6.5) are
+work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
+CI judges a fix) since **0.9.0, 2026-12-02**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---

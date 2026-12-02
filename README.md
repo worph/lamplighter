@@ -93,7 +93,10 @@ Where only a model can see it, the model does both, and the result is held to th
    change for its admitted findings in a throwaway worktree and Lamplighter commits it. **The session that wrote a fix
    never judges it**: a fresh, independent session reviews the diff and must find the issues gone
    and nothing new. With the sandbox on, the fix is also judged by the repository's own tests, run on
-   the base and on the proposal in fresh containers, and by the scanners run again on both.
+   the base and on the proposal in fresh containers, and by the scanners run again on both. Last,
+   the repository's **own CI** judges it: Lamplighter pushes the proposal's branch, waits for
+   GitHub or Gitea Actions, and fails the proposal if a check is red there and not on the base.
+   Auto-submit needs that CI green, or, where the repo has no CI, the sandbox tests.
 5. **Delivery.** Per check, per repo group, per repo, for every check alike: `report` (the round's
    report lands in Activity, no code), `branch`, `pr` or `push`, each
    with an *auto-submit* switch saying whether a person approves first. Bare git has no PRs, so
