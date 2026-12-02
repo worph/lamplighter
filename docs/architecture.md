@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**. Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -85,7 +85,10 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    an *alert* and a `blocked` round. It never opens or closes a finding and never burns a repo's
    retry budget (Touchstone's 2026-08-05 lesson).
 7. **A dismissal holds until its input changes.** Re-raising a dismissed finding against the same
-   input is a bug, not a judgement call.
+   input is a bug, not a judgement call. The same holds for a failed fix: its findings are not
+   proposed again until their input changes. Only what the attempt showed is blocked (since 0.11.0):
+   a fix that failed because the line moved blocks nothing, one whose re-scan still reports some
+   findings blocks only those, and a person may **retry** a check's blocked findings at any time.
 8. **Attention is a budget.** The scheduler may not open a PR, push a branch or raise an item past
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject
@@ -538,7 +541,11 @@ cadence, sets the pace:
 - **attention**: max open activity items per repo, max pushes/PRs/branches per rolling hour across
   the fleet (`schedule.deliveries_per_hour`, default 2). An auto-submit held back by the hourly cap
   waits ready, and the tick delivers it once the hour allows (a person may approve it sooner); no
-  new proposal starts on a repo at its item cap.
+  new proposal starts on a repo at its item cap. Since 0.11.0 the cap counts only what **waits on
+  a person**: `proposal-ready`, `pr-open`, `branch-open`, `held` and the repo's alerts. A
+  `pushed` item is a record of what already landed (with Revert), and a report is reading: neither
+  holds the next fix back. Before 0.11.0, six "Pushed to main" records stopped every armed,
+  auto-submitted check on a repo with nothing for a person to decide.
 - **detectors are cheap**: rounds with `agent: none` (deps) or detector-only fast paths do not
   draw on the token budget, so they can run fleet-wide daily.
 
@@ -751,6 +758,22 @@ Two halves on one page:
   arbiter saved); they live on a **Not now** list per repo and fleet-wide, each with its
   rationale and cited precedents, and *take it* / *dismiss* actions (§6.4).
 - **Log**: every round, finding change, proposal step, delivery, decision and alert, as events.
+
+**Where a person looks first is the lamp, so the lamp explains itself** (since 0.11.0):
+
+- **Why not green.** Every dim, out or unlit lamp carries one line saying what holds it, and the
+  one action that moves it: *attention cap: 6 items wait on a person (cap 5) → review them*;
+  *5 findings blocked after a failed attempt (Nov 26: still reported zod) → retry now*; *a fix is
+  waiting for the repository's CI → open it*; *check not armed → fix now*. It is computed by the
+  same gate (`fixGate`) that decides whether a fix starts, so it cannot drift from what happens.
+- **The check page** (`/repos/<repo>/checks/<check>`): the reason, the settings in force (and
+  what the repository's `.lamplighter/` narrowed), the Activity items about this check, its
+  findings (a failed fix's blocked ones marked as such), proposals and rounds. It is a filter on
+  the same data, not a second inbox: resolving an item there resolves it in Activity.
+- **The repo page** opens with **Needs you**: the repo's open items that wait on a person, against
+  the attention cap, with their actions inline; records and reports fold underneath.
+- An item's check is derived (a proposal's, a round's, a `job.<check>` alert's). A failed job's
+  alert now belongs to its repo, so it shows there and counts toward that repo's cap.
 
 Every decision is stored next to what the model proposed (Newsdesk's override log). The repo
 and group policy pages show recent overrides beside the policy prose, so the operator can tighten

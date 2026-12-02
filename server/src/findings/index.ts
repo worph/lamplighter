@@ -293,3 +293,17 @@ export function returnToAdmitted(db: Db, id: string, opts: { proposalId?: string
     db.prepare(`UPDATE findings SET state = 'admitted', proposal_id = NULL, blocked_input = ${blocked}, updated_at = ? WHERE id = ?`).run(t, id)
   }
 }
+
+/**
+ * A person overrides invariant 7 for one check on one repo: findings a failed attempt blocked are
+ * eligible again, before their code changes. Returns how many were unblocked.
+ */
+export function unblockFindings(db: Db, repo: string, check: string): number {
+  return db
+    .prepare(
+      `UPDATE findings SET blocked_input = NULL, updated_at = ?
+        WHERE repo_key = ? AND check_kind = ? AND state = 'admitted' AND proposal_id IS NULL
+          AND blocked_input IS NOT NULL AND blocked_input = input_hash`,
+    )
+    .run(now(), repo, check).changes
+}

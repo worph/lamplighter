@@ -97,18 +97,23 @@ function markStale(app: App, p: ProposalRow, message: string) {
  * attempt was not (§6.2). `block` remembers that this input was tried, so the same findings are
  * not proposed again until what they are about changes.
  */
-function releaseFindings(app: App, p: ProposalRow, to: 'admitted' | 'fixed', block: boolean) {
+function releaseFindings(app: App, p: ProposalRow, to: 'admitted' | 'fixed', block: boolean | ((id: string) => boolean)) {
   const t = now()
   for (const id of JSON.parse(p.finding_ids) as string[]) {
     if (to === 'fixed') markFixed(app.db, id, p.id, t)
-    else returnToAdmitted(app.db, id, { proposalId: p.id, block, t })
+    else returnToAdmitted(app.db, id, { proposalId: p.id, block: typeof block === 'function' ? block(id) : block, t })
   }
 }
 
-export function failProposal(app: App, id: string, reason: string, opts: { block?: boolean } = {}) {
+/**
+ * `block` (default true) remembers the attempt on every finding it covered; `blockOnly` on just
+ * those findings, the rest going back unblocked (a partly failed fix).
+ */
+export function failProposal(app: App, id: string, reason: string, opts: { block?: boolean; blockOnly?: string[] } = {}) {
   const p = mustGet(app, id)
   setState(app, id, 'failed', { error: reason })
-  releaseFindings(app, p, 'admitted', opts.block ?? true)
+  const only = opts.blockOnly ? new Set(opts.blockOnly) : undefined
+  releaseFindings(app, p, 'admitted', only ? (fid) => only.has(fid) : (opts.block ?? true))
   logEvent(app.db, { level: 'warn', code: 'PROPOSAL_FAILED', repo: p.repo_key, message: `${p.check_kind} proposal failed: ${reason.slice(0, 300)}`, detail: { proposal: id } })
 }
 

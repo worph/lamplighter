@@ -46,28 +46,48 @@ export function resolveFor(db: Db, refId: string, resolution: string, reason?: s
   db.prepare("UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_at = ? WHERE ref_id = ? AND state = 'open'").run(resolution, reason ?? null, now(), refId)
 }
 
-/** Whether an alert with this code is open. */
-export function hasOpenAlert(db: Db, code: string): boolean {
-  return !!db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open'").get(code)
+/** Whether an alert with this code is open (for this repo, when it is a repo's alert). */
+export function hasOpenAlert(db: Db, code: string, repo?: string): boolean {
+  return !!db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key IS ?").get(code, repo ?? null)
 }
 
-/** One open alert per code, so an outage is one item rather than one per round. */
-export function openAlert(db: Db, code: string, title: string, body: string): void {
-  if (!hasOpenAlert(db, code)) addItem(db, { kind: 'alert', ref: code, title, body })
+/**
+ * One open alert per code (and repo), so an outage is one item rather than one per round. A
+ * repo's alert (`repo` set) shows on that repo's page and counts toward its attention cap.
+ */
+export function openAlert(db: Db, code: string, title: string, body: string, repo?: string): void {
+  if (!hasOpenAlert(db, code, repo)) addItem(db, { kind: 'alert', ref: code, title, body, repo })
 }
 
-export function listItems(db: Db, f: { state?: 'open' | 'resolved'; repo?: string; limit?: number } = {}): ActivityRow[] {
+/**
+ * The check an item is about, derived rather than stored: a proposal's or a round's check, or the
+ * check a `job.<check>` alert names. Null for box-wide alerts (inference, sandbox, a forge).
+ */
+const CHECK_OF = `COALESCE(
+  (SELECT check_kind FROM proposals WHERE id = activity.ref_id),
+  (SELECT check_kind FROM rounds WHERE id = activity.ref_id),
+  CASE WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'job.%' THEN substr(activity.ref_id, 5) END)`
+
+export function listItems(db: Db, f: { state?: 'open' | 'resolved'; repo?: string; check?: string; limit?: number } = {}): (ActivityRow & { check_kind: string | null })[] {
   const where: string[] = []
   const args: unknown[] = []
   if (f.state) where.push('state = ?'), args.push(f.state)
   if (f.repo) where.push('repo_key = ?'), args.push(f.repo)
+  if (f.check) where.push(`${CHECK_OF} = ?`), args.push(f.check)
   return db
-    .prepare(`SELECT * FROM activity ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`)
-    .all(...args, Math.min(f.limit ?? 200, 1000)) as ActivityRow[]
+    .prepare(`SELECT activity.*, ${CHECK_OF} AS check_kind FROM activity ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`)
+    .all(...args, Math.min(f.limit ?? 200, 1000)) as (ActivityRow & { check_kind: string | null })[]
 }
 
+/**
+ * What counts toward a repo's attention cap: items that wait on a person. A `pushed` item is a
+ * record of what already landed (with a Revert action), not a decision, so it does not hold back
+ * the next fix; neither does a report.
+ */
+export const AWAITING_KINDS = ['proposal-ready', 'branch-open', 'pr-open', 'held', 'alert'] as const
+
 export function openCount(db: Db, repo: string): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM activity WHERE repo_key = ? AND state = 'open' AND kind != 'report'").get(repo) as { n: number }).n
+  return (db.prepare(`SELECT COUNT(*) AS n FROM activity WHERE repo_key = ? AND state = 'open' AND kind IN (${AWAITING_KINDS.map((k) => `'${k}'`).join(',')})`).get(repo) as { n: number }).n
 }
 
 /** What the model proposed beside what the person decided — the raw material for tightening policy. */

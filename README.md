@@ -131,7 +131,7 @@ discloses the hole before the fix ships, so for any repo the forge reports as pu
 | Page | What it is for |
 |---|---|
 | **Chat** (front page) | the administrator chat: ask about any repo, request a round, edit policy; decisive actions (merge, push, delete a branch) need a typed confirmation, the same as Newsdesk's |
-| **Repos** | the fleet: every repo with a light per check (lit, dim, out, never run) and its not-now count, filters by group/forge/visibility; a repo page shows findings, rounds, proposals and its policy |
+| **Repos** | the fleet: every repo with a light per check (lit, dim, out, never run) and its not-now count, filters by group/forge/visibility. Every lamp that is not lit says **why not green** and offers the action that moves it. A repo page opens with **Needs you** (its items waiting on a person, against the attention cap), then findings, rounds, proposals and its policy; each check has its own page with the same, filtered to it |
 | **Activity** | the inbox of things awaiting a person, and below it the log of everything that happened |
 | **Settings** | forges and credentials, groups and policy inheritance, check defaults and delivery switches, schedule, queue and budget, the inference endpoint (driver, URL, token, Test), the admin MCP token |
 
@@ -178,4 +178,5 @@ points at the box's Beacon and claude-code out of the box. Details in
 | **0.8** ✅ | admission: a rule per check, a per-repo arbiter with precedents, and a person decide which findings become work; not-now findings beside the lamp |
 | **0.9** ✅ | the repository's own CI as the last gate: the fix branch is pushed and GitHub/Gitea Actions judge it before it is ready; auto-submit needs that evidence |
 | **0.10** ✅ | the repository's `.lamplighter/` folder: `config.yaml` narrows the operator's settings for that repo, `checks/<kind>.md` adds its guidance |
+| **0.11** ✅ | lamps that explain themselves: a "why not green" line from the same gate that starts fixes, a page per check, **Needs you** on the repo page, retry for blocked findings; the attention cap counts only what waits on a person, and a failed fix blocks only what it showed |
 | **next** | sandbox hardening (egress allowlist, gVisor); GitHub private advisories; batching of cleanup PRs; web push; policy-from-overrides review; onboarding the ~200-repo fleet in waves |

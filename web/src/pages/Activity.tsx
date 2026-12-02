@@ -15,15 +15,16 @@ const KIND: Record<ActivityItem['kind'], { label: string; tone: 'amber' | 'blue'
   alert: { label: 'alert', tone: 'red' },
 }
 
-function Item({ item }: { item: ActivityItem }) {
+export function Item({ item }: { item: ActivityItem }) {
   const qc = useQueryClient()
   const isProposal = ['proposal-ready', 'branch-open', 'pr-open', 'pushed', 'held'].includes(item.kind)
   const p = useQuery({ queryKey: ['proposal', item.ref_id], queryFn: () => api.proposal(item.ref_id!), enabled: isProposal && item.state === 'open' && !!item.ref_id })
   const [note, setNote] = useState('')
-  const ack = useMutation({ mutationFn: () => api.resolveItem(item.id, note || undefined), onSuccess: () => void qc.invalidateQueries({ queryKey: ['activity'] }) })
+  const ack = useMutation({ mutationFn: () => api.resolveItem(item.id, note || undefined), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['activity'] }); void qc.invalidateQueries({ queryKey: ['repo'] }) } })
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['activity'] })
     void qc.invalidateQueries({ queryKey: ['overview'] })
+    void qc.invalidateQueries({ queryKey: ['repo'] })
     void qc.invalidateQueries({ queryKey: ['proposal', item.ref_id] })
   }
   return (

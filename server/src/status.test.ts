@@ -1,0 +1,151 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { addItem, listItems, openAlert, openCount } from './activity/index.js'
+import { lamps } from './api/index.js'
+import { Checks } from './checks/index.js'
+import { configSchema } from './config/index.js'
+import type { App } from './context.js'
+import { openDb } from './db/index.js'
+import { failProposal } from './delivery/index.js'
+import { getFinding, unblockFindings } from './findings/index.js'
+import { Mirrors } from './repos/mirror.js'
+import { getRepo } from './repos/registry.js'
+import { fixGate } from './sessions/engine.js'
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'll-status-'))
+const seed = fileURLToPath(new URL('../../seed', import.meta.url))
+
+/** A bare-git repo with a finished docs round, so its lamp has a verdict. */
+function setup(config: Record<string, unknown> = {}) {
+  const origin = tmp()
+  const g = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@x', ...args], { cwd: origin, encoding: 'utf8' }).trim()
+  g('init', '-q', '-b', 'main')
+  writeFileSync(join(origin, 'README.md'), '# fx\n')
+  g('add', '-A')
+  g('commit', '-qm', 'base')
+  const data = tmp()
+  const db = openDb(join(data, 'db.sqlite'))
+  db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+  db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+  db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r',?,'main','now')").run(origin)
+  db.prepare("INSERT INTO rounds (id, repo_key, check_kind, check_revision, kind, scope, head_sha, trigger, status, started_at) VALUES ('r0','f~r','docs',1,'round','full','abc','cadence','done','2026-12-01')").run()
+  const app = {
+    db, config: { current: configSchema.parse(config) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), kick: () => undefined,
+  } as unknown as App
+  let n = 0
+  const finding = (o: { blocked?: boolean; state?: string } = {}) => {
+    const id = `f${++n}`
+    db.prepare(
+      `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, state, input_hash, blocked_input, first_round, last_round, source, created_at, updated_at)
+       VALUES (?, 'f~r', 'docs', ?, 'c', ?, ?, '', 'minor', 0, ?, 'h', ?, 'r0', 'r0', 'round', ?, 'now')`,
+    ).run(id, `fp_${id}`, `README.md#${id}`, `finding ${id}`, o.state ?? 'admitted', o.blocked ? 'h' : null, `2026-01-0${n}`)
+    return id
+  }
+  const proposal = (id: string, findingIds: string[], state = 'validating') =>
+    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, state, delivery, finding_ids, created_at, updated_at) VALUES (?, 'f~r', 'docs', 'lamplighter/docs/x', 'abc', ?, 'push', ?, 'now', 'now')").run(id, state, JSON.stringify(findingIds))
+  const reason = () => lamps(app, 'f~r').docs!.reason
+  return { app, db, finding, proposal, reason, repo: () => getRepo(db, 'f~r') }
+}
+
+describe('the attention cap', () => {
+  it('counts what waits on a person, not records of what landed or reports', () => {
+    const { db } = setup()
+    for (let i = 0; i < 6; i++) addItem(db, { kind: 'pushed', repo: 'f~r', title: `pushed ${i}` })
+    addItem(db, { kind: 'report', repo: 'f~r', title: 'report' })
+    expect(openCount(db, 'f~r')).toBe(0)
+    addItem(db, { kind: 'proposal-ready', repo: 'f~r', title: 'approve me' })
+    addItem(db, { kind: 'pr-open', repo: 'f~r', title: 'review me' })
+    expect(openCount(db, 'f~r')).toBe(2)
+  })
+
+  it("a failed job's alert belongs to its repo and check", () => {
+    const { db } = setup()
+    openAlert(db, 'job.docs', 'A author job failed', 'boom', 'f~r')
+    openAlert(db, 'job.docs', 'A author job failed', 'boom again', 'f~r')
+    openAlert(db, 'inference.missing', 'Inference backend unreachable', 'x')
+    const items = listItems(db, { state: 'open', repo: 'f~r' })
+    expect(items).toHaveLength(1)
+    expect(items[0]!.check_kind).toBe('docs')
+    expect(openCount(db, 'f~r')).toBe(1)
+    expect(listItems(db, { state: 'open', check: 'docs' }).map((i) => i.title)).toEqual(['A author job failed'])
+  })
+})
+
+describe('a failed fix blocks only what it was shown not to fix', () => {
+  it('blockOnly blocks those findings and releases the rest', () => {
+    const { app, finding, proposal } = setup()
+    const a = finding()
+    const b = finding()
+    proposal('p1', [a, b])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p1' WHERE id IN (?, ?)").run(a, b)
+    failProposal(app, 'p1', 'validation: still reported: a', { blockOnly: [a] })
+    expect(getFinding(app.db, a)!.blocked_input).toBe('h')
+    expect(getFinding(app.db, b)!.blocked_input).toBeNull()
+    expect([getFinding(app.db, a)!.state, getFinding(app.db, b)!.state]).toEqual(['admitted', 'admitted'])
+  })
+
+  it('without blockOnly, a failure blocks every finding, and block: false none', () => {
+    const { app, finding, proposal } = setup()
+    const a = finding()
+    proposal('p1', [a])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p1' WHERE id = ?").run(a)
+    failProposal(app, 'p1', 'the line moved', { block: false })
+    expect(getFinding(app.db, a)!.blocked_input).toBeNull()
+    proposal('p2', [a])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p2' WHERE id = ?").run(a)
+    failProposal(app, 'p2', 'validation: regressed')
+    expect(getFinding(app.db, a)!.blocked_input).toBe('h')
+  })
+})
+
+describe('why a lamp is not green', () => {
+  it('lit when nothing admitted is left', () => {
+    const { reason } = setup()
+    expect(reason().code).toBe('lit')
+  })
+
+  it('the attention cap, with the items to review', () => {
+    const { db, finding, reason } = setup()
+    finding()
+    for (let i = 0; i < 5; i++) addItem(db, { kind: 'alert', repo: 'f~r', ref: `job.x${i}`, title: 'x' })
+    const r = reason()
+    expect(r.code).toBe('cap')
+    expect(r.action).toBe('review-items')
+    expect(r.text).toMatch(/5 item\(s\).*cap 5/)
+  })
+
+  it('blocked findings, with when and why, and a retry that makes them eligible', () => {
+    const { app, finding, proposal, reason, repo } = setup()
+    const a = finding({ blocked: true })
+    proposal('p0', [a], 'failed')
+    app.db.prepare("UPDATE proposals SET error = 'validation: still reported: x', updated_at = '2026-11-25' WHERE id = 'p0'").run()
+    const r = reason()
+    expect(r).toMatchObject({ code: 'blocked', action: 'retry', blocked: 1, blocked_since: '2026-11-25', blocked_why: 'validation: still reported: x' })
+    expect(unblockFindings(app.db, 'f~r', 'docs')).toBe(1)
+    expect(fixGate(app, repo(), app.checks.get('docs')!)).toBeUndefined()
+    expect(reason().code).toBe('starting')
+  })
+
+  it('a fix in flight comes first, and says which proposal', () => {
+    const { finding, proposal, reason } = setup()
+    finding({ state: 'proposed' })
+    proposal('p1', ['f1'], 'ci')
+    expect(reason()).toMatchObject({ code: 'ci', action: 'open-proposal', proposal: 'p1' })
+  })
+
+  it('not armed: only the Fix button starts one', () => {
+    const { finding, reason } = setup({ checks: { docs: { armed: false } } })
+    finding()
+    expect(reason()).toMatchObject({ code: 'not-armed', action: 'fix' })
+  })
+
+  it('findings no one has judged yet', () => {
+    const { finding, reason } = setup()
+    finding({ state: 'open' })
+    expect(reason().code).toBe('judging')
+  })
+})

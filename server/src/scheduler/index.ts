@@ -247,7 +247,7 @@ export class Scheduler {
     } catch (err) {
       this.app.db.prepare("UPDATE queue SET state = 'failed' WHERE id = ?").run(j.id)
       if (!(err instanceof Error && err.name === 'InferenceError')) {
-        openAlert(this.app.db, `job.${j.check_kind}`, `A ${j.job} job failed`, `${j.repo_key} / ${j.check_kind}: ${(err as Error).message}`)
+        openAlert(this.app.db, `job.${j.check_kind}`, `A ${j.job} job failed`, `${j.repo_key} / ${j.check_kind}: ${(err as Error).message}`, j.repo_key)
       }
     } finally {
       // Done rows are history the queue view does not need beyond a day.

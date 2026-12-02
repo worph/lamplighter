@@ -19,6 +19,7 @@ import { detect, hasImageDetectors } from '../sandbox/detect.js'
 import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWorkspace } from '../sandbox/index.js'
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
+import { LineMovedError } from '../repos/push.js'
 import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, type ProposalRow } from '../delivery/index.js'
 
 export interface QueueRow {
@@ -241,22 +242,44 @@ function proposalCandidates(app: App, repo: string, check: string): FindingRow[]
     .all(repo, check) as FindingRow[]
 }
 
+/** Why a check's fix does not start, as a code the UI keys on and a sentence a person reads. */
+export type GateCode = 'off' | 'report' | 'no-write' | 'not-armed' | 'in-flight' | 'cap' | 'nothing' | 'queued'
+export interface Gate {
+  code: GateCode
+  text: string
+  /** The in-flight proposal, for `in-flight`. */
+  proposal?: string
+}
+
+/**
+ * Whether Lamplighter may start a fix for this check now, and if not, why. No side effects: the
+ * repo page's "why not green" line (repos/status.ts) is this same answer, so it cannot drift
+ * from what actually holds a fix back.
+ */
+export function fixGate(app: App, repo: RepoRow, def: CheckDef, foreground = false): Gate | undefined {
+  const s = settingsFor(app, repo, def)
+  if (!s.enabled) return { code: 'off', text: 'check disabled' }
+  if (s.delivery === 'report') return { code: 'report', text: 'delivery is report: findings are reported, never fixed' }
+  const access = writeAccess(app, repo)
+  if (!access.ok) return { code: 'no-write', text: `blocked: ${access.why}` }
+  if (!foreground && !s.armed) return { code: 'not-armed', text: 'check not armed: a fix starts only from the Fix button' }
+  const inflight = app.db
+    .prepare(`SELECT id, state FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL})`)
+    .get(repo.key, def.kind) as { id: string; state: string } | undefined
+  if (inflight) return { code: 'in-flight', text: `a fix is ${inflight.state}`, proposal: inflight.id }
+  const cap = app.config.current.schedule.open_items_per_repo
+  const open = openCount(app.db, repo.key)
+  if (!foreground && open >= cap) return { code: 'cap', text: `attention cap: ${open} item(s) wait on a person in Activity (cap ${cap})` }
+  if (!proposalCandidates(app, repo.key, def.kind).length) return { code: 'nothing', text: 'nothing to fix' }
+  const queued = app.db.prepare("SELECT id FROM queue WHERE job = 'author' AND repo_key = ? AND check_kind = ? AND state IN ('queued','running')").get(repo.key, def.kind)
+  if (queued) return { code: 'queued', text: 'a fix is queued' }
+  return undefined
+}
+
 /** After a round: is there something to fix, and may Lamplighter start fixing it by itself? */
 export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground = false): 'queued' | string {
-  const s = settingsFor(app, repo, def)
-  if (!s.enabled) return 'check disabled'
-  if (s.delivery === 'report') return 'delivery is report'
-  const access = writeAccess(app, repo)
-  if (!access.ok) return `blocked: ${access.why}`
-  if (!foreground && !s.armed) return 'check not armed'
-  const inflight = app.db
-    .prepare(`SELECT id FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL})`)
-    .get(repo.key, def.kind)
-  if (inflight) return 'a proposal for this check is already in flight'
-  if (!foreground && openCount(app.db, repo.key) >= app.config.current.schedule.open_items_per_repo) return 'attention cap reached for this repo'
-  if (!proposalCandidates(app, repo.key, def.kind).length) return 'nothing to fix'
-  const queued = app.db.prepare("SELECT id FROM queue WHERE job = 'author' AND repo_key = ? AND check_kind = ? AND state IN ('queued','running')").get(repo.key, def.kind)
-  if (queued) return 'already queued'
+  const gate = fixGate(app, repo, def, foreground)
+  if (gate) return gate.text
   app.db
     .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at) VALUES (?, 'author', ?, ?, 'full', ?, 3, ?, ?)")
     .run(newId('q'), repo.key, def.kind, foreground ? 1 : 0, foreground ? 'request' : 'round', now())
@@ -366,7 +389,8 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
   const roundId = newId('r')
   const onError = (err: unknown, infra: boolean) => {
     infraAlert(app, err)
-    failProposal(app, p.id, `validation could not run: ${(err as Error).message}`, { block: !infra })
+    // The line moving under the proposal says nothing about the fix: its findings stay eligible.
+    failProposal(app, p.id, `validation could not run: ${(err as Error).message}`, { block: !infra && !(err instanceof LineMovedError) })
   }
   await inRound(app, repo, roundId, onError, async (r) => {
     insertRound(app, { id: roundId, repo: repo.key, def, kind: 'confirm', scope: 'diff', base: p.base_sha, head: p.head_sha!, proposal: p.id, trigger })
@@ -389,7 +413,12 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       const verdict = [scan.unfixed.length ? `still reported: ${scan.unfixed.join('; ')}` : '', scan.introduced.length ? `new: ${scan.introduced.join('; ')}` : ''].filter(Boolean).join(' · ')
       app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ok: false, round: roundId, verdict, remaining: [], mechanical: tests, scan }), now(), p.id)
       endRound(app, roundId, { status: 'done', summary: 'scanners disagree', report: `# Validation of ${p.id}\n\n${verdict}\n\n${testsReport}\n\n${scanReport}` })
-      failProposal(app, p.id, `validation: ${verdict}`)
+      // Only the findings the scanners still report were shown not to be fixed by this attempt;
+      // the others go back unblocked, so the next attempt can take them without the hard one.
+      // A change that introduced something blocks them all: the attempt as a whole was wrong.
+      const stillReported = new Set(scan.unfixedKeys)
+      const blockOnly = scan.introduced.length ? undefined : addressed.filter((f) => stillReported.has(`${f.check_kind}|${f.category}|${f.anchor}`)).map((f) => f.id)
+      failProposal(app, p.id, `validation: ${verdict}`, { blockOnly })
       return
     }
     const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))

@@ -11,6 +11,8 @@ import { addCredential, asAnyCredential, assertPinnable, credentialFor, credenti
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
 import { getItem, listItems, resolveItem } from '../activity/index.js'
+import { checkReason, type Reason } from '../repos/status.js'
+import { unblockFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
@@ -43,13 +45,13 @@ function repoConfigView(json: string | null) {
   return { path: REPO_CONFIG_PATH, sha: c.sha, present: c.checks !== null || !!c.error, checks: c.checks, error: c.error ?? null, unknown: c.unknown ?? [] }
 }
 
-export function lamps(app: App, repoKey: string): Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string }> {
+export function lamps(app: App, repoKey: string): Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string; reason: Reason }> {
   const repo = getRepo(app.db, repoKey)
-  const out: Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string }> = {}
+  const out: Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string; reason: Reason }> = {}
   for (const def of app.checks.list()) {
     const last = app.db
-      .prepare("SELECT status, started_at FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' ORDER BY started_at DESC LIMIT 1")
-      .get(repoKey, def.kind) as { status: string; started_at: string } | undefined
+      .prepare("SELECT status, started_at, error FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' ORDER BY started_at DESC LIMIT 1")
+      .get(repoKey, def.kind) as { status: string; started_at: string; error: string | null } | undefined
     const count = (states: string) =>
       (app.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE repo_key = ? AND check_kind = ? AND state IN (${states})`).get(repoKey, def.kind) as { n: number }).n
     const open = count("'open','admitted','proposed'")
@@ -58,12 +60,12 @@ export function lamps(app: App, repoKey: string): Record<string, { lamp: Lamp; o
     // round shows unlit, not lit with nothing found.
     const done = last?.status === 'running'
       ? (app.db
-          .prepare("SELECT status FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' AND status != 'running' ORDER BY started_at DESC LIMIT 1")
-          .get(repoKey, def.kind) as { status: string } | undefined)
+          .prepare("SELECT status, error FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' AND status != 'running' ORDER BY started_at DESC LIMIT 1")
+          .get(repoKey, def.kind) as { status: string; error: string | null } | undefined)
       : last
     const enabled = settingsFor(app, repo, def).enabled
     const lamp: Lamp = !enabled ? 'off' : !done ? 'unlit' : done.status === 'blocked' || done.status === 'failed' ? 'out' : open ? 'dim' : 'lit'
-    out[def.kind] = { lamp, open, later, last: last?.started_at, status: last?.status }
+    out[def.kind] = { lamp, open, later, last: last?.started_at, status: last?.status, reason: checkReason(app, repo, def, lamp, done?.status ?? last?.status, done?.error) }
   }
   return out
 }
@@ -149,7 +151,13 @@ export function registerApi(f: FastifyInstance, app: App): void {
       credentials: listCredentialsView(app, r.forge_id),
       checks: app.checks.list().map((def) => ({ kind: def.kind, title: def.title, scopes: def.scopes, agent: def.agent, ...detailView(settingsDetail(app, r, def)) })),
       repo_config: repoConfigView(r.repo_config),
-      findings: listFindings(app.db, { repo: key, limit: 500 }).map((x) => ({ ...x, decision: lastDecision(app.db, x.id) })),
+      activity: listItems(app.db, { state: 'open', repo: key, limit: 100 }),
+      cap: app.config.current.schedule.open_items_per_repo,
+      findings: listFindings(app.db, { repo: key, limit: 500 }).map((x) => ({
+        ...x, decision: lastDecision(app.db, x.id),
+        // Not proposed again until its input changes or a person retries (invariant 7).
+        blocked: x.state === 'admitted' && !!x.blocked_input && x.blocked_input === x.input_hash,
+      })),
       rounds: app.db.prepare('SELECT id, check_kind, kind, scope, status, summary, error, trigger, base_sha, head_sha, proposal_id, started_at, ended_at FROM rounds WHERE repo_key = ? ORDER BY started_at DESC LIMIT 60').all(key),
       proposals: app.db.prepare('SELECT id, check_kind, state, delivery, branch, base_sha, head_sha, summary, error, submitted_ref, created_at, updated_at FROM proposals WHERE repo_key = ? ORDER BY created_at DESC LIMIT 30').all(key),
       events: listEvents(app.db, { repo: key, limit: 50 }),
@@ -202,6 +210,17 @@ export function registerApi(f: FastifyInstance, app: App): void {
     return { result: maybePropose(app, getRepo(app.db, key), def, true) }
   })
 
+  // A person retries findings a failed attempt blocked (invariant 7 overridden for this check).
+  f.post('/api/v1/repos/:key/checks/:check/retry', async (req) => {
+    const { key, check } = req.params as { key: string; check: string }
+    const def = app.checks.get(check)
+    if (!def) throw new Error(`no check ${check}`)
+    const repo = getRepo(app.db, key)
+    const unblocked = unblockFindings(app.db, repo.key, def.kind)
+    logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by a person` })
+    return { unblocked, result: maybePropose(app, repo, def, true) }
+  })
+
   f.post('/api/v1/repos/:key/fetch', async (req) => {
     const key = (req.params as { key: string }).key
     await app.pollNow(key)
@@ -250,8 +269,8 @@ export function registerApi(f: FastifyInstance, app: App): void {
 
   // ── activity ──────────────────────────────────────────────────────────────────────────
   f.get('/api/v1/activity', async (req) => {
-    const q = req.query as { state?: 'open' | 'resolved'; repo?: string }
-    return { items: listItems(app.db, { state: q.state, repo: q.repo, limit: 200 }), events: listEvents(app.db, { limit: 150 }) }
+    const q = req.query as { state?: 'open' | 'resolved'; repo?: string; check?: string }
+    return { items: listItems(app.db, { state: q.state, repo: q.repo, check: q.check, limit: 200 }), events: listEvents(app.db, { limit: 150 }) }
   })
   f.post('/api/v1/activity/:id/resolve', async (req) => {
     const id = (req.params as { id: string }).id

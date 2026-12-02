@@ -1,0 +1,122 @@
+import type { CheckDef } from '../checks/index.js'
+import type { App } from '../context.js'
+import { IN_FLIGHT_SQL } from '../delivery/index.js'
+import { fixGate } from '../sessions/engine.js'
+import type { RepoRow } from './registry.js'
+
+/**
+ * "Why is this lamp not green?" in one line, per check and repo. Built from the same gate that
+ * decides whether a fix starts (`fixGate`), plus what the gate does not cover: rounds that have
+ * not run or failed, findings no one has judged yet, and findings a failed attempt blocked.
+ *
+ * `action` says what a person can do about it, so the UI can offer the button next to the line.
+ */
+export type ReasonCode =
+  | 'off' | 'never-run' | 'round-failed' | 'lit'
+  | 'judging' | 'blocked' | 'fixing' | 'ci' | 'awaiting-you' | 'held'
+  | 'report' | 'no-write' | 'not-armed' | 'cap' | 'queued' | 'starting'
+
+export type ReasonAction = 'review-items' | 'retry' | 'fix' | 'open-proposal' | 'run-round' | 'settings'
+
+export interface Reason {
+  code: ReasonCode
+  text: string
+  action?: ReasonAction
+  /** The proposal the line is about, when there is one. */
+  proposal?: string
+  /** Admitted findings no attempt will take until their input changes, or a person retries. */
+  blocked: number
+  /** When the oldest of those was blocked (the failed proposal's time), and why it failed. */
+  blocked_since?: string
+  blocked_why?: string
+}
+
+const PROPOSAL_REASON: Record<string, { code: ReasonCode; text: string; action: ReasonAction }> = {
+  drafting: { code: 'fixing', text: 'a fix is being written', action: 'open-proposal' },
+  validating: { code: 'fixing', text: 'a fix is being validated', action: 'open-proposal' },
+  ci: { code: 'ci', text: "a fix is waiting for the repository's CI", action: 'open-proposal' },
+  ready: { code: 'awaiting-you', text: 'a validated fix waits for your approval', action: 'open-proposal' },
+  submitted: { code: 'awaiting-you', text: 'a fix is out for review on the forge (PR or branch)', action: 'open-proposal' },
+  held: { code: 'held', text: 'a sensitive fix is held: the repository is public', action: 'open-proposal' },
+}
+
+interface Counts {
+  open: number
+  admitted: number
+  blocked: number
+}
+
+function counts(app: App, repo: string, check: string): Counts {
+  const r = app.db
+    .prepare(
+      `SELECT
+         SUM(state = 'open') AS open,
+         SUM(state = 'admitted' AND proposal_id IS NULL) AS admitted,
+         SUM(state = 'admitted' AND proposal_id IS NULL AND blocked_input IS NOT NULL AND blocked_input = input_hash) AS blocked
+       FROM findings WHERE repo_key = ? AND check_kind = ?`,
+    )
+    .get(repo, check) as { open: number | null; admitted: number | null; blocked: number | null }
+  return { open: r.open ?? 0, admitted: r.admitted ?? 0, blocked: r.blocked ?? 0 }
+}
+
+function lastFailure(app: App, repo: string, check: string): { at: string; why: string } | undefined {
+  const p = app.db
+    .prepare("SELECT updated_at, error FROM proposals WHERE repo_key = ? AND check_kind = ? AND state = 'failed' ORDER BY updated_at DESC LIMIT 1")
+    .get(repo, check) as { updated_at: string; error: string | null } | undefined
+  return p ? { at: p.updated_at, why: (p.error ?? '').slice(0, 300) } : undefined
+}
+
+/**
+ * The reason for one check on one repo. `lamp` and `lastStatus` come from the caller (the lamp
+ * is computed there from rounds and findings); this only explains it.
+ */
+export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string, lastStatus?: string, lastError?: string | null): Reason {
+  const c = counts(app, repo.key, def.kind)
+  const blockedInfo = () => {
+    if (!c.blocked) return { blocked: 0 }
+    const f = lastFailure(app, repo.key, def.kind)
+    return { blocked: c.blocked, blocked_since: f?.at, blocked_why: f?.why }
+  }
+  if (lamp === 'off') return { code: 'off', text: 'check disabled', action: 'settings', blocked: 0 }
+  if (lamp === 'unlit') return { code: 'never-run', text: lastStatus === 'running' ? 'first round running' : 'never run on this repository', action: 'run-round', blocked: 0 }
+  if (lamp === 'out') return { code: 'round-failed', text: `the last round ${lastStatus}${lastError ? `: ${lastError.slice(0, 200)}` : ''}`, action: 'run-round', blocked: 0 }
+  if (lamp === 'lit') return { code: 'lit', text: 'nothing admitted is left', blocked: 0 }
+
+  // Dim: findings are open. What is in flight comes first: it is the next thing that happens.
+  const inflight = app.db
+    .prepare(`SELECT id, state FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL}) ORDER BY created_at DESC LIMIT 1`)
+    .get(repo.key, def.kind) as { id: string; state: string } | undefined
+  if (inflight) {
+    const r = PROPOSAL_REASON[inflight.state] ?? { code: 'fixing' as const, text: `a fix is ${inflight.state}`, action: 'open-proposal' as const }
+    return { ...r, proposal: inflight.id, ...blockedInfo() }
+  }
+
+  const eligible = c.admitted - c.blocked
+  if (!eligible) {
+    if (c.blocked) {
+      return { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt: not retried until their code changes`, action: 'retry', ...blockedInfo() }
+    }
+    if (c.open) return { code: 'judging', text: `${c.open} finding(s) not judged yet: admission (rule or arbiter) decides which become work`, blocked: 0 }
+  }
+
+  const gate = fixGate(app, repo, def)
+  const extra = c.blocked ? ` (and ${c.blocked} blocked after a failed attempt)` : ''
+  if (gate) {
+    switch (gate.code) {
+      case 'cap': return { code: 'cap', text: gate.text + extra, action: 'review-items', ...blockedInfo() }
+      case 'not-armed': return { code: 'not-armed', text: gate.text + extra, action: 'fix', ...blockedInfo() }
+      case 'report': return { code: 'report', text: gate.text, action: 'settings', ...blockedInfo() }
+      case 'no-write': return { code: 'no-write', text: gate.text, action: 'settings', ...blockedInfo() }
+      case 'queued': return { code: 'queued', text: gate.text + extra, ...blockedInfo() }
+      case 'off': return { code: 'off', text: gate.text, action: 'settings', blocked: 0 }
+      case 'in-flight': return { code: 'fixing', text: gate.text, action: 'open-proposal', proposal: gate.proposal, ...blockedInfo() }
+      case 'nothing':
+        // Admitted findings exist but none is a candidate: all blocked (handled above) or all
+        // taken by a proposal that has since ended without releasing them. Say what is open.
+        return c.open
+          ? { code: 'judging', text: `${c.open} finding(s) not judged yet`, ...blockedInfo() }
+          : { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt`, action: 'retry', ...blockedInfo() }
+    }
+  }
+  return { code: 'starting', text: `a fix for ${eligible} finding(s) starts on the next tick, within the session budget${extra}`, ...blockedInfo() }
+}

@@ -51,7 +51,7 @@ export default function Repos() {
                     </td>
                     <td className="px-2 py-2 text-xs"><code>{r.line}</code> <span className="text-stone-400 font-mono">{r.last_head?.slice(0, 7)}</span></td>
                     {kinds.map((k) => (
-                      <td key={k} className="px-1.5 py-2 text-center"><LampDot state={r.lamps[k]?.lamp ?? 'unlit'} count={r.lamps[k]?.open} later={r.lamps[k]?.later} title={k} /></td>
+                      <td key={k} className="px-1.5 py-2 text-center"><Link to={`/repos/${encodeURIComponent(r.key)}/checks/${k}`}><LampDot state={r.lamps[k]?.lamp ?? 'unlit'} count={r.lamps[k]?.open} later={r.lamps[k]?.later} title={r.lamps[k]?.reason && r.lamps[k]?.lamp !== 'lit' ? `${k} — ${r.lamps[k]!.reason!.text}` : k} /></Link></td>
                     ))}
                     <td className="px-4 py-2 text-xs text-stone-500">{r.fetch_error ? <span className="text-red-600" title={r.fetch_error}>fetch failed</span> : ago(r.last_fetch_at)}</td>
                   </tr>

@@ -32,6 +32,19 @@ export interface Lamp {
   later: number
   last?: string
   status?: string
+  /** Why the lamp is not green, from the same gate that decides whether a fix starts. */
+  reason?: Reason
+}
+
+export type ReasonAction = 'review-items' | 'retry' | 'fix' | 'open-proposal' | 'run-round' | 'settings'
+export interface Reason {
+  code: string
+  text: string
+  action?: ReasonAction
+  proposal?: string
+  blocked: number
+  blocked_since?: string
+  blocked_why?: string
 }
 
 export interface WriteAccess {
@@ -101,6 +114,8 @@ export interface Finding {
   sensitive: number
   state: FindingState
   proposal_id: string | null
+  /** Admitted, but not proposed again until its input changes or a person retries. */
+  blocked?: boolean
   source: string
   updated_at: string
   /** The latest decision on it, if any. */
@@ -189,7 +204,12 @@ export interface ActivityItem {
   reason: string | null
   created_at: string
   resolved_at: string | null
+  /** The check the item is about (a proposal's, a round's, a job alert's); null for box-wide alerts. */
+  check_kind?: string | null
 }
+
+/** Items that wait on a person and count toward a repo's attention cap. */
+export const AWAITING_KINDS: ActivityItem['kind'][] = ['proposal-ready', 'branch-open', 'pr-open', 'held', 'alert']
 
 export interface QueueRow {
   id: string
@@ -234,6 +254,10 @@ export interface RepoDetail extends RepoSummary {
   }[]
   /** `.lamplighter/config.yaml` as read at the last fetched head; null before the first fetch. */
   repo_config: RepoConfigView | null
+  /** Open Activity items for this repo. */
+  activity: ActivityItem[]
+  /** The attention cap: open items that wait on a person, at most, before no new fix starts. */
+  cap: number
   findings: Finding[]
   rounds: RoundRow[]
   proposals: ProposalRow[]
@@ -340,6 +364,7 @@ export const api = {
   patchRepo: (key: string, b: Record<string, unknown>) => request(`/api/v1/repos/${encodeURIComponent(key)}`, { method: 'PATCH', json: b }),
   deleteRepo: (key: string) => request(`/api/v1/repos/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   requestRound: (key: string, check: string, scope: 'full' | 'diff' = 'full') => request(`/api/v1/repos/${encodeURIComponent(key)}/rounds`, { method: 'POST', json: { check, scope } }),
+  retryCheck: (key: string, check: string) => request<{ unblocked: number; result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}/retry`, { method: 'POST', json: {} }),
   requestFix: (key: string, check: string) => request<{ result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/fix`, { method: 'POST', json: { check } }),
   fetchRepo: (key: string) => request(`/api/v1/repos/${encodeURIComponent(key)}/fetch`, { method: 'POST' }),
   setRepoCheck: (key: string, check: string, s: Partial<CheckSettings> | null) => request(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}`, { method: 'PUT', json: s }),

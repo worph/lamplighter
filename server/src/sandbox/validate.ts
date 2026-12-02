@@ -161,6 +161,8 @@ export interface ScanCheck {
   ok: boolean
   /** Addressed findings a scanner still reports on the proposal. */
   unfixed: string[]
+  /** The same, as `check|category|anchor` keys. */
+  unfixedKeys: string[]
   /** What a scanner reports on the proposal and not on base. */
   introduced: string[]
   notes: string[]
@@ -198,7 +200,7 @@ export async function scanCheck(
   addressed: { check: string; category: string; anchor: string }[],
 ): Promise<ScanCheck> {
   const withDetectors = checks.filter((c) => c.detectors.length)
-  if (!withDetectors.length) return { ran: false, ok: true, unfixed: [], introduced: [], notes: ['no detector applies'] }
+  if (!withDetectors.length) return { ran: false, ok: true, unfixed: [], unfixedKeys: [], introduced: [], notes: ['no detector applies'] }
   let before: Awaited<ReturnType<typeof scanAt>>
   let after: Awaited<ReturnType<typeof scanAt>>
   try {
@@ -208,14 +210,12 @@ export async function scanCheck(
     // The sandbox failing blocks the round (the caller); a registry or OSV hiccup in a built-in
     // detector only means this step could not run — it says nothing about the change (invariant 6).
     if (err instanceof SandboxError) throw err
-    return { ran: false, ok: true, unfixed: [], introduced: [], notes: [`the scanners could not run: ${(err as Error).message}`] }
+    return { ran: false, ok: true, unfixed: [], unfixedKeys: [], introduced: [], notes: [`the scanners could not run: ${(err as Error).message}`] }
   }
-  const unfixed = addressed
-    .map((a) => `${a.check}|${a.category}|${a.anchor}`)
-    .filter((k) => before.found.has(k) && after.found.has(k))
-    .map((k) => after.found.get(k)!)
+  const unfixedKeys = addressed.map((a) => `${a.check}|${a.category}|${a.anchor}`).filter((k) => before.found.has(k) && after.found.has(k))
+  const unfixed = unfixedKeys.map((k) => after.found.get(k)!)
   const introduced = [...after.found.entries()].filter(([k]) => !before.found.has(k)).map(([, title]) => title)
-  return { ran: true, ok: !unfixed.length && !introduced.length, unfixed, introduced, notes: [...new Set(after.notes)] }
+  return { ran: true, ok: !unfixed.length && !introduced.length, unfixed, unfixedKeys, introduced, notes: [...new Set(after.notes)] }
 }
 
 export function renderScan(s: ScanCheck): string {

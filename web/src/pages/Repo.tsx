@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ago, api, type CheckSettings, type Decision, type Finding, type RepoDetail } from '../api'
+import { ago, api, AWAITING_KINDS, type ActivityItem, type CheckSettings, type Decision, type Finding, type Lamp, type ProposalRow, type Reason, type RepoDetail, type RoundRow } from '../api'
+import { Item } from './Activity'
 import { AdmissionSelect, Badge, Button, Card, Empty, ErrorNote, LampDot, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export default function Repo() {
@@ -44,40 +45,12 @@ export default function Repo() {
           authored only to fail at the push. Pick another credential above, or see <Link className="underline" to="/settings">Settings → Forges</Link>.
         </div>
       )}
+      <NeedsYouCard items={r.activity} cap={r.cap} />
       <ChecksCard r={r} refresh={refresh} />
       <FindingsCard findings={r.findings} refresh={refresh} />
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Proposals">
-          {r.proposals.length === 0 ? <Empty>No proposals yet.</Empty> : (
-            <ul className="divide-y divide-stone-100 dark:divide-stone-800 text-sm">
-              {r.proposals.map((p) => (
-                <li key={p.id} className="py-2">
-                  <Link to={`/proposals/${p.id}`} className="hover:underline font-medium">{(p.summary ?? p.check_kind).split('\n')[0]}</Link>
-                  <div className="flex gap-1.5 mt-0.5 text-xs items-center">
-                    <Badge tone={stateTone(p.state)}>{p.state}</Badge><Badge>{p.check_kind}</Badge><Badge>{p.delivery}</Badge>
-                    <span className="text-stone-500">{ago(p.updated_at)}</span>
-                  </div>
-                  {p.error && <p className="text-xs text-stone-500 mt-0.5 line-clamp-2">{p.error}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card title="Rounds">
-          {r.rounds.length === 0 ? <Empty>No rounds yet.</Empty> : (
-            <ul className="divide-y divide-stone-100 dark:divide-stone-800 text-sm">
-              {r.rounds.map((x) => (
-                <li key={x.id} className="py-1.5 flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <Link to={`/rounds/${x.id}`} className="hover:underline">{x.kind === 'arbitrate' ? 'admission' : x.check_kind} <span className="text-stone-500">{x.kind === 'round' ? x.scope : x.kind === 'author' ? 'fix' : x.kind === 'arbitrate' ? 'arbiter' : 'validation'}</span></Link>
-                    <div className="text-xs text-stone-500 truncate">{x.error ?? x.summary ?? ''}</div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0"><Badge tone={stateTone(x.status)}>{x.status}</Badge><span className="text-xs text-stone-500">{ago(x.started_at)}</span></div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <ProposalsCard proposals={r.proposals} />
+        <RoundsCard rounds={r.rounds} />
       </div>
       <PolicyCard r={r} refresh={refresh} />
       <Card title="Log">
@@ -127,7 +100,8 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
               return (
                 <tr key={c.kind} className="border-b last:border-0 border-stone-100 dark:border-stone-800/70">
                   <td className="px-4 py-2">
-                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} /> <span className="font-medium">{c.title}</span></div>
+                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
+                    {lamp?.reason && lamp.lamp !== 'lit' && <div className="ml-5 mt-0.5"><ReasonLine repo={r.key} check={c.kind} lamp={lamp} refresh={refresh} compact /></div>}
                     <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={() => set.mutate({ check: c.kind, s: null })}>reset to group/global</button></>}</div>
                     {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}
                     {c.repo_ignored.length > 0 && <div className="text-[11px] text-amber-700 dark:text-amber-400 ml-5">ignored from .lamplighter: {c.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}
@@ -172,6 +146,110 @@ function RepoConfigNote({ c }: { c: RepoDetail['repo_config'] }) {
   )
 }
 
+/** Open Activity items for this repo: what waits on a person first, then records and reports. */
+export function NeedsYouCard({ items, cap, title = 'Needs you' }: { items: ActivityItem[]; cap?: number; title?: string }) {
+  const waiting = items.filter((i) => AWAITING_KINDS.includes(i.kind))
+  const rest = items.filter((i) => !AWAITING_KINDS.includes(i.kind))
+  const [showRest, setShowRest] = useState(false)
+  if (!items.length) return null
+  return (
+    <div id="needs-you">
+      <Card
+        title={`${title} (${waiting.length})`}
+        actions={cap !== undefined && <span className={`text-xs ${waiting.length >= cap ? 'text-red-600 font-medium' : 'text-stone-500'}`}>{waiting.length >= cap ? `attention cap reached (${cap}): no new fix starts until some are handled` : `attention cap ${waiting.length}/${cap}`}</span>}
+      >
+        {waiting.length === 0 ? <Empty>Nothing waits on you here.</Empty> : <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">{waiting.map((i) => <Item key={i.id} item={i} />)}</ul>}
+        {rest.length > 0 && (
+          <div className="mt-3 border-t border-stone-100 dark:border-stone-800 pt-2">
+            <button className="text-xs text-stone-500 underline" onClick={() => setShowRest(!showRest)}>
+              {showRest ? 'Hide' : 'Show'} {rest.length} record(s) and report(s) — they do not hold fixes back
+            </button>
+            {showRest && <ul className="divide-y divide-stone-100 dark:divide-stone-800">{rest.map((i) => <Item key={i.id} item={i} />)}</ul>}
+          </div>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+const REASON_TONE: Record<string, string> = {
+  cap: 'text-red-700 dark:text-red-400', blocked: 'text-red-700 dark:text-red-400', 'round-failed': 'text-red-700 dark:text-red-400', 'no-write': 'text-red-700 dark:text-red-400',
+  'awaiting-you': 'text-amber-700 dark:text-amber-400', held: 'text-amber-700 dark:text-amber-400', 'not-armed': 'text-amber-700 dark:text-amber-400',
+}
+
+/** "Why is this lamp not green", with the one action that moves it. */
+export function ReasonLine({ repo, check, lamp, refresh, compact }: { repo: string; check: string; lamp: Lamp; refresh: () => void; compact?: boolean }) {
+  const r = lamp.reason as Reason
+  const retry = useMutation({ mutationFn: () => api.retryCheck(repo, check), onSuccess: refresh })
+  const fix = useMutation({ mutationFn: () => api.requestFix(repo, check), onSuccess: refresh })
+  const round = useMutation({ mutationFn: () => api.requestRound(repo, check, 'full'), onSuccess: refresh })
+  const btn = 'ml-1.5 underline font-medium'
+  const action = (() => {
+    switch (r.action) {
+      case 'review-items': return <a className={btn} href="#needs-you">review them</a>
+      case 'retry': return <button className={btn} onClick={() => retry.mutate()} disabled={retry.isPending}>retry now</button>
+      case 'fix': return <button className={btn} onClick={() => fix.mutate()} disabled={fix.isPending}>fix now</button>
+      case 'open-proposal': return r.proposal ? <Link className={btn} to={`/proposals/${r.proposal}`}>open it</Link> : null
+      case 'run-round': return <button className={btn} onClick={() => round.mutate()} disabled={round.isPending}>run a round</button>
+      case 'settings': return <Link className={btn} to="/settings">settings</Link>
+      default: return null
+    }
+  })()
+  const blockedNote = r.blocked > 0 && r.code !== 'blocked' && !compact ? (
+    <> · {r.blocked} blocked <button className={btn} onClick={() => retry.mutate()} disabled={retry.isPending}>retry them</button></>
+  ) : null
+  return (
+    <div className={`text-[11px] ${REASON_TONE[r.code] ?? 'text-stone-500'}`}>
+      <span className="font-medium">Why not green:</span> {r.text}{action}{blockedNote}
+      {!compact && r.blocked > 0 && r.blocked_why && <div className="text-stone-500 mt-0.5">Last failed fix{r.blocked_since ? ` (${ago(r.blocked_since)})` : ''}: {r.blocked_why}</div>}
+      {retry.data && <span className="text-stone-500"> · {retry.data.unblocked} unblocked: {retry.data.result}</span>}
+      {fix.data && <span className="text-stone-500"> · {fix.data.result}</span>}
+      <ErrorNote error={retry.error || fix.error || round.error} />
+    </div>
+  )
+}
+
+export function ProposalsCard({ proposals }: { proposals: ProposalRow[] }) {
+  return (
+    <Card title="Proposals">
+      {proposals.length === 0 ? <Empty>No proposals yet.</Empty> : (
+        <ul className="divide-y divide-stone-100 dark:divide-stone-800 text-sm">
+          {proposals.map((p) => (
+            <li key={p.id} className="py-2">
+              <Link to={`/proposals/${p.id}`} className="hover:underline font-medium">{(p.summary ?? p.check_kind).split('\n')[0]}</Link>
+              <div className="flex gap-1.5 mt-0.5 text-xs items-center">
+                <Badge tone={stateTone(p.state)}>{p.state}</Badge><Badge>{p.check_kind}</Badge><Badge>{p.delivery}</Badge>
+                <span className="text-stone-500">{ago(p.updated_at)}</span>
+              </div>
+              {p.error && <p className="text-xs text-stone-500 mt-0.5 line-clamp-2">{p.error}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+export function RoundsCard({ rounds }: { rounds: RoundRow[] }) {
+  return (
+    <Card title="Rounds">
+      {rounds.length === 0 ? <Empty>No rounds yet.</Empty> : (
+        <ul className="divide-y divide-stone-100 dark:divide-stone-800 text-sm">
+          {rounds.map((x) => (
+            <li key={x.id} className="py-1.5 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <Link to={`/rounds/${x.id}`} className="hover:underline">{x.kind === 'arbitrate' ? 'admission' : x.check_kind} <span className="text-stone-500">{x.kind === 'round' ? x.scope : x.kind === 'author' ? 'fix' : x.kind === 'arbitrate' ? 'arbiter' : 'validation'}</span></Link>
+                <div className="text-xs text-stone-500 truncate">{x.error ?? x.summary ?? ''}</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0"><Badge tone={stateTone(x.status)}>{x.status}</Badge><span className="text-xs text-stone-500">{ago(x.started_at)}</span></div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
 const ACTIVE = ['open', 'admitted', 'proposed']
 const NOT_NOW = ['deferred', 'declined']
 const STATE_LABEL: Record<string, string> = { open: 'not judged yet', deferred: 'not now' }
@@ -196,7 +274,7 @@ function DecisionNote({ d }: { d: Decision }) {
   )
 }
 
-function FindingsCard({ findings, refresh }: { findings: Finding[]; refresh: () => void }) {
+export function FindingsCard({ findings, refresh, title }: { findings: Finding[]; refresh: () => void; title?: string }) {
   const [show, setShow] = useState<'active' | 'later' | 'all'>('active')
   const [open, setOpen] = useState<string>()
   const dismiss = useMutation({ mutationFn: (a: { id: string; reason: string }) => api.dismiss(a.id, a.reason), onSuccess: refresh })
@@ -207,7 +285,7 @@ function FindingsCard({ findings, refresh }: { findings: Finding[]; refresh: () 
   const list = show === 'active' ? active : show === 'later' ? later : findings
   return (
     <Card
-      title={`Findings (${active.length} active${later.length ? ` · ${later.length} not now` : ''})`}
+      title={`${title ?? 'Findings'} (${active.length} active${later.length ? ` · ${later.length} not now` : ''})`}
       actions={
         <select className={`${inputCls} !w-auto !py-1 text-xs`} value={show} onChange={(e) => setShow(e.target.value as 'active' | 'later' | 'all')}>
           <option value="active">active: admitted, in a proposal, not judged yet</option>
@@ -226,6 +304,7 @@ function FindingsCard({ findings, refresh }: { findings: Finding[]; refresh: () 
                   <Badge>{f.check_kind}</Badge>
                   <span className="text-sm font-medium">{f.title}</span>
                   <Badge tone={stateTone(f.state)}>{STATE_LABEL[f.state] ?? f.state}</Badge>
+                  {f.blocked && <span title="A fix for it failed. It is not proposed again until its code changes, or until you retry the check."><Badge tone="red">blocked after a failed fix</Badge></span>}
                   {f.sensitive ? <Badge tone="red">sensitive</Badge> : null}
                 </div>
                 <div className="text-xs text-stone-500 mt-0.5"><code>{f.anchor}</code> · {f.category} · {ago(f.updated_at)}</div>
