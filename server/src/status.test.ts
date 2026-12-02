@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { addItem, listItems, openAlert, openCount } from './activity/index.js'
+import { addItem, listItems, openAlert, openCount, resolveItem } from './activity/index.js'
 import { lamps } from './api/index.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
@@ -14,7 +14,7 @@ import { failProposal } from './delivery/index.js'
 import { getFinding, unblockFindings } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo } from './repos/registry.js'
-import { fixGate } from './sessions/engine.js'
+import { FIX_RETRY_BACKOFF_MS, fixGate, sweepFixes } from './sessions/engine.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-status-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -147,5 +147,43 @@ describe('why a lamp is not green', () => {
     const { finding, reason } = setup()
     finding({ state: 'open' })
     expect(reason().code).toBe('judging')
+  })
+})
+
+describe('the scheduler sweeps fixes whose gate has opened', () => {
+  const authors = (app: App) => app.db.prepare("SELECT COUNT(*) AS n FROM queue WHERE job = 'author' AND state = 'queued'").get() as { n: number }
+
+  it('resolving the items that held the cap starts the fix, once', () => {
+    const { app, db, finding, reason } = setup()
+    finding()
+    const held = Array.from({ length: 5 }, (_, i) => addItem(db, { kind: 'alert', repo: 'f~r', ref: `job.x${i}`, title: 'x' }))
+    expect(sweepFixes(app)).toEqual([])
+    expect(reason().code).toBe('cap')
+    resolveItem(db, held[0]!.id, 'done')
+    expect(reason().code).toBe('starting')
+    expect(reason().text).toMatch(/next pass/)
+    expect(sweepFixes(app)).toEqual(['f~r/docs'])
+    expect(authors(app).n).toBe(1)
+    // Queued already: the next tick does not queue it again.
+    expect(sweepFixes(app)).toEqual([])
+    expect(reason().code).toBe('queued')
+  })
+
+  it('leaves blocked findings alone', () => {
+    const { app, finding } = setup()
+    finding({ blocked: true })
+    expect(sweepFixes(app)).toEqual([])
+  })
+
+  it('waits after a failure that blocked nothing, and says until when', () => {
+    const { app, finding, proposal, reason } = setup()
+    finding()
+    proposal('p0', [], 'failed')
+    const failedAt = new Date(Date.now() - 60_000).toISOString()
+    app.db.prepare("UPDATE proposals SET error = 'inference backend unreachable', updated_at = ? WHERE id = 'p0'").run(failedAt)
+    expect(sweepFixes(app)).toEqual([])
+    expect(reason()).toMatchObject({ code: 'backoff', action: 'fix' })
+    expect(reason().text).toMatch(/inference backend unreachable.*starts after/)
+    expect(sweepFixes(app, Date.parse(failedAt) + FIX_RETRY_BACKOFF_MS + 1)).toEqual(['f~r/docs'])
   })
 })

@@ -2,7 +2,7 @@ import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
 import { listRepos, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
-import { runAuthor, runRound, type QueueRow } from '../sessions/engine.js'
+import { runAuthor, runRound, sweepFixes, type QueueRow } from '../sessions/engine.js'
 import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js'
 import { checkAllForges } from '../repos/access.js'
 import { openAlert } from '../activity/index.js'
@@ -131,6 +131,10 @@ export class Scheduler {
       }
       // Best effort: retryAutoSubmits logs each failed delivery itself; the next tick tries again.
       await retryAutoSubmits(this.app).catch(() => undefined)
+      // Fixes a round's end did not start because something held them then (the attention cap,
+      // a fix in flight, the check not armed): start the ones whose gate has since opened.
+      const swept = sweepFixes(this.app)
+      if (swept.length) logEvent(this.app.db, { code: 'FIXES_SWEPT', message: `fix queued for ${swept.join(', ')}` })
       this.dispatch()
     } finally {
       this.ticking = false

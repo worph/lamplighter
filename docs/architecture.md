@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02**. Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**). Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -546,6 +546,11 @@ cadence, sets the pace:
   `pushed` item is a record of what already landed (with Revert), and a report is reading: neither
   holds the next fix back. Before 0.11.0, six "Pushed to main" records stopped every armed,
   auto-submitted check on a repo with nothing for a person to decide.
+  Since 0.11.1 a fix held back at a round's end is not left for the next round: every scheduler
+  tick asks the same gate again for each check with eligible admitted findings, so resolving an
+  item, a proposal ending or arming a check starts the fix within a tick. After a failed attempt
+  that blocked nothing (an infra failure, the line moved), the sweep waits 30 minutes before
+  trying that check again, so an outage does not become an attempt per tick.
 - **detectors are cheap**: rounds with `agent: none` (deps) or detector-only fast paths do not
   draw on the token budget, so they can run fleet-wide daily.
 
@@ -764,7 +769,8 @@ Two halves on one page:
 - **Why not green.** Every dim, out or unlit lamp carries one line saying what holds it, and the
   one action that moves it: *attention cap: 6 items wait on a person (cap 5) → review them*;
   *5 findings blocked after a failed attempt (Nov 26: still reported zod) → retry now*; *a fix is
-  waiting for the repository's CI → open it*; *check not armed → fix now*. It is computed by the
+  waiting for the repository's CI → open it*; *check not armed → fix now*; *the last attempt
+  failed (inference unreachable); the next one starts after 20:15 UTC → fix now*. It is computed by the
   same gate (`fixGate`) that decides whether a fix starts, so it cannot drift from what happens.
 - **The check page** (`/repos/<repo>/checks/<check>`): the reason, the settings in force (and
   what the repository's `.lamplighter/` narrowed), the Activity items about this check, its

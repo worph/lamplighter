@@ -1,7 +1,7 @@
 import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { IN_FLIGHT_SQL } from '../delivery/index.js'
-import { fixGate } from '../sessions/engine.js'
+import { fixGate, retryAfter } from '../sessions/engine.js'
 import type { RepoRow } from './registry.js'
 
 /**
@@ -14,7 +14,7 @@ import type { RepoRow } from './registry.js'
 export type ReasonCode =
   | 'off' | 'never-run' | 'round-failed' | 'lit'
   | 'judging' | 'blocked' | 'fixing' | 'ci' | 'awaiting-you' | 'held'
-  | 'report' | 'no-write' | 'not-armed' | 'cap' | 'queued' | 'starting'
+  | 'report' | 'no-write' | 'not-armed' | 'cap' | 'queued' | 'backoff' | 'starting'
 
 export type ReasonAction = 'review-items' | 'retry' | 'fix' | 'open-proposal' | 'run-round' | 'settings'
 
@@ -118,5 +118,22 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
           : { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt`, action: 'retry', ...blockedInfo() }
     }
   }
-  return { code: 'starting', text: `a fix for ${eligible} finding(s) starts on the next tick, within the session budget${extra}`, ...blockedInfo() }
+  const wait = retryAfter(app, repo.key, def.kind)
+  if (wait) {
+    const f = lastFailure(app, repo.key, def.kind)
+    return {
+      code: 'backoff',
+      text: `the last attempt failed${f?.why ? `: ${f.why.slice(0, 160)}` : ''}; the next one starts after ${wait.slice(11, 16)} UTC${extra}`,
+      action: 'fix', ...blockedInfo(),
+    }
+  }
+  const tick = app.config.current.schedule
+  return {
+    code: 'starting',
+    text: tick.enabled
+      ? `a fix for ${eligible} finding(s) is queued at the scheduler's next pass (every ${tick.tick_s}s), then runs within the session budget${extra}`
+      : `a fix for ${eligible} finding(s) is ready, but the scheduler is off: only the Fix button starts it${extra}`,
+    action: tick.enabled ? undefined : 'fix',
+    ...blockedInfo(),
+  }
 }

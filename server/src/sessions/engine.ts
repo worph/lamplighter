@@ -287,6 +287,53 @@ export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground 
   return 'queued'
 }
 
+/**
+ * How long after a failed attempt the sweep leaves a check alone. A failure that blocked its
+ * findings is not retried at all until their input changes; one that did not (the inference
+ * backend was down, the line moved) released them, and without this pause the next tick would
+ * try again at once, and again on every tick while the cause lasts.
+ */
+export const FIX_RETRY_BACKOFF_MS = 30 * 60_000
+
+/** When the sweep may try this check again after a recent failure, or undefined if it may now. */
+export function retryAfter(app: App, repo: string, check: string, at = Date.now()): string | undefined {
+  const last = app.db
+    .prepare("SELECT updated_at FROM proposals WHERE repo_key = ? AND check_kind = ? AND state = 'failed' ORDER BY updated_at DESC LIMIT 1")
+    .get(repo, check) as { updated_at: string } | undefined
+  if (!last) return undefined
+  const until = Date.parse(last.updated_at) + FIX_RETRY_BACKOFF_MS
+  return until > at ? new Date(until).toISOString() : undefined
+}
+
+/**
+ * The scheduler's pass over fixes that are free to start. A round's end is not the only moment a
+ * fix can become possible: a person resolving an Activity item frees the attention cap, a proposal
+ * that ends lets the next one start, an arming or settings change opens the gate. Each tick looks
+ * for checks with eligible admitted findings and asks the same gate a round's end asks.
+ */
+export function sweepFixes(app: App, at = Date.now()): string[] {
+  const pairs = app.db
+    .prepare(
+      `SELECT DISTINCT repo_key, check_kind FROM findings
+        WHERE state = 'admitted' AND proposal_id IS NULL AND (blocked_input IS NULL OR blocked_input != input_hash)`,
+    )
+    .all() as { repo_key: string; check_kind: string }[]
+  const started: string[] = []
+  for (const p of pairs) {
+    const def = app.checks.get(p.check_kind)
+    if (!def) continue
+    if (retryAfter(app, p.repo_key, p.check_kind, at)) continue
+    let repo: RepoRow
+    try {
+      repo = getRepo(app.db, p.repo_key)
+    } catch {
+      continue
+    }
+    if (maybePropose(app, repo, def) === 'queued') started.push(`${p.repo_key}/${p.check_kind}`)
+  }
+  return started
+}
+
 function commitMessage(def: CheckDef, summary: string, sensitive: boolean, roundId: string, findings: FindingRow[]): string {
   const trailers = `${TRAILER_ROUND}: ${roundId}\n${TRAILER_CHECK}: ${def.kind}`
   // A sensitive fix says nothing about what it fixes (invariant 5).
