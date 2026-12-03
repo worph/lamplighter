@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import matter from 'gray-matter'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { ADMISSIONS, DELIVERIES, LEANS, type CheckSettings, type Config } from '../config/index.js'
 
 /**

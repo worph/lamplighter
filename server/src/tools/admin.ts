@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import { CHECK_KINDS } from '../checks/index.js'
 import { checkSettingsSchema } from '../config/index.js'

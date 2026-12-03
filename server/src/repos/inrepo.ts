@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import type { Db } from '../db/index.js'
 import { git } from '../forges/gitcli.js'
 import { checkSettingsSchema, DELIVERIES, ADMISSIONS, type CheckSettings } from '../config/index.js'

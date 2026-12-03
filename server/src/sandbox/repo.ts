@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import matter from 'gray-matter'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 
 /**
  * How one repository wants to be run, read from its files on the host worktree (reading, never

@@ -1,5 +1,5 @@
 import picomatch from 'picomatch'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { ToolSpec } from '../inference/types.js'
 import { SESSION_SLACK_S, type Session } from '../sessions/session.js'

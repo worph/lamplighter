@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import YAML from 'yaml'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import type { Env } from '../env.js'
 
 /**

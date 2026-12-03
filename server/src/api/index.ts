@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { checkSettingsSchema, ciSchema, identitySchema, inferenceSchema, sandboxSchema, scheduleSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { now } from '../db/index.js'
