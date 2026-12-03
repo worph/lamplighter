@@ -38,6 +38,8 @@ const PROPOSAL_REASON: Record<string, { code: ReasonCode; text: string; action: 
   ready: { code: 'awaiting-you', text: 'a validated fix waits for your approval', action: 'open-proposal' },
   submitted: { code: 'awaiting-you', text: 'a fix is out for review on the forge (PR or branch)', action: 'open-proposal' },
   held: { code: 'held', text: 'a sensitive fix is held: the repository is public and delivery is PR or branch, so it waits for you', action: 'open-proposal' },
+  // A push held before 0.12.0, when every sensitive fix on a public repo was held.
+  'held-push': { code: 'held', text: 'a sensitive fix is held (from before push delivery released them): deliver it with one click', action: 'open-proposal' },
 }
 
 interface Counts {
@@ -84,10 +86,10 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
 
   // Dim: findings are open. What is in flight comes first: it is the next thing that happens.
   const inflight = app.db
-    .prepare(`SELECT id, state FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL}) ORDER BY created_at DESC LIMIT 1`)
-    .get(repo.key, def.kind) as { id: string; state: string } | undefined
+    .prepare(`SELECT id, state, delivery FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL}) ORDER BY created_at DESC LIMIT 1`)
+    .get(repo.key, def.kind) as { id: string; state: string; delivery: string } | undefined
   if (inflight) {
-    const r = PROPOSAL_REASON[inflight.state] ?? { code: 'fixing' as const, text: `a fix is ${inflight.state}`, action: 'open-proposal' as const }
+    const r = PROPOSAL_REASON[inflight.state === 'held' && inflight.delivery === 'push' ? 'held-push' : inflight.state] ?? { code: 'fixing' as const, text: `a fix is ${inflight.state}`, action: 'open-proposal' as const }
     return { ...r, proposal: inflight.id, ...blockedInfo() }
   }
 

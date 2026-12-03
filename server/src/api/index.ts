@@ -162,7 +162,8 @@ export function registerApi(f: FastifyInstance, app: App): void {
         ...x, decision: lastDecision(app.db, x.id),
         // Not proposed again until its input changes or a person retries (invariant 7).
         blocked: x.state === 'admitted' && !!x.blocked_input && x.blocked_input === x.input_hash,
-        last_attempt: x.failed_by ? lastAttempt.get(x.failed_by) : undefined,
+        // Only on a finding still waiting for a fix: a fixed, gone or set-aside one is past it.
+        last_attempt: x.failed_by && x.state === 'admitted' && !x.proposal_id ? lastAttempt.get(x.failed_by) : undefined,
       })),
       rounds: app.db.prepare('SELECT id, check_kind, kind, scope, status, summary, error, trigger, base_sha, head_sha, proposal_id, started_at, ended_at FROM rounds WHERE repo_key = ? ORDER BY started_at DESC LIMIT 60').all(key),
       proposals: app.db.prepare('SELECT id, check_kind, state, delivery, branch, base_sha, head_sha, summary, error, submitted_ref, created_at, updated_at FROM proposals WHERE repo_key = ? ORDER BY created_at DESC LIMIT 30').all(key),

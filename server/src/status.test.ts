@@ -252,3 +252,16 @@ describe('a sensitive fix on a public repository', () => {
     expect(listItems(db, { state: 'open', repo: 'f~r' }).map((i) => i.kind)).toEqual(['held'])
   })
 })
+
+describe('a held fix says why it is held', () => {
+  it('PR or branch delivery waits for a person; a push held before 0.12.0 just needs delivering', () => {
+    const { db, finding, proposal, reason } = setup()
+    finding({ state: 'proposed' })
+    proposal('p1', ['f1'], 'held')
+    db.prepare("UPDATE proposals SET delivery = 'pr' WHERE id = 'p1'").run()
+    expect(reason().text).toMatch(/delivery is PR or branch/)
+    db.prepare("UPDATE proposals SET delivery = 'push' WHERE id = 'p1'").run()
+    expect(reason()).toMatchObject({ code: 'held', action: 'open-proposal', proposal: 'p1' })
+    expect(reason().text).toMatch(/deliver it with one click/)
+  })
+})
