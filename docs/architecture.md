@@ -42,7 +42,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **forge** | where a repo lives and how to talk to it: `github`, `gitea`, `git` (a bare remote URL, SSH or HTTPS). One configured forge = one host, holding one **credential** per account Lamplighter speaks as there (you, an org's token, a bot). |
 | **repo** | one monitored repository on one forge, with a tracked **line** (the branch Lamplighter keeps well: usually the default branch). Identity: `<forge>~<owner>/<name>`, e.g. `github~worph/Touchstone`. `~` for the same reason as Touchstone: it survives `encodeURIComponent`. |
 | **group** | a set of repos that share policy and defaults: typically an org (`yundera`, `nsl`, `worph`). A repo belongs to exactly one group. Settings inherit **default → group → repo**. |
-| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `architecture`, `security`, and (future) `request`, the home of a change someone asked for that fits no other check (§6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
+| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `architecture`, `security`, and (future) `request`, the home of a change someone asked for that fits no other check (§6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
 | **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is shown beside it ("lit · 3 not now"). The Repos page is a grid of lamps. |
 | **round** | one run of one check against one repo **at one commit**, with a **scope**: `diff` (the commits since the last round) or `full`. A round writes a report and produces findings. It never changes code. |
 | **finding** | one issue raised by a **source** (a round, a forge issue, user feedback), with a **fingerprint** (§6) that survives line moves and re-wording. Lifecycle in §6.2. |
@@ -206,7 +206,7 @@ You are triaging vulnerability reports for one repository…
 - **Revision** works like Touchstone's *standard in force*: a finding raised under an older revision
   carries an `older check` chip, and the check moving makes its repos eligible for a full round.
 
-Default shape of the nine:
+Default shape of the eleven:
 
 | Check | `agent` | scopes | default delivery | batch | admission |
 |---|---|---|---|---|---|
@@ -217,6 +217,8 @@ Default shape of the nine:
 | refactor | review | full | pr | weekly | arbiter, lean defer |
 | quality | triage | diff, full | pr | weekly | arbiter, lean admit |
 | patterns | triage | diff, full | pr | weekly | arbiter, lean admit |
+| bugs | review | diff, full | pr | per-finding | arbiter, lean defer |
+| tests | review | diff, full | pr | per-finding | arbiter, lean admit |
 | architecture | review | full | report | n/a | manual |
 | security | review | diff, full | branch, sensitive: always | per-finding | always when critical or major; else arbiter, lean admit |
 | request (future) | none (intake) | n/a | pr | per-finding | always from a person in the UI; else arbiter, lean admit |
@@ -551,7 +553,7 @@ budget tight, a check's backlog drains instead of growing with every push.
 
 ### 8.3 Budget
 
-At 200 repos × 9 checks, a weekly full pass alone is 1,800 rounds a week. The budget, not the
+At 200 repos × 11 checks, a weekly full pass alone is 2,200 rounds a week. The budget, not the
 cadence, sets the pace:
 
 - **model tokens per hour** (rolling, `schedule.tokens_per_hour`, default 5,000,000, since 0.14.0;

@@ -67,6 +67,8 @@ picks `report`, `branch`, `pr` or `push` per check (globally, per group, per rep
 | `refactor`: duplication, oversized units | LLM | **pr** |
 | `quality`: cleaning, consistency, lint debt | LLM | **pr** |
 | `patterns`: known bad patterns, anti-idioms | LLM | **pr** |
+| `bugs`: logic bugs, edge cases, boundaries | LLM, proving each one with a test that fails first | **pr** |
+| `tests`: untested critical paths, weak or flaky tests | LLM, breaking the covered line to prove each test | **pr** |
 | `architecture`: structure, boundaries, drift | LLM only | **report** (a fix is a small structural step) |
 | `security`: design-level and code-level review | LLM | **branch**, private (see below) |
 
@@ -183,5 +185,5 @@ points at the box's Beacon and claude-code out of the box. Details in
 | **0.11** ✅ | lamps that explain themselves: a "why not green" line from the same gate that starts fixes, a page per check, **Needs you** on the repo page, retry for blocked findings; the attention cap counts only what waits on a person, and a failed fix blocks only what it showed; since 0.11.1 the scheduler starts a held-back fix as soon as its gate opens |
 | **0.12** ✅ | a sensitive fix with delivery push is no longer held: it goes through CI and auto-submit or approval like any other fix, under a neutral message (held only for PR/branch, delivered with one click); a fix that did not land says why on each finding, which a person can retry alone or with a note the next author follows; since 0.12.2 a push whose line moved is replayed on the new head and re-checked by CI instead of going stale |
 | **0.13** ✅ | fixes that converge: a fix validation rejects gets a repair turn with the objections, fixes run before new diff rounds, and non-security diff rounds wait for 30 minutes without a push (0.13.1: a finding raised again after its fix can be fixed again) |
-| **next** | sandbox hardening (egress allowlist, gVisor); GitHub private advisories; batching of cleanup PRs; web push; policy-from-overrides review; onboarding the ~200-repo fleet in waves |
 | **0.14** ✅ | a token budget: background agent work waits while the last hour's model tokens (in + out) reach `schedule.tokens_per_hour` (default 5M), instead of counting sessions |
+| **next** | sandbox hardening (egress allowlist, gVisor); GitHub private advisories; batching of cleanup PRs; web push; policy-from-overrides review; onboarding the ~200-repo fleet in waves |
