@@ -187,6 +187,22 @@ export function authorPrompt(a: AuthorPromptArgs): string {
     .join('\n')
 }
 
+/**
+ * A repair turn: the author's change was committed and an independent validator rejected it. The
+ * author fixes what the validator objected to, on top of its own commit, and validation runs again.
+ */
+export function repairPrompt(a: AuthorPromptArgs & { objections: string }): string {
+  return [
+    authorPrompt(a),
+    '',
+    '## Your change was reviewed and rejected',
+    '',
+    'Your change for these findings is already committed in this workspace (git_log shows it; read the files to see it). An independent validator rejected it for the reasons below. Fix exactly what it objects to and keep the rest of the change: do not start over, and do not touch anything the objections do not name. git_diff shows only the edits you make in this pass. Call finish with what you changed in this pass.',
+    '',
+    a.objections.slice(0, 8000),
+  ].join('\n')
+}
+
 export interface ConfirmPromptArgs {
   repo: RepoRow
   check: CheckDef

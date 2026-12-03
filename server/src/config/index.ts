@@ -51,6 +51,8 @@ export const scheduleSchema = z.object({
       tick_s: z.number().int().min(5).max(3600).default(30),
       poll_min: z.number().int().min(1).max(1440).default(15),
       debounce_min: z.number().int().min(0).max(120).default(2),
+      quiet_min: z.number().int().min(0).max(1440).default(30),
+      repair_turns: z.number().int().min(0).max(3).default(1),
       slots: z.number().int().min(1).max(16).default(2),
       sessions_per_hour: z.number().int().min(0).max(1000).default(2),
       deliveries_per_hour: z.number().int().min(0).max(100).default(2),
@@ -126,7 +128,9 @@ schedule:
   tick_s: 30
   poll_min: 15               # how often each remote is fetched (webhooks make it immediate)
   debounce_min: 2            # pushes closer than this coalesce into one diff round
-  slots: 2                   # concurrent agent sessions
+  quiet_min: 30              # diff rounds other than security and cve wait for this long without a push
+  repair_turns: 1            # after validation rejects a fix, the author gets this many more turns with the objections
+  slots: 2                  # concurrent agent sessions
   sessions_per_hour: 2       # agent sessions per rolling hour across the fleet; detector-only rounds are free
   deliveries_per_hour: 2     # branches / PRs / pushes per rolling hour across the fleet
   open_items_per_repo: 5     # attention cap: no new proposal while a repo has this many open items waiting on a person (records and reports do not count)

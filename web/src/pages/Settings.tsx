@@ -481,6 +481,8 @@ function Schedule({ s }: { s: SettingsView }) {
         {num('open_items_per_repo', 'Open items per repo', 'attention cap')}
         {num('poll_min', 'Poll every (min)')}
         {num('debounce_min', 'Debounce pushes (min)')}
+        {num('quiet_min', 'Quiet before diff rounds (min)', 'not security or cve')}
+        {num('repair_turns', 'Repair turns', 'after a rejected validation')}
         {num('tick_s', 'Tick (s)')}
       </div>
       <div className="mt-4">

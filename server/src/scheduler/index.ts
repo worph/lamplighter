@@ -11,9 +11,12 @@ import { returnToAdmitted } from '../findings/index.js'
 
 /**
  * One queue, served in order (Touchstone's model): foreground (what a person asked for, first in
- * first out), then background by tier — 1 security/cve on new commits, 2 other diff rounds,
- * 3 fixing what rounds found, 4 full rounds whose check revision moved, 5 full rounds past their
- * cadence; at 2 as well, a repo's arbitration, once its rounds have settled. The budget gates agent
+ * first out), then background by tier — 1 security/cve on new commits, 2 fixing what rounds
+ * found (and a repo's arbitration, once its rounds have settled), 3 other diff rounds, 4 full
+ * rounds whose check revision moved, 5 full rounds past their cadence. Fixing comes before
+ * finding more (0.13.0): with the session budget tight, a backlog drains instead of growing. Diff
+ * rounds other than security and cve also wait for `quiet_min` without a push, so a burst of
+ * pushes (a release, a run of landed fixes) is one round, not one per push. The budget gates agent
  * sessions; detector-only rounds are free.
  */
 
@@ -186,7 +189,7 @@ export class Scheduler {
       if (!settingsFor(this.app, repo, def).enabled) continue
       enqueueRound(this.app, {
         repo: repo.key, check: def.kind, scope: advanced ? 'diff' : 'full', base: advanced ? repo.last_head : null, head,
-        tier: def.kind === 'security' || def.kind === 'cve' ? 1 : 2, trigger: 'push',
+        tier: def.kind === 'security' || def.kind === 'cve' ? 1 : 3, trigger: 'push',
       })
     }
   }
@@ -222,7 +225,9 @@ export class Scheduler {
 
   private waitingReason(j: QueueRow): string | undefined {
     const cfg = this.app.config.current.schedule
-    if ((j.trigger === 'push' || j.job === 'arbitrate') && Date.now() - Date.parse(j.created_at) < cfg.debounce_min * 60_000) return 'debounce'
+    // A queued push round's created_at moves with every coalesced push, so this is a quiet period.
+    const wait = j.trigger === 'push' && j.job === 'round' && j.tier > 1 ? Math.max(cfg.debounce_min, cfg.quiet_min) : cfg.debounce_min
+    if ((j.trigger === 'push' || j.job === 'arbitrate') && Date.now() - Date.parse(j.created_at) < wait * 60_000) return wait > cfg.debounce_min ? `waiting for ${wait} min without a push` : 'debounce'
     if (j.job === 'arbitrate' && this.app.db.prepare("SELECT 1 FROM queue WHERE job = 'round' AND repo_key = ? AND state IN ('queued','running')").get(j.repo_key)) {
       return "the repo's rounds are still settling"
     }

@@ -12,7 +12,7 @@ import { driverFor } from '../inference/index.js'
 import { InferenceError } from '../inference/types.js'
 import { addItem, openAlert, openCount } from '../activity/index.js'
 import { getGroup, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
-import { authorPrompt, confirmPrompt, roundPrompt } from './prompt.js'
+import { authorPrompt, confirmPrompt, repairPrompt, roundPrompt } from './prompt.js'
 import type { Session } from './session.js'
 import { execTool, toolSpecs } from '../tools/workspace.js'
 import { detect, hasImageDetectors } from '../sandbox/detect.js'
@@ -293,7 +293,7 @@ export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground 
   const gate = fixGate(app, repo, def, foreground)
   if (gate) return gate.text
   app.db
-    .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at) VALUES (?, 'author', ?, ?, 'full', ?, 3, ?, ?)")
+    .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at) VALUES (?, 'author', ?, ?, 'full', ?, 2, ?, ?)")
     .run(newId('q'), repo.key, def.kind, foreground ? 1 : 0, foreground ? 'request' : 'round', now())
   app.kick()
   return 'queued'
@@ -451,6 +451,13 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
     // The line moving under the proposal says nothing about the fix: its findings stay eligible.
     failProposal(app, p.id, `validation could not run: ${(err as Error).message}`, { block: !infra && !(err instanceof LineMovedError) })
   }
+  // A rejection the author can act on gets a repair turn (while it has some left) instead of
+  // failing the proposal: most rejections are one wrong line in an otherwise good change.
+  let rejected: { objections: string; fail: () => void } | undefined
+  const reject = (objections: string, fail: () => void) => {
+    if (p.repairs < app.config.current.schedule.repair_turns) rejected = { objections, fail }
+    else fail()
+  }
   await inRound(app, repo, roundId, onError, async (r) => {
     insertRound(app, { id: roundId, repo: repo.key, def, kind: 'confirm', scope: 'diff', base: p.base_sha, head: p.head_sha!, proposal: p.id, trigger })
     const tests = await mechanical(app, repo, p.base_sha, p.head_sha!)
@@ -460,7 +467,7 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       const verdict = `${broken.map((c) => `\`${c}\``).join(', ')} pass${broken.length === 1 ? 'es' : ''} on the base and fail${broken.length === 1 ? 's' : ''} on the proposal`
       app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ok: false, round: roundId, verdict, remaining: [], mechanical: tests }), now(), p.id)
       endRound(app, roundId, { status: 'done', summary: 'tests regressed', report: `# Validation of ${p.id}\n\n${verdict}\n\n${testsReport}` })
-      failProposal(app, p.id, `validation: ${verdict}`)
+      reject(`The repository's tests regressed: ${verdict}.\n\n${testsReport}`, () => failProposal(app, p.id, `validation: ${verdict}`))
       return
     }
     // The proposal's own check, plus cve whatever the kind: a refactor can pull in a dependency.
@@ -477,7 +484,11 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       // A change that introduced something blocks them all: the attempt as a whole was wrong.
       const stillReported = new Set(scan.unfixedKeys)
       const blockOnly = scan.introduced.length ? undefined : addressed.filter((f) => stillReported.has(`${f.check_kind}|${f.category}|${f.anchor}`)).map((f) => f.id)
-      failProposal(app, p.id, `validation: ${verdict}`, { blockOnly })
+      const fail = () => failProposal(app, p.id, `validation: ${verdict}`, { blockOnly })
+      // A finding the change did not fix is not one line to correct (a major upgrade, a hard
+      // vulnerability): only what the change introduced gets a repair turn.
+      if (scan.introduced.length) reject(`The scanners report what your change introduced: ${scan.introduced.join('; ')}.${scan.unfixed.length ? ` Still reported: ${scan.unfixed.join('; ')}.` : ''}`, fail)
+      else fail()
       return
     }
     const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
@@ -499,11 +510,80 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       usage: result.usage,
     })
     if (!ok) {
-      failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
+      const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
+      if (remaining.length) {
+        reject(`${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}\n\nThe validator's summary: ${verdict.slice(0, 2000)}`, fail)
+      } else fail()
       return
     }
     app.db.prepare("UPDATE proposals SET state = 'ready', updated_at = ? WHERE id = ?").run(now(), p.id)
     logEvent(app.db, { code: 'PROPOSAL_READY', repo: repo.key, message: `${def.kind} proposal validated`, detail: { proposal: p.id } })
     await afterReady(app, p.id)
+  })
+  if (!rejected) return
+  const { objections, fail } = rejected
+  const changed = await repairProposal(app, getProposal(app.db, p.id)!, objections, trigger)
+  if (changed) await validate(app, getProposal(app.db, p.id)!, trigger)
+  // No change, or the repair itself failed (it then already failed the proposal).
+  else if (getProposal(app.db, p.id)!.state !== 'failed') fail()
+}
+
+/**
+ * One repair turn: an author session on top of the rejected commit, told what the validator
+ * objected to. Returns true when it committed a change (validation then runs again), false when
+ * it made none. The turn counts against `schedule.repair_turns` whatever it does.
+ */
+async function repairProposal(app: App, p: ProposalRow, objections: string, trigger: string): Promise<boolean> {
+  const repo = getRepo(app.db, p.repo_key)
+  const def = checkOf(app, p.check_kind)
+  const findings = (JSON.parse(p.finding_ids) as string[])
+    .map((id) => app.db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as FindingRow | undefined)
+    .filter((f): f is FindingRow => !!f)
+  app.db.prepare("UPDATE proposals SET state = 'drafting', repairs = repairs + 1, updated_at = ? WHERE id = ?").run(now(), p.id)
+  logEvent(app.db, { code: 'PROPOSAL_REPAIR', repo: repo.key, message: `${def.kind} proposal rejected by validation: the author gets a repair turn with the objections`, detail: { proposal: p.id } })
+  const roundId = newId('r')
+  const onError = (err: unknown, infra: boolean) => {
+    infraAlert(app, err)
+    failProposal(app, p.id, (err as Error).message, { block: !infra })
+  }
+  return inRound(app, repo, roundId, onError, async (r) => {
+    insertRound(app, { id: roundId, repo: repo.key, def, kind: 'author', scope: 'full', base: p.base_sha, head: p.head_sha!, proposal: p.id, trigger: 'repair' })
+    const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
+    const ws = (r.ws = await openWorkspace(app, { sessionId: roundId, worktree, head: p.head_sha! }))
+    const sb = sandboxOf(app)
+    if (sb && isSandbox(ws) && def.fix_tools.length) await installFixTools(sb.rt, sb.cfg, ws, def.fix_tools)
+    const session = (r.session = app.sessions.open({
+      id: roundId, kind: 'author', repo, check: def, worktree, ws, head: p.head_sha!, allowWrite: true,
+      timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
+    }))
+    const group = getGroup(app.db, repo.group_id)
+    const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections })
+    const result = await drive(app, session, prompt, roundId)
+    if (isSandbox(ws)) {
+      const patch = await ws.exportPatch()
+      if (patch) await git(['apply', '--index', '-'], { cwd: worktree, input: patch })
+    }
+    const status = (await git(['status', '--porcelain'], { cwd: worktree })).trim()
+    if (session.done?.status === 'cannot' || !status) {
+      const why = session.done?.status === 'cannot' ? session.done.text : 'the repair turn made no change'
+      endRound(app, roundId, { status: 'done', summary: `no repair: ${why}`, report: why, usage: result.usage })
+      return false
+    }
+    const said = session.done?.text ?? result.text
+    const id = commitIdentity(app, repo)
+    await git(['add', '-A'], { cwd: worktree })
+    await git(['commit', '-q', '-F', '-'], {
+      cwd: worktree,
+      config: { 'user.name': id.name, 'user.email': id.email, 'commit.gpgsign': 'false' },
+      input: commitMessage(def, `Address the review of the change\n\n${said}`, def.sensitive === 'always', roundId, findings),
+    })
+    const head = (await git(['rev-parse', 'HEAD'], { cwd: worktree })).trim()
+    await git(['update-ref', `refs/heads/${p.branch}`, head], { gitDir: app.mirrors.gitDir(repo) })
+    const patch = await git(['diff', p.base_sha, head], { cwd: worktree })
+    app.db
+      .prepare("UPDATE proposals SET state = 'validating', head_sha = ?, summary = ?, patch = ?, updated_at = ? WHERE id = ?")
+      .run(head, `${p.summary ?? ''}\n\n## After review\n\n${said}`.trim(), patch.slice(0, 400_000), now(), p.id)
+    endRound(app, roundId, { status: 'done', summary: `repaired: changed ${status.split('\n').length} file(s)`, report: said, usage: result.usage })
+    return true
   })
 }

@@ -298,4 +298,6 @@ export const MIGRATIONS: string[] = [
       WHERE j.value = findings.id AND p.state IN ('failed','rejected','reverted')
       ORDER BY p.updated_at DESC LIMIT 1)
     WHERE blocked_input IS NOT NULL;`,
+  // 0.13.0: how many repair turns a proposal had after validation rejected it.
+  `ALTER TABLE proposals ADD COLUMN repairs INTEGER NOT NULL DEFAULT 0;`,
 ]

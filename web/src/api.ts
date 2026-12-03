@@ -337,7 +337,7 @@ export interface SettingsView {
     public_url: string
     inference: { driver: 'claude-code' | 'openai' | 'text'; url: string; tool: string; via: 'beacon' | 'direct'; model: string; workdir: string; timeout_s: number; max_tool_rounds: number }
     identity: { name: string; email: string }
-    schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; slots: number; sessions_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
+    schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; quiet_min: number; repair_turns: number; slots: number; sessions_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
     sandbox: SandboxConfig
     ci: CiConfig
     checks: Record<string, Partial<CheckSettings>>

@@ -81,7 +81,10 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    the worktree; Lamplighter commits (identity from config, trailers) onto
    `lamplighter/<check>/<slug>-<date>-<id>` in the bare clone.
 5. **Validation.** A fresh session reviews `base..head` as a diff, with the claimed fixes
-   listed. If it records anything, the proposal fails, and its findings return to admitted with
+   listed. A rejection the author can act on (review findings, a test regression, a scanner
+   finding the change introduced) first gets a repair turn (`repairProposal`, 0.13.0): an author
+   session on top of the rejected commit with the objections (`repairPrompt`), a second commit,
+   and validation again; `proposals.repairs` counts them against `schedule.repair_turns`. If it records anything, the proposal fails, and its findings return to admitted with
    `blocked_input` set, so the same input is not tried again. Since 0.11.0 only what the attempt
    showed is blocked (a re-scan that still reports some findings blocks only those; a moved line
    blocks nothing), and a person may retry a check's blocked findings (architecture invariant 7).

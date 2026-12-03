@@ -39,6 +39,8 @@ export interface CiGate {
 }
 
 export interface ProposalRow {
+  /** Repair turns spent after validation rejected it (0.13.0). */
+  repairs: number
   id: string
   repo_key: string
   check_kind: string

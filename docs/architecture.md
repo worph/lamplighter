@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -464,6 +464,13 @@ lockfile.
    step; it never fails a proposal (invariant 6).
 3. **Confirming round.** A fresh session runs the same check at `diff` scope on the proposal.
    The addressed findings must be gone and no new finding may appear (invariant 3).
+   **Repair turn** (since 0.13.0, `schedule.repair_turns`, default 1): when this round records
+   problems, a test regressed in step 1, or a scanner reports something the change introduced,
+   the proposal does not fail at once. The author gets one more session on top of its own commit,
+   told exactly what was objected to, and the whole validation runs again on the result. Most
+   rejections are one wrong line in an otherwise good change; this turns them into a second
+   commit instead of a lost attempt. A scanner that still reports what the change was meant to fix
+   (a hard vulnerability, a major upgrade) gets no repair turn.
 4. **The repository's CI** (D11, `ci` in config, built 0.9.0). Lamplighter pushes the proposal's own
    branch (`lamplighter/<check>/…`; state `ci`) and reads, once a minute, what the forge reports on
    that commit: GitHub check runs and commit statuses, Gitea commit statuses. It runs none of the
@@ -522,7 +529,9 @@ deployments that route `/hooks/*` to the backend themselves.
 | forge events | PR/branch status poll | proposal state changes, cleanup |
 
 **Debounce:** pushes to one repo within `debounce_min` (default 2) coalesce into one diff round
-covering the whole range. Commits matching invariant 4 are dropped before they are queued.
+covering the whole range. Since 0.13.0, diff rounds other than `security` and `cve` also wait
+for `quiet_min` (default 30) without a push: a release or a run of landed fixes is one round per
+check, not one per push. Commits matching invariant 4 are dropped before they are queued.
 
 ### 8.2 One queue, tiers
 
@@ -530,8 +539,11 @@ Touchstone's model, copied. **Foreground** first (what a person asked for, FIFO)
 **background** by tier:
 
 1. `cve` / `security` diff rounds (new code, possibly new holes)
-2. other diff rounds
-3. proposals: authoring and validation of what rounds already found
+2. proposals: authoring and validation of what rounds already found (and a repo's arbitration)
+3. other diff rounds
+
+Fixing comes before finding more (since 0.13.0; until then diff rounds came first). With the
+session budget tight, a check's backlog drains instead of growing with every push.
 4. full rounds whose check revision moved
 5. full rounds that are past their cadence, stalest first
 6. full rounds that are merely the oldest (filler: idle capacity has nothing better to do)
