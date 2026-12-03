@@ -7,6 +7,7 @@ import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js
 import { checkAllForges } from '../repos/access.js'
 import { openAlert } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
+import { returnToAdmitted } from '../findings/index.js'
 
 /**
  * One queue, served in order (Touchstone's model): foreground (what a person asked for, first in
@@ -78,7 +79,16 @@ export class Scheduler {
     // A job that was running when the process died never finished: put it back in line.
     app.db.prepare("UPDATE queue SET state = 'queued', started_at = NULL WHERE state = 'running'").run()
     app.db.prepare("UPDATE rounds SET status = 'failed', error = 'interrupted by a restart', ended_at = ? WHERE status = 'running'").run(now())
+    // A proposal being drafted or validated died with the process: fail it and hand its findings
+    // back (unblocked: the restart, not the attempt, ended it), or they stay held forever.
+    const interrupted = app.db
+      .prepare("SELECT id, finding_ids FROM proposals WHERE state IN ('drafting','validating')")
+      .all() as { id: string; finding_ids: string }[]
     app.db.prepare("UPDATE proposals SET state = 'failed', error = 'interrupted by a restart' WHERE state IN ('drafting','validating')").run()
+    const t = now()
+    for (const p of interrupted) {
+      for (const fid of JSON.parse(p.finding_ids) as string[]) returnToAdmitted(app.db, fid, { proposalId: p.id, block: false, t })
+    }
   }
 
   start(): void {
