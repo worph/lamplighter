@@ -300,4 +300,6 @@ export const MIGRATIONS: string[] = [
     WHERE blocked_input IS NOT NULL;`,
   // 0.13.0: how many repair turns a proposal had after validation rejected it.
   `ALTER TABLE proposals ADD COLUMN repairs INTEGER NOT NULL DEFAULT 0;`,
+  // 0.13.1: findings raised again after a fix kept the fixed proposal's id, so no fix took them.
+  `UPDATE findings SET proposal_id = NULL WHERE proposal_id IS NOT NULL AND state IN ('open','admitted','deferred','declined','dismissed','gone');`,
 ]

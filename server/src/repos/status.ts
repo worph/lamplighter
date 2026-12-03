@@ -115,9 +115,9 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
       case 'nothing':
         // Admitted findings exist but none is a candidate: all blocked (handled above) or all
         // taken by a proposal that has since ended without releasing them. Say what is open.
-        return c.open
-          ? { code: 'judging', text: `${c.open} finding(s) not judged yet`, ...blockedInfo() }
-          : { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt`, action: 'retry', ...blockedInfo() }
+        if (c.open) return { code: 'judging', text: `${c.open} finding(s) not judged yet`, ...blockedInfo() }
+        if (c.blocked) return { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt`, action: 'retry', ...blockedInfo() }
+        return { code: 'judging', text: 'findings are open, but none is waiting for a fix: the next round settles them', action: 'run-round', blocked: 0 }
     }
   }
   const wait = retryAfter(app, repo.key, def.kind)

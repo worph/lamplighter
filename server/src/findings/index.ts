@@ -175,9 +175,12 @@ export async function reconcile(
       continue
     }
     r.ids.push(existing.id)
+    // Only a finding in a proposal keeps that proposal. One raised again after it was fixed (or
+    // gone) is new work: holding on to the old proposal would make it look taken, so it would never
+    // be fixed again, nor counted as waiting (0.13.1).
     const refresh = (state: FindingState) =>
-      db.prepare('UPDATE findings SET state = ?, title = ?, body = ?, severity = ?, input_hash = ?, last_round = ?, updated_at = ? WHERE id = ?').run(
-        state, f.title, f.body, f.severity, hash, args.roundId, t, existing.id,
+      db.prepare("UPDATE findings SET state = ?, title = ?, body = ?, severity = ?, input_hash = ?, last_round = ?, proposal_id = CASE WHEN ? = 'proposed' THEN proposal_id ELSE NULL END, updated_at = ? WHERE id = ?").run(
+        state, f.title, f.body, f.severity, hash, args.roundId, state, t, existing.id,
       )
     if (existing.state === 'dismissed' || existing.state === 'deferred' || existing.state === 'declined') {
       const d = lastDecision(db, existing.id)

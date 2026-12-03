@@ -11,7 +11,7 @@ import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { afterReady, failProposal } from './delivery/index.js'
-import { getFinding, retryFinding, unblockFindings } from './findings/index.js'
+import { decide, getFinding, reconcile, retryFinding, unblockFindings } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo } from './repos/registry.js'
 import { FIX_RETRY_BACKOFF_MS, fixGate, lastAttempts, sweepFixes } from './sessions/engine.js'
@@ -263,5 +263,25 @@ describe('a held fix says why it is held', () => {
     db.prepare("UPDATE proposals SET delivery = 'push' WHERE id = 'p1'").run()
     expect(reason()).toMatchObject({ code: 'held', action: 'open-proposal', proposal: 'p1' })
     expect(reason().text).toMatch(/deliver it with one click/)
+  })
+})
+
+describe('a finding raised again after its fix', () => {
+  it('drops the old proposal, so it is fixable again and the lamp says so', async () => {
+    const { app, db, reason, repo, proposal } = setup()
+    const worktree = repo().remote_url
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' }).trim()
+    const rec = { category: 'stale-readme', anchor: 'README.md', title: 'README says the wrong thing', body: '', severity: 'minor' as const }
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree, commit, scope: 'diff' as const }
+    const [id] = (await reconcile(db, { ...base, roundId: 'r1', recorded: [rec] })).ids
+    // Fixed by a proposal that landed: the finding keeps that proposal as its record.
+    proposal('p0', [id!], 'landed')
+    db.prepare("UPDATE findings SET state = 'fixed', proposal_id = 'p0' WHERE id = ?").run(id)
+    // The wording comes back and a round raises it again.
+    expect((await reconcile(db, { ...base, roundId: 'r2', recorded: [rec] })).reopened).toBe(1)
+    expect(getFinding(db, id!)).toMatchObject({ state: 'open', proposal_id: null })
+    decide(db, { id: id!, decision: 'admit', by: 'rule', actor: 'lamplighter', rationale: 'docs: always' })
+    expect(fixGate(app, repo(), app.checks.get('docs')!)).toBeUndefined()
+    expect(reason().code).toBe('starting')
   })
 })
