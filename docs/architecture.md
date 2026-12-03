@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push land by themselves, and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away). Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -83,8 +83,9 @@ These are the rules the design is built around. Code that breaks one is a bug ev
 5. **Nothing security-sensitive reaches a public remote as readable text** (§9). The fix's code
    lands like any other (the vulnerable code was public already, and a fix held back only leaves
    it unfixed longer); what never appears is a title, message, branch name or open PR that
-   describes the hole. Since 0.12.0 a sensitive fix with delivery `push` lands by itself under a
-   neutral message; with `pr` or `branch` it is held, since it would sit open for review.
+   describes the hole. Since 0.12.0 a sensitive fix with delivery `push` is not held: it goes
+   through CI and auto-submit or approval like any other fix, under a neutral message; with `pr`
+   or `branch` it is held, since it would sit open for review.
 6. **Infra failure is not a finding.** A clone that fails, a dead or logged-out inference backend, a timeout is
    an *alert* and a `blocked` round. It never opens or closes a finding and never burns a repo's
    retry budget (Touchstone's 2026-08-05 lesson).
@@ -577,6 +578,11 @@ cadence, sets the pace:
   Activity (which is itself a proposal, so it is validated too). **v1:** Revert is not a proposal
   and is not validated: `revertPush` commits a `git revert` of the pushed range on top of the line
   and fast-forwards it directly, then reopens the findings.
+  When the line moved while a push waited (another fix landed, a person pushed), the fix is
+  **replayed on the new head** rather than thrown away (since 0.12.2): its commits are
+  cherry-picked, and a clean replay goes through the repository's CI again, then on to
+  auto-submit or approval. A replay that conflicts, or a fourth one, leaves the proposal stale
+  and its findings get a fresh attempt, unblocked.
 - **Branches are Lamplighter's to clean**: deleted when the PR is merged or closed, or when a
   `branch` item is resolved in Activity. Only branches under `lamplighter/` can be deleted by the
   client at all.

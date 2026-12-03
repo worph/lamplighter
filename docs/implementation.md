@@ -101,7 +101,10 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    `auto_waiting`, and the tick delivers it when the hour allows.
 8. **Delivery.**
    - `push` fast-forwards the line: the remote rejects anything else, and `fastForwardLine`
-     checks ancestry first. A branch pushed for CI is then deleted.
+     checks ancestry first. A branch pushed for CI is then deleted. If the line moved
+     (`LineMovedError`), `rebaseOnLine` cherry-picks the proposal's commits onto the new head in a
+     throwaway worktree; clean → new `base_sha`/`head_sha`, CI again (`startCi`), then `offer`;
+     conflicting or past `MAX_REBASES` (3) → `stale` (0.12.2).
    - `branch` pushes the own branch; Merge (typed confirmation) fast-forwards and deletes it.
    - `pr` pushes the branch and opens a labelled PR. A poll every five minutes follows it:
      merged → landed and branch deleted; closed → rejected, branch deleted, findings blocked

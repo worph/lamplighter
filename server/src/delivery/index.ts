@@ -388,6 +388,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
   } catch (err) {
     if (err instanceof LineMovedError) {
       await dropCiBranch(app, p, repo)
+      if (p.delivery === 'push' && (await rebaseOnLine(app, p, repo, err.head))) return mustGet(app, id)
       markStale(app, p, err.message)
       logEvent(app.db, { level: 'warn', code: 'PROPOSAL_STALE', repo: repo.key, message: err.message, detail: { proposal: id } })
     }
@@ -395,6 +396,48 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
   }
   logEvent(app.db, { code: 'DELIVERED', repo: repo.key, message: `${p.check_kind} delivered as ${p.delivery} by ${by}`, detail: { proposal: id } })
   return mustGet(app, id)
+}
+
+/** How many times one proposal may be replayed on a moved line before it is left stale. */
+export const MAX_REBASES = 3
+
+function rebaseCount(app: App, id: string): number {
+  return (app.db.prepare("SELECT COUNT(*) AS n FROM events WHERE code = 'PROPOSAL_REBASED' AND detail LIKE ?").get(`%"proposal":"${id}"%`) as { n: number }).n
+}
+
+/**
+ * The line moved while a push waited (another fix landed, a person pushed). Instead of throwing a
+ * validated fix away, replay its commits on the new head. When they apply cleanly the proposal
+ * goes back through the repository's CI on the new commit, and on to auto-submit or approval as
+ * before; when they conflict, or after MAX_REBASES, it is stale and its findings get a fresh
+ * attempt. Returns whether the proposal was rebased.
+ */
+async function rebaseOnLine(app: App, p: ProposalRow, repo: RepoRow, head: string): Promise<boolean> {
+  if (!p.head_sha || rebaseCount(app, p.id) >= MAX_REBASES) return false
+  const wt = await app.mirrors.addWorktree(repo, newId('rb'), head)
+  const ident = commitIdentity(app, repo)
+  const config = { 'user.name': ident.name, 'user.email': ident.email, 'commit.gpgsign': 'false' }
+  let sha: string | undefined
+  try {
+    // Committer is Lamplighter, author and message (trailers included) are the proposal's.
+    await git(['cherry-pick', '--allow-empty', '--keep-redundant-commits', `${p.base_sha}..${p.head_sha}`], { cwd: wt, config })
+    sha = (await git(['rev-parse', 'HEAD'], { cwd: wt })).trim()
+  } catch {
+    // Best effort: the worktree is removed below either way.
+    await git(['cherry-pick', '--abort'], { cwd: wt, config }).catch(() => undefined)
+  } finally {
+    await app.mirrors.removeWorktree(repo, wt)
+  }
+  if (!sha) return false
+  app.db.prepare('UPDATE proposals SET base_sha = ?, head_sha = ?, ci = NULL, auto_waiting = 0, updated_at = ? WHERE id = ?').run(head, sha, now(), p.id)
+  resolveFor(app.db, p.id, 'rebased', `replayed on ${head.slice(0, 10)}`)
+  logEvent(app.db, { code: 'PROPOSAL_REBASED', repo: repo.key, message: `${p.check_kind} proposal: ${repo.line} moved to ${head.slice(0, 10)}; the fix was replayed on it cleanly, and goes through CI again`, detail: { proposal: p.id } })
+  const fresh = mustGet(app, p.id)
+  if ((await startCi(app, fresh, repo)) === 'waiting') return true
+  // No CI to wait for: offered again as it is (approval, or auto-submit with the sandbox tests).
+  setState(app, p.id, 'ready')
+  await offer(app, p.id)
+  return true
 }
 
 function testsOf(p: ProposalRow): Mechanical | undefined {
