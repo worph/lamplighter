@@ -481,9 +481,10 @@ lockfile.
    means the repository has no CI for the branch: it goes on as `none`. Still running after
    `ci.timeout_min` (default 120), an unreadable CI (a fine-grained GitHub token needs *Checks* and
    *Commit statuses*, read-only) or a branch that could not be pushed: `timeout` / `error`, and a
-   person decides. Not on bare git (no CI to read). A sensitive fix on a public repository is
-   **held before** this step, so nothing of it is pushed. For a repository to be gated, its CI must
-   run on pushes to `lamplighter/**`, not only on the line or on pull requests.
+   person decides. Not on bare git (no CI to read). A sensitive fix on a public repository whose
+   delivery is `pr` or `branch` is **held before** this step, so nothing of it is pushed; one with
+   `push` delivery goes through it, under a neutral branch name (§9.1). For a repository to be
+   gated, its CI must run on pushes to `lamplighter/**`, not only on the line or on pull requests.
 
    The branch stays while the proposal waits for approval; `pr` and `branch` delivery reuse it, a
    `push` delivery deletes it once the line is fast-forwarded, and a rejection deletes it (not over
