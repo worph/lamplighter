@@ -211,8 +211,8 @@ Default shape of the eleven:
 | Check | `agent` | scopes | default delivery | batch | admission |
 |---|---|---|---|---|---|
 | docs | review | diff, full | push, auto | per-round | arbiter, lean admit |
-| cve | triage | diff, full | pr | per-finding | always when a fix exists; else deferred by rule until one does |
-| deps | none → review on major | full | pr | patch+minor weekly; major per-finding | arbiter, lean admit |
+| cve | none | diff, full | report | per-finding | always when a fix exists; else deferred by rule until one does |
+| deps | none | full | report | patch+minor weekly; major per-finding | arbiter, lean admit |
 | dead-code | triage | full | pr | weekly | arbiter, lean admit |
 | refactor | review | full | pr | weekly | arbiter, lean defer |
 | quality | triage | diff, full | pr | weekly | arbiter, lean admit |

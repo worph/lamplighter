@@ -32,7 +32,7 @@ COPY --from=build /app/package.json        ./package.json
 COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/server/dist         ./server/dist
 COPY --from=build /app/server/public       ./server/public
-# The nine checks and the default policy. Checks are copied onto the volume on first boot; at each
+# The eleven checks and the default policy. Checks are copied onto the volume on first boot; at each
 # boot an unedited check is upgraded to this release's seed, an edited one is kept. The default
 # policy only seeds the default group, once.
 COPY seed/ ./seed/

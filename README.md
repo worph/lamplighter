@@ -52,7 +52,7 @@ public and private, across GitHub, Gitea and plain git remotes.
 
 ## The checks
 
-Nine kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
+Eleven kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
 so they can be tuned without a rebuild, the same way Touchstone's protocols are:
 
 Every check takes every delivery mode. The column below is only the seeded default; the maintainer
