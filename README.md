@@ -120,10 +120,12 @@ discloses the hole before the fix ships, so for any repo the forge reports as pu
 - `security`, and any `cve` the triage rates as reachable, **never reach the public remote as
   readable text**: no PR, no issue, no descriptive branch name, no commit message saying what was
   wrong.
-- The finding lives in Lamplighter's Activity. The fix is prepared and validated, then **held**
-  in Lamplighter with its patch for a person to review; delivering it is a typed-confirmation
-  decision, and its commit message is neutral (`chore: maintenance`). Delivery into a GitHub
-  private security advisory is planned.
+- The finding lives in Lamplighter's Activity. The fix is prepared and validated under a neutral
+  branch name and commit message (`chore: maintenance`). With delivery `branch` or `pr` it is then
+  **held** in Lamplighter with its patch for a person to review, and delivering it is one click.
+  With delivery `push` it goes on like any other fix: through the repository's CI, then delivered
+  or offered for approval per its auto-submit switch. Delivery into a GitHub private security
+  advisory is planned.
 - Private repos follow the normal delivery switches.
 
 ## The web UI
