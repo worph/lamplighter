@@ -271,10 +271,10 @@ report-only). Lamplighter must still work there (invariant 10).
    the Trello card: not done.
 9. ~~**Toolchains without one big image**~~: researched (§4) and spiked (§9, spike 2). Left:
    an ecosystem osv-scanner cannot fix (PyPI: not tried), and timings on an idle box.
-10. **The acme-api fixture** has a stub lockfile (`npm ci` rejects it) and no `test` script. Give
-   `seed-fixtures.sh` a real lockfile and a `node --test` suite before end-to-end tests rely on it,
-   and add a Python fixture (spike 2 used one: `.python-version`, vulnerable `requests`/`PyYAML`
-   pins, a pytest suite run with `python -m pytest`).
+10. ~~**The acme-api fixture** has a stub lockfile and no `test` script~~: done. `seed-fixtures.sh`
+   writes a real lockfile when npm is on the PATH and a `node --test` suite, and seeds the py-svc
+   Python fixture (`.python-version`, vulnerable `requests`/`PyYAML` pins, a pytest suite run with
+   `python -m pytest`).
 
 ## 9. Spike results (2026-11-25, holyhorse)
 

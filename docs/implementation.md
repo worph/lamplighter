@@ -128,6 +128,7 @@ A repository's own `.lamplighter/config.yaml` can then narrow a check's settings
 | `LAMPLIGHTER_INFERENCE_BEARER` | (db, write-only) | bearer for the endpoint; Beacon needs none |
 | `LAMPLIGHTER_PUBLIC_URL` | `public_url` | how the **backend** reaches Lamplighter's workspace endpoint |
 | `LAMPLIGHTER_ADMIN_MCP_TOKEN` | (db) | admin MCP bearer, shared with the beaconify sidecar |
+| `LAMPLIGHTER_DOCKER_URL` | `sandbox.docker_url` | docker-socket-proxy URL; set, it also seeds `sandbox.enabled: true` |
 | `LAMPLIGHTER_DATA_DIR`, `_SEED_DIR`, `_PORT`, `_HOST`, `_LOG_LEVEL` | — | runtime (`_SEED_DIR` is where `seed/checks` and `seed/policy` are read from) |
 
 A forge holds several **credentials** (table `credentials`): one per account Lamplighter speaks as

@@ -28,8 +28,9 @@ COPY --from=build /app/package.json        ./package.json
 COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/server/dist         ./server/dist
 COPY --from=build /app/server/public       ./server/public
-# The nine checks and the default policy, copied onto the volume on first boot and never
-# overwritten: the volume copy is the live one.
+# The nine checks and the default policy. Checks are copied onto the volume on first boot; at each
+# boot an unedited check is upgraded to this release's seed, an edited one is kept. The default
+# policy only seeds the default group, once.
 COPY seed/ ./seed/
 # Fixture seeding for the local end-to-end test (deploy/dev). Harmless in production.
 COPY deploy/dev/seed-fixtures.sh /usr/local/bin/seed-fixtures

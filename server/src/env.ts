@@ -13,7 +13,7 @@ export interface Env {
   logLevel: string
   publicDir: string
   seedDir: string
-  /** Seeds `admin_mcp.token` on first boot. Unset: one is generated and shown in Settings. */
+  /** Seeds the admin MCP token (kept in the db) on first boot. Unset: one is generated and shown in Settings. */
   adminMcpToken?: string
   seed: {
     publicUrl?: string
