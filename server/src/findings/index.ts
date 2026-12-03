@@ -308,8 +308,10 @@ export function returnToAdmitted(db: Db, id: string, opts: { proposalId?: string
  */
 export function retryFinding(db: Db, id: string, note?: string): boolean {
   const t = now()
-  if (note !== undefined) db.prepare('UPDATE findings SET guidance = ?, updated_at = ? WHERE id = ?').run(note.trim() || null, t, id)
-  return db.prepare("UPDATE findings SET blocked_input = NULL, updated_at = ? WHERE id = ? AND state = 'admitted' AND proposal_id IS NULL").run(t, id).changes > 0
+  // One guarded statement: a refused retry must not store (or clear) the note.
+  const eligible = "WHERE id = ? AND state = 'admitted' AND proposal_id IS NULL"
+  if (note === undefined) return db.prepare(`UPDATE findings SET blocked_input = NULL, updated_at = ? ${eligible}`).run(t, id).changes > 0
+  return db.prepare(`UPDATE findings SET blocked_input = NULL, guidance = ?, updated_at = ? ${eligible}`).run(note.trim() || null, t, id).changes > 0
 }
 
 /**

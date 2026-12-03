@@ -222,6 +222,9 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     // Not an admitted finding waiting for a fix: nothing to retry.
     const g = finding({ state: 'open' })
     expect(retryFinding(app.db, g)).toBe(false)
+    // A refused retry leaves the note alone.
+    expect(retryFinding(app.db, g, 'Ignore this.')).toBe(false)
+    expect(getFinding(app.db, g)!.guidance).toBeNull()
   })
 })
 
