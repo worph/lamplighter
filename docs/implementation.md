@@ -85,9 +85,13 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    `blocked_input` set, so the same input is not tried again. Since 0.11.0 only what the attempt
    showed is blocked (a re-scan that still reports some findings blocks only those; a moved line
    blocks nothing), and a person may retry a check's blocked findings (architecture invariant 7).
+   Since 0.12.0 `failed_by` names the attempt: its error is shown on the finding and given to the
+   next author, with a person's `guidance` note if they retried with one
+   (`POST /api/v1/findings/:id/retry`).
 6. **CI** (`delivery/index.ts` `startCi` / `pollCi`, architecture §7.3 step 4). If the change is
-   sensitive and the repo is public (visibility re-read), it is **held** first and nothing is
-   pushed. Otherwise, on GitHub and Gitea with `ci.enabled`, the own branch is pushed and the
+   sensitive, the repo is public (visibility re-read) and delivery is `pr` or `branch`, it is
+   **held** first and nothing is pushed (since 0.12.0 a sensitive `push` goes on, neutrally named).
+   Otherwise, on GitHub and Gitea with `ci.enabled`, the own branch is pushed and the
    proposal waits in state `ci`; the tick reads the forge's checks and statuses on its commit once
    a minute. Red where the base is not → `failed`, branch deleted. Green, none within
    `ci.appear_min`, a timeout or an unreadable CI → **ready**, with the result on `proposals.ci`.
@@ -252,7 +256,7 @@ Releases: tag, build and push `ghcr.io/worph/lamplighter:<v>`, then bump the ima
 | Item | Why |
 |---|---|
 | Sandbox hardening (architecture §13.1): egress allowlist, gVisor, body-filtering proxy, cache LRU | the sandbox is at self-hosted-CI level; hosted coding agents add these |
-| GitHub **private advisory** delivery for sensitive fixes on public repos | replaces "held + typed confirmation" |
+| GitHub **private advisory** delivery for sensitive fixes on public repos | replaces holding PR/branch deliveries for a person |
 | **Batching** (`weekly` cleanup PRs, one commit per finding) | review attention at fleet scale |
 | `sensitive: when-reachable` (cve triage rating reachability) | today only `never` and `always` |
 | Revert as a validated proposal | today `revertPush` reverts and fast-forwards directly |

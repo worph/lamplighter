@@ -57,7 +57,7 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
       <div className="flex flex-wrap items-center gap-2">
         {(p.state === 'ready' || p.state === 'held') && (
           p.state === 'held'
-            ? <Confirmed label="Deliver anyway" word={p.id} onConfirm={() => approve.mutate()} busy={busy || blocked} />
+            ? <Button variant="primary" onClick={() => approve.mutate()} disabled={busy || blocked} title="Neutral title, branch name and commit message: nothing on the forge describes the hole.">{approve.isPending ? 'Delivering…' : `Deliver → ${p.delivery} (neutral message)`}</Button>
             : <Button variant="primary" onClick={() => approve.mutate()} disabled={busy || blocked}>{approve.isPending ? 'Delivering…' : `Approve → ${p.delivery}`}</Button>
         )}
         {p.state === 'submitted' && p.delivery !== 'pr' && <Confirmed label="Merge (fast-forward)" word={p.id} onConfirm={() => merge.mutate()} busy={busy} />}

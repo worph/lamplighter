@@ -143,6 +143,16 @@ export interface AuthorPromptArgs {
   sandbox?: SandboxInfo
   groupPolicy: string
   findings: FindingRow[]
+  /** Why the last attempt at a finding did not land, by finding id. */
+  lastAttempt?: Record<string, string>
+}
+
+/** What an earlier attempt and a person said about one finding, for the next author. */
+function attemptNotes(f: FindingRow, lastAttempt?: string): string {
+  const notes: string[] = []
+  if (lastAttempt) notes.push(`An earlier fix for this finding did not land: ${lastAttempt.slice(0, 600)}\nDo not repeat that mistake.`)
+  if (f.guidance) notes.push(`A person's note for this attempt (follow it): ${f.guidance.slice(0, 1500)}`)
+  return notes.length ? `\n\n${notes.join('\n\n')}` : ''
 }
 
 export function authorPrompt(a: AuthorPromptArgs): string {
@@ -158,7 +168,7 @@ export function authorPrompt(a: AuthorPromptArgs): string {
     '',
     '## Findings to fix',
     '',
-    ...a.findings.map((f) => `### [${f.id}] ${f.title}\n${f.category} @ ${f.anchor} (${f.severity})\n\n${f.body}`),
+    ...a.findings.map((f) => `### [${f.id}] ${f.title}\n${f.category} @ ${f.anchor} (${f.severity})\n\n${f.body}${attemptNotes(f, a.lastAttempt?.[f.id])}`),
     '',
     '## How to work',
     '',

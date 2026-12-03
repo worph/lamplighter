@@ -289,4 +289,13 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE proposals ADD COLUMN ci TEXT;`,
   // 0.10.0: the repository's own `.lamplighter/config.yaml`, cached at the head it was read from (JSON `RepoConfig`).
   `ALTER TABLE repos ADD COLUMN repo_config TEXT;`,
+  // 0.12.0: the last attempt that did not land for a finding (failed, rejected, reverted), and a
+  // person's note for the next attempt. Both go into the author's prompt.
+  `ALTER TABLE findings ADD COLUMN failed_by TEXT;
+   ALTER TABLE findings ADD COLUMN guidance TEXT;
+   UPDATE findings SET failed_by = (
+     SELECT p.id FROM proposals p, json_each(p.finding_ids) j
+      WHERE j.value = findings.id AND p.state IN ('failed','rejected','reverted')
+      ORDER BY p.updated_at DESC LIMIT 1)
+    WHERE blocked_input IS NOT NULL;`,
 ]

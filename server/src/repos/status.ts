@@ -37,7 +37,7 @@ const PROPOSAL_REASON: Record<string, { code: ReasonCode; text: string; action: 
   ci: { code: 'ci', text: "a fix is waiting for the repository's CI", action: 'open-proposal' },
   ready: { code: 'awaiting-you', text: 'a validated fix waits for your approval', action: 'open-proposal' },
   submitted: { code: 'awaiting-you', text: 'a fix is out for review on the forge (PR or branch)', action: 'open-proposal' },
-  held: { code: 'held', text: 'a sensitive fix is held: the repository is public', action: 'open-proposal' },
+  held: { code: 'held', text: 'a sensitive fix is held: the repository is public and delivery is PR or branch, so it waits for you', action: 'open-proposal' },
 }
 
 interface Counts {

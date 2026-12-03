@@ -116,6 +116,10 @@ export interface Finding {
   proposal_id: string | null
   /** Admitted, but not proposed again until its input changes or a person retries. */
   blocked?: boolean
+  /** The last proposal for it that did not land, and why. */
+  last_attempt?: { proposal: string; state: string; error: string | null; at: string }
+  /** A person's note for the next attempt. */
+  guidance?: string | null
   source: string
   updated_at: string
   /** The latest decision on it, if any. */
@@ -368,6 +372,7 @@ export const api = {
   requestFix: (key: string, check: string) => request<{ result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/fix`, { method: 'POST', json: { check } }),
   fetchRepo: (key: string) => request(`/api/v1/repos/${encodeURIComponent(key)}/fetch`, { method: 'POST' }),
   setRepoCheck: (key: string, check: string, s: Partial<CheckSettings> | null) => request(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}`, { method: 'PUT', json: s }),
+  retryFinding: (id: string, note?: string) => request<{ result: string }>(`/api/v1/findings/${id}/retry`, { method: 'POST', json: note === undefined ? {} : { note } }),
   dismiss: (id: string, reason: string) => request(`/api/v1/findings/${id}/dismiss`, { method: 'POST', json: { reason } }),
   reopen: (id: string) => request(`/api/v1/findings/${id}/reopen`, { method: 'POST' }),
   take: (id: string, reason = '') => request(`/api/v1/findings/${id}/take`, { method: 'POST', json: { reason } }),

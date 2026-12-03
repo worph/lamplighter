@@ -232,6 +232,18 @@ function maybeReport(app: App, repo: RepoRow, def: CheckDef, r: { id: string; sc
   addItem(app.db, { kind: 'report', repo: repo.key, ref: r.id, title: `${def.title} — ${repo.key}`, body: r.summary, sensitive: def.sensitive === 'always' })
 }
 
+/** Why each finding's last attempt did not land (the failed, rejected or reverted proposal's error). */
+export function lastAttempts(app: App, findings: FindingRow[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const q = app.db.prepare('SELECT state, error FROM proposals WHERE id = ?')
+  for (const f of findings) {
+    if (!f.failed_by) continue
+    const p = q.get(f.failed_by) as { state: string; error: string | null } | undefined
+    if (p) out[f.id] = `${p.state}${p.error ? `: ${p.error}` : ''}`
+  }
+  return out
+}
+
 function proposalCandidates(app: App, repo: string, check: string): FindingRow[] {
   return app.db
     .prepare(
@@ -385,7 +397,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
     const group = getGroup(app.db, repo.group_id)
-    const result = await drive(app, session, authorPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings }), roundId)
+    const result = await drive(app, session, authorPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings) }), roundId)
     // A sandbox's change comes back as a patch and is committed here, by the backend (invariant 1).
     if (isSandbox(ws)) {
       const patch = await ws.exportPatch()

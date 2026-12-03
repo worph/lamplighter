@@ -69,6 +69,10 @@ export interface FindingRow {
   last_round: string
   proposal_id: string | null
   blocked_input: string | null
+  /** The last proposal for it that did not land (failed, rejected, reverted): its error is why. */
+  failed_by: string | null
+  /** A person's note for the next attempt, given with Retry. */
+  guidance: string | null
   source: string
   source_ref: string | null
   created_at: string
@@ -284,14 +288,28 @@ export function markFixed(db: Db, id: string, proposalId: string, t: string = no
  * is not proposed again until what it is about changes. With `proposalId`, only while that
  * proposal still holds it.
  */
-export function returnToAdmitted(db: Db, id: string, opts: { proposalId?: string; block: boolean; t?: string }): void {
+export function returnToAdmitted(db: Db, id: string, opts: { proposalId?: string; attempt?: string; block: boolean; t?: string }): void {
   const blocked = opts.block ? 'input_hash' : 'blocked_input'
+  // A blocking return remembers the attempt, so a person sees why and the next author reads it.
+  const attempt = opts.block ? (opts.attempt ?? opts.proposalId ?? null) : null
   const t = opts.t ?? now()
+  const set = `state = 'admitted', proposal_id = NULL, blocked_input = ${blocked}, failed_by = COALESCE(?, failed_by), updated_at = ?`
   if (opts.proposalId !== undefined) {
-    db.prepare(`UPDATE findings SET state = 'admitted', proposal_id = NULL, blocked_input = ${blocked}, updated_at = ? WHERE id = ? AND proposal_id = ?`).run(t, id, opts.proposalId)
+    db.prepare(`UPDATE findings SET ${set} WHERE id = ? AND proposal_id = ?`).run(attempt, t, id, opts.proposalId)
   } else {
-    db.prepare(`UPDATE findings SET state = 'admitted', proposal_id = NULL, blocked_input = ${blocked}, updated_at = ? WHERE id = ?`).run(t, id)
+    db.prepare(`UPDATE findings SET ${set} WHERE id = ?`).run(attempt, t, id)
   }
+}
+
+/**
+ * A person retries one finding: it is eligible again whatever blocked it, and `note` (when given;
+ * empty clears it) goes to the next author. Returns false when it is not an admitted finding
+ * waiting for a fix.
+ */
+export function retryFinding(db: Db, id: string, note?: string): boolean {
+  const t = now()
+  if (note !== undefined) db.prepare('UPDATE findings SET guidance = ?, updated_at = ? WHERE id = ?').run(note.trim() || null, t, id)
+  return db.prepare("UPDATE findings SET blocked_input = NULL, updated_at = ? WHERE id = ? AND state = 'admitted' AND proposal_id IS NULL").run(t, id).changes > 0
 }
 
 /**

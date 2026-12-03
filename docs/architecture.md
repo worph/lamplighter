@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push land by themselves, and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -80,7 +80,11 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    trailer and the bot author) and branches under its prefix (`lamplighter/…`) never trigger
    rounds. Without this, an auto-pushed docs fix triggers a docs round on its own commit, and so on
    indefinitely.
-5. **Nothing security-sensitive reaches a public remote as readable text** (§9).
+5. **Nothing security-sensitive reaches a public remote as readable text** (§9). The fix's code
+   lands like any other (the vulnerable code was public already, and a fix held back only leaves
+   it unfixed longer); what never appears is a title, message, branch name or open PR that
+   describes the hole. Since 0.12.0 a sensitive fix with delivery `push` lands by itself under a
+   neutral message; with `pr` or `branch` it is held, since it would sit open for review.
 6. **Infra failure is not a finding.** A clone that fails, a dead or logged-out inference backend, a timeout is
    an *alert* and a `blocked` round. It never opens or closes a finding and never burns a repo's
    retry budget (Touchstone's 2026-08-05 lesson).
@@ -89,6 +93,9 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    proposed again until their input changes. Only what the attempt showed is blocked (since 0.11.0):
    a fix that failed because the line moved blocks nothing, one whose re-scan still reports some
    findings blocks only those, and a person may **retry** a check's blocked findings at any time.
+   Since 0.12.0 each finding remembers the attempt that did not land (failed, rejected, reverted):
+   its page shows why, a person may retry it alone, optionally **with a note**, and the next
+   author reads both the last failure and the note beside the finding.
 8. **Attention is a budget.** The scheduler may not open a PR, push a branch or raise an item past
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject
@@ -596,8 +603,11 @@ A finding is **sensitive** when its check says `sensitive: always` (security), o
   round was queued is treated as public.
 
 **v1:** only `sensitive: always` exists (`never | always`); `when-reachable` is not built, so a
-cve finding is never sensitive. There is no GitHub advisory (GHSA) delivery: a sensitive proposal
-on a public repo is **held** on every forge, as on Gitea and bare git above. See [implementation.md §7](implementation.md#7-next).
+cve finding is never sensitive. There is no GitHub advisory (GHSA) delivery. Since 0.12.0 a
+sensitive proposal on a public repo whose delivery is `push` goes the usual way (CI gate,
+auto-submit) under a neutral branch name and `chore: maintenance`, and is fixed on the line within
+minutes; with `pr` or `branch` it is **held**, on every forge, and a person delivers it with one
+click (neutral title and message) or rejects it. See [implementation.md §7](implementation.md#7-next).
 
 ---
 

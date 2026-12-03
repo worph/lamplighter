@@ -280,18 +280,34 @@ export function FindingsCard({ findings, refresh, title }: { findings: Finding[]
   const dismiss = useMutation({ mutationFn: (a: { id: string; reason: string }) => api.dismiss(a.id, a.reason), onSuccess: refresh })
   const reopen = useMutation({ mutationFn: (id: string) => api.reopen(id), onSuccess: refresh })
   const take = useMutation({ mutationFn: (id: string) => api.take(id), onSuccess: refresh })
+  const retry = useMutation({ mutationFn: (a: { id: string; note?: string }) => api.retryFinding(a.id, a.note), onSuccess: refresh })
+  const retryAll = useMutation({
+    mutationFn: async (fs: Finding[]) => {
+      const pairs = [...new Set(fs.map((f) => `${f.repo_key} ${f.check_kind}`))].map((k) => k.split(' ') as [string, string])
+      for (const [repo, check] of pairs) await api.retryCheck(repo, check)
+    },
+    onSuccess: refresh,
+  })
   const active = findings.filter((f) => ACTIVE.includes(f.state))
+  const blockedList = findings.filter((f) => f.blocked)
   const later = findings.filter((f) => NOT_NOW.includes(f.state))
   const list = show === 'active' ? active : show === 'later' ? later : findings
   return (
     <Card
       title={`${title ?? 'Findings'} (${active.length} active${later.length ? ` · ${later.length} not now` : ''})`}
       actions={
+        <div className="flex items-center gap-2">
+        {blockedList.length > 0 && (
+          <Button className="!py-1 text-xs" onClick={() => retryAll.mutate(blockedList)} disabled={retryAll.isPending} title="Make every finding a failed fix blocked eligible again; the next attempt is told why the last one failed.">
+            {retryAll.isPending ? 'Retrying…' : `${blockedList.length} blocked · retry all`}
+          </Button>
+        )}
         <select className={`${inputCls} !w-auto !py-1 text-xs`} value={show} onChange={(e) => setShow(e.target.value as 'active' | 'later' | 'all')}>
           <option value="active">active: admitted, in a proposal, not judged yet</option>
           <option value="later">not now: deferred and declined</option>
           <option value="all">all, including dismissed, fixed, gone</option>
         </select>
+        </div>
       }
     >
       {list.length === 0 ? <Empty>{show === 'later' ? 'Nothing put aside.' : 'Nothing here — the lamps are lit.'}</Empty> : (
@@ -314,6 +330,11 @@ export function FindingsCard({ findings, refresh, title }: { findings: Finding[]
                 <div className="mt-2 rounded-lg bg-stone-50 dark:bg-stone-950 p-3 space-y-2">
                   <pre className="whitespace-pre-wrap text-xs font-sans">{f.body || '(no detail)'}</pre>
                   {f.decision && <DecisionNote d={f.decision} />}
+                  {f.last_attempt && <AttemptNote a={f.last_attempt} blocked={!!f.blocked} />}
+                  {f.guidance && <p className="text-xs text-sky-800 dark:text-sky-300">Your note for the next attempt: “{f.guidance}”</p>}
+                  {f.state === 'admitted' && !f.proposal_id && (f.blocked || f.last_attempt) && (
+                    <RetryControls guidance={f.guidance ?? ''} busy={retry.isPending} onRetry={(note) => retry.mutate({ id: f.id, note })} />
+                  )}
                   <div className="flex gap-2">
                     {['open', 'deferred', 'declined', 'dismissed'].includes(f.state) && <Button variant="primary" onClick={() => take.mutate(f.id)}>Take it</Button>}
                     {['open', 'admitted', 'deferred', 'declined'].includes(f.state) && <DismissButton onDismiss={(reason) => dismiss.mutate({ id: f.id, reason })} />}
@@ -326,8 +347,48 @@ export function FindingsCard({ findings, refresh, title }: { findings: Finding[]
           ))}
         </ul>
       )}
-      <ErrorNote error={dismiss.error || reopen.error || take.error} />
+      <ErrorNote error={dismiss.error || reopen.error || take.error || retry.error || retryAll.error} />
     </Card>
+  )
+}
+
+/** Why the last fix for a finding did not land, with the proposal to look at. */
+function AttemptNote({ a, blocked }: { a: NonNullable<Finding['last_attempt']>; blocked: boolean }) {
+  return (
+    <div className="rounded-md bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-900 dark:text-red-200 space-y-1">
+      <div>
+        The last fix was <b>{a.state}</b> {ago(a.at)}{' '}
+        (<Link className="underline" to={`/proposals/${a.proposal}`}>see the proposal</Link>).
+        {blocked ? ' It is not retried until this code changes, unless you retry it.' : ''}
+      </div>
+      {a.error && <div className="whitespace-pre-wrap">{a.error.slice(0, 800)}</div>}
+    </div>
+  )
+}
+
+/**
+ * Retry a finding now. The next author is told why the last attempt failed; a note, when given,
+ * tells it what to do differently ("the Dockerfile comment is right, leave it").
+ */
+function RetryControls({ guidance, busy, onRetry }: { guidance: string; busy: boolean; onRetry: (note?: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [note, setNote] = useState(guidance)
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => onRetry()} disabled={busy}>Retry</Button>
+        <Button onClick={() => setEditing(true)} disabled={busy}>Retry with a note…</Button>
+      </div>
+    )
+  }
+  return (
+    <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); onRetry(note); setEditing(false) }}>
+      <textarea autoFocus className={`${inputCls} min-h-20 text-xs`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What the next attempt should do differently. It reads this beside the finding and why the last fix failed." />
+      <div className="flex gap-2">
+        <Button type="submit" variant="primary" disabled={busy}>Retry with this note</Button>
+        <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+      </div>
+    </form>
   )
 }
 

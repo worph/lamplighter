@@ -10,11 +10,12 @@ import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
-import { failProposal } from './delivery/index.js'
-import { getFinding, unblockFindings } from './findings/index.js'
+import { afterReady, failProposal } from './delivery/index.js'
+import { getFinding, retryFinding, unblockFindings } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo } from './repos/registry.js'
-import { FIX_RETRY_BACKOFF_MS, fixGate, sweepFixes } from './sessions/engine.js'
+import { FIX_RETRY_BACKOFF_MS, fixGate, lastAttempts, sweepFixes } from './sessions/engine.js'
+import { authorPrompt } from './sessions/prompt.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-status-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -185,5 +186,66 @@ describe('the scheduler sweeps fixes whose gate has opened', () => {
     expect(reason()).toMatchObject({ code: 'backoff', action: 'fix' })
     expect(reason().text).toMatch(/inference backend unreachable.*starts after/)
     expect(sweepFixes(app, Date.parse(failedAt) + FIX_RETRY_BACKOFF_MS + 1)).toEqual(['f~r/docs'])
+  })
+})
+
+describe('a fix that did not land says why, and a person can retry it', () => {
+  it('a blocking failure remembers the attempt; an infra failure does not', () => {
+    const { app, finding, proposal } = setup()
+    const a = finding()
+    const b = finding()
+    proposal('p1', [a])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p1' WHERE id = ?").run(a)
+    failProposal(app, 'p1', 'validation: the Dockerfile comment is now wrong')
+    proposal('p2', [b])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p2' WHERE id = ?").run(b)
+    failProposal(app, 'p2', 'inference backend unreachable', { block: false })
+    expect(getFinding(app.db, a)!.failed_by).toBe('p1')
+    expect(getFinding(app.db, b)!.failed_by).toBeNull()
+    expect(lastAttempts(app, [getFinding(app.db, a)!])).toEqual({ [a]: 'failed: validation: the Dockerfile comment is now wrong' })
+  })
+
+  it('retry with a note unblocks one finding, and the next author reads both', () => {
+    const { app, finding, proposal, repo } = setup()
+    const a = finding()
+    proposal('p1', [a])
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p1' WHERE id = ?").run(a)
+    failProposal(app, 'p1', 'validation: the Dockerfile comment is now wrong')
+    expect(getFinding(app.db, a)!.blocked_input).toBe('h')
+    expect(retryFinding(app.db, a, 'Leave the Dockerfile alone; only the check files are upgraded.')).toBe(true)
+    const f = getFinding(app.db, a)!
+    expect(f.blocked_input).toBeNull()
+    expect(f.guidance).toMatch(/Leave the Dockerfile alone/)
+    const prompt = authorPrompt({ repo: repo(), check: app.checks.get('docs')!, worktree: tmp(), groupPolicy: '', findings: [f], lastAttempt: lastAttempts(app, [f]) })
+    expect(prompt).toMatch(/did not land: failed: validation: the Dockerfile comment is now wrong/)
+    expect(prompt).toMatch(/A person's note for this attempt \(follow it\): Leave the Dockerfile alone/)
+    // Not an admitted finding waiting for a fix: nothing to retry.
+    const g = finding({ state: 'open' })
+    expect(retryFinding(app.db, g)).toBe(false)
+  })
+})
+
+describe('a sensitive fix on a public repository', () => {
+  const ready = (delivery: 'push' | 'pr') => {
+    const s = setup()
+    s.db.prepare("UPDATE repos SET visibility = 'public'").run()
+    s.proposal('p1', [s.finding()], 'ready')
+    s.db.prepare("UPDATE proposals SET sensitive = 1, delivery = ?, head_sha = 'abc' WHERE id = 'p1'").run(delivery)
+    return s
+  }
+
+  it('with delivery push goes the usual way, under a neutral title', async () => {
+    const { app, db } = ready('push')
+    await afterReady(app, 'p1')
+    const items = listItems(db, { state: 'open', repo: 'f~r' })
+    expect(items.map((i) => i.kind)).toEqual(['proposal-ready'])
+    expect(items[0]!.title).toBe('docs: maintenance')
+  })
+
+  it('with delivery PR is held for a person', async () => {
+    const { app, db } = ready('pr')
+    await afterReady(app, 'p1')
+    expect(db.prepare("SELECT state FROM proposals WHERE id = 'p1'").get()).toEqual({ state: 'held' })
+    expect(listItems(db, { state: 'open', repo: 'f~r' }).map((i) => i.kind)).toEqual(['held'])
   })
 })

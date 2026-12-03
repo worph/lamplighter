@@ -12,7 +12,7 @@ import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentia
 import { driverFor } from '../inference/index.js'
 import { getItem, listItems, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
-import { unblockFindings } from '../findings/index.js'
+import { getFinding, retryFinding, unblockFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
@@ -140,6 +140,11 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.get('/api/v1/repos/:key', async (req) => {
     const key = (req.params as { key: string }).key
     const r = getRepo(app.db, key)
+    // The proposals findings last failed on, for "why is it blocked" next to each finding.
+    const lastAttempt = new Map(
+      (app.db.prepare("SELECT id, state, error, updated_at AS at FROM proposals WHERE repo_key = ? AND state IN ('failed','rejected','reverted')").all(key) as { id: string; state: string; error: string | null; at: string }[])
+        .map((p) => [p.id, { proposal: p.id, state: p.state, error: p.error, at: p.at }]),
+    )
     const group = getGroup(app.db, r.group_id)
     return {
       ...r,
@@ -157,6 +162,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
         ...x, decision: lastDecision(app.db, x.id),
         // Not proposed again until its input changes or a person retries (invariant 7).
         blocked: x.state === 'admitted' && !!x.blocked_input && x.blocked_input === x.input_hash,
+        last_attempt: x.failed_by ? lastAttempt.get(x.failed_by) : undefined,
       })),
       rounds: app.db.prepare('SELECT id, check_kind, kind, scope, status, summary, error, trigger, base_sha, head_sha, proposal_id, started_at, ended_at FROM rounds WHERE repo_key = ? ORDER BY started_at DESC LIMIT 60').all(key),
       proposals: app.db.prepare('SELECT id, check_kind, state, delivery, branch, base_sha, head_sha, summary, error, submitted_ref, created_at, updated_at FROM proposals WHERE repo_key = ? ORDER BY created_at DESC LIMIT 30').all(key),
@@ -219,6 +225,19 @@ export function registerApi(f: FastifyInstance, app: App): void {
     const unblocked = unblockFindings(app.db, repo.key, def.kind)
     logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by a person` })
     return { unblocked, result: maybePropose(app, repo, def, true) }
+  })
+
+  // A person retries one finding, optionally with a note the next author follows.
+  f.post('/api/v1/findings/:id/retry', async (req) => {
+    const id = (req.params as { id: string }).id
+    const { note } = z.object({ note: z.string().max(2000).optional() }).parse(req.body ?? {})
+    const before = getFinding(app.db, id)
+    if (!before) throw Object.assign(new Error(`no finding ${id}`), { statusCode: 404 })
+    if (!retryFinding(app.db, id, note)) throw Object.assign(new Error(`finding is ${before.state}${before.proposal_id ? ', in a proposal' : ''}: nothing to retry`), { statusCode: 409 })
+    const def = app.checks.get(before.check_kind)
+    if (!def) throw new Error(`no check ${before.check_kind}`)
+    logEvent(app.db, { code: 'FINDING_RETRIED', repo: before.repo_key, message: `${before.title}: retried by a person${note?.trim() ? ' with a note' : ''}`, detail: { finding: id } })
+    return { result: maybePropose(app, getRepo(app.db, before.repo_key), def, true) }
   })
 
   f.post('/api/v1/repos/:key/fetch', async (req) => {

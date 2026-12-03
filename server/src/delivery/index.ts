@@ -150,17 +150,19 @@ function setCi(app: App, id: string, ci: CiGate) {
 
 /**
  * A validated proposal: hold it, or send it through the CI gate, then ask for approval or deliver
- * it per the switches. A sensitive fix on a public repo is held *before* anything is pushed.
+ * it per the switches. A sensitive fix on a public repo whose delivery would leave it open for
+ * review (PR, branch) is held *before* anything is pushed; with delivery push it goes the usual
+ * way, under a neutral branch name and commit message, and is fixed on the line within minutes.
  */
 export async function afterReady(app: App, id: string): Promise<void> {
   const p = mustGet(app, id)
   const repo = getRepo(app.db, p.repo_key)
-  if (p.sensitive && (await visibility(app, repo)) === 'public') {
+  if (p.sensitive && p.delivery !== 'push' && (await visibility(app, repo)) === 'public') {
     setState(app, id, 'held')
     addItem(app.db, {
       kind: 'held', repo: repo.key, ref: id, sensitive: true,
       title: `Sensitive ${p.check_kind} fix held for ${repo.key}`,
-      body: 'The repository is public, so this fix was not pushed. Review the patch here; deliver it yourself (its commit message is neutral) or reject it.',
+      body: `The repository is public and delivery is ${p.delivery}: an open ${p.delivery === 'pr' ? 'PR' : 'branch'} would show the hole before it is fixed. Review the patch and deliver it (neutral title and message), or reject it. With delivery push, such a fix lands by itself.`,
     })
     return
   }
@@ -485,7 +487,7 @@ export async function revertPush(app: App, id: string, by: string): Promise<Prop
   }
   setState(app, id, 'reverted')
   const t = now()
-  for (const fid of JSON.parse(p.finding_ids) as string[]) returnToAdmitted(app.db, fid, { block: true, t })
+  for (const fid of JSON.parse(p.finding_ids) as string[]) returnToAdmitted(app.db, fid, { block: true, attempt: p.id, t })
   recordOverride(app.db, { activity: openItemFor(app.db, id)?.id, proposed: { proposal: id }, decided: 'reverted' })
   resolveFor(app.db, id, 'reverted')
   logEvent(app.db, { code: 'REVERTED', repo: repo.key, message: `${p.check_kind} push reverted by ${by}`, detail: { proposal: id } })
