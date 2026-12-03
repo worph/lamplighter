@@ -1,0 +1,3 @@
+# Seed check files are matched by sha256 against seed/checks/history.json (server/src/checks):
+# a CRLF checkout would change every hash, so they keep LF on every platform.
+seed/checks/** text eol=lf
