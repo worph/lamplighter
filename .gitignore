@@ -3,3 +3,4 @@ dist/
 server/public/
 data/
 *.tsbuildinfo
+/CLAUDE.md
