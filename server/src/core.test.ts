@@ -297,6 +297,32 @@ describe('hourly budget', () => {
     expect(waiting()).toBe(0)
     expect(db.prepare("SELECT code FROM events WHERE code = 'DELIVERY_FAILED'").get()).toBeTruthy()
   })
+
+  it('counts tokens in and out over the last hour, and a session without counts as a fixed cost', async () => {
+    const { tokensThisHour, UNREPORTED_SESSION_TOKENS } = await import('./scheduler/index.js')
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+    const use = db.prepare('INSERT INTO usage (at, agent, tokens_in, tokens_out) VALUES (?, ?, ?, ?)')
+    use.run(ago(90), 1, 900_000, 1_000) // older than the hour
+    use.run(ago(30), 1, 400_000, 20_000)
+    use.run(ago(10), 1, 100_000, null)
+    use.run(ago(5), 1, null, null) // a driver that reports no usage
+    use.run(ago(5), 0, 50_000, 0) // not an agent session
+    const app = { db, config: { current: configSchema.parse({}) } } as unknown as import('./context.js').App
+    expect(tokensThisHour(app)).toBe(420_000 + 100_000 + UNREPORTED_SESSION_TOKENS)
+  })
+
+  it('replaces the old session budget key in config.yaml with the token budget', async () => {
+    const { ConfigStore } = await import('./config/index.js')
+    const file = join(tmp(), 'config.yaml')
+    writeFileSync(file, 'schedule:\n  slots: 2\n  sessions_per_hour: 6  # old\n')
+    const store = new ConfigStore(file, { seed: {} } as unknown as import('./env.js').Env)
+    expect(store.current.schedule.tokens_per_hour).toBe(5_000_000)
+    const text = readFileSync(file, 'utf8')
+    expect(text).not.toContain('sessions_per_hour')
+    expect(text).toContain('tokens_per_hour: 5000000')
+    expect(text).toContain('slots: 2')
+  })
 })
 
 describe('mirrors', () => {

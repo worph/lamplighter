@@ -152,7 +152,7 @@ describe('the queue fixes before it finds more, and waits out bursts', () => {
     db.prepare("INSERT INTO rounds (id, repo_key, check_kind, check_revision, kind, scope, head_sha, trigger, status, started_at) VALUES ('r0','f~r','docs',1,'round','full','abc','cadence','done','2026-12-01')").run()
     db.prepare("INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, state, input_hash, first_round, last_round, source, created_at, updated_at) VALUES ('f1','f~r','docs','fp','c','README.md','t','','minor',0,'admitted','h','r0','r0','round','now','now')").run()
     const app = {
-      db, config: { current: configSchema.parse({ schedule: { sessions_per_hour: 100 } }) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), kick: () => undefined,
+      db, config: { current: configSchema.parse({ schedule: { tokens_per_hour: 1_000_000_000 } }) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), kick: () => undefined,
     } as unknown as App
     enqueueRound(app, { repo: 'f~r', check: 'docs', scope: 'diff', tier: 3, trigger: 'push' })
     enqueueRound(app, { repo: 'f~r', check: 'security', scope: 'diff', tier: 1, trigger: 'push' })

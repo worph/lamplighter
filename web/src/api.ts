@@ -233,7 +233,7 @@ export interface QueueRow {
 export interface Schedule {
   running: QueueRow[]
   queued: QueueRow[]
-  budget: { sessions_this_hour: number; sessions_per_hour: number; slots: number }
+  budget: { tokens_this_hour: number; tokens_per_hour: number; sessions_this_hour: number; slots: number }
   enabled: boolean
   rotation: boolean
 }
@@ -337,7 +337,7 @@ export interface SettingsView {
     public_url: string
     inference: { driver: 'claude-code' | 'openai' | 'text'; url: string; tool: string; via: 'beacon' | 'direct'; model: string; workdir: string; timeout_s: number; max_tool_rounds: number }
     identity: { name: string; email: string }
-    schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; quiet_min: number; repair_turns: number; slots: number; sessions_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
+    schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; quiet_min: number; repair_turns: number; slots: number; tokens_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
     sandbox: SandboxConfig
     ci: CiConfig
     checks: Record<string, Partial<CheckSettings>>
@@ -417,6 +417,13 @@ export const api = {
   sendChat: (message: string) => request<{ messages: ChatMessage[] }>('/api/v1/chat', { method: 'POST', json: { message } }),
   confirmChat: (id: number, typed: string) => request<{ messages: ChatMessage[] }>('/api/v1/chat/confirm', { method: 'POST', json: { id, typed } }),
   newChat: () => request('/api/v1/chat', { method: 'DELETE' }),
+}
+
+/** Token counts at a glance: 950, 12k, 1.3M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`
+  return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, '')}M`
 }
 
 export function ago(iso: string | null | undefined): string {

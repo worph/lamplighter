@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3). Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -544,7 +544,7 @@ Touchstone's model, copied. **Foreground** first (what a person asked for, FIFO)
 3. other diff rounds
 
 Fixing comes before finding more (since 0.13.0; until then diff rounds came first). With the
-session budget tight, a check's backlog drains instead of growing with every push.
+budget tight, a check's backlog drains instead of growing with every push.
 4. full rounds whose check revision moved
 5. full rounds that are past their cadence, stalest first
 6. full rounds that are merely the oldest (filler: idle capacity has nothing better to do)
@@ -554,12 +554,19 @@ session budget tight, a check's backlog drains instead of growing with every pus
 At 200 repos × 9 checks, a weekly full pass alone is 1,800 rounds a week. The budget, not the
 cadence, sets the pace:
 
-- **agent sessions per hour** (rolling, `schedule.sessions_per_hour`, default 2): usage (tokens,
-  cost, wall time) is recorded per session and per proposal (Touchstone's `onUsage`), and
-  background work waits while the last hour's budget is spent. Hourly rather than daily, so a
-  backlog drains steadily instead of in one burst that hits the backend's own rate limit.
+- **model tokens per hour** (rolling, `schedule.tokens_per_hour`, default 5,000,000, since 0.14.0;
+  until then `sessions_per_hour` counted sessions): usage (tokens in and out, cost, wall time) is
+  recorded per session and per proposal (Touchstone's `onUsage`), and background agent work
+  waits while the last hour's tokens reach the budget. Tokens rather than sessions, because
+  sessions differ by an order of magnitude (a short review against a fix with a repair turn),
+  and tokens are what the backend's quota and cost follow. A session whose driver reports no
+  counts is charged a fixed 250,000. The check is made when a job starts, and a started job
+  runs to its end (author, validation, repairs), so an hour can overshoot by one job. Hourly
+  rather than daily, so a backlog drains steadily instead of in one burst that hits the
+  backend's own rate limit. The default is about twice the busiest hour measured on a small
+  fleet (2.3M); a fleet that keeps hitting it raises it.
 - **slots**: concurrent sessions against the shared backend, a configured number bounded by its memory (each
-  `claude -p` is ~400 MB). **v1:** `schedule.slots`, default 2; background work stops at the session budget, requests do not.
+  `claude -p` is ~400 MB). **v1:** `schedule.slots`, default 2; background work stops at the token budget, requests do not.
 - **attention**: max open activity items per repo, max pushes/PRs/branches per rolling hour across
   the fleet (`schedule.deliveries_per_hour`, default 2). An auto-submit held back by the hourly cap
   waits ready, and the tick delivers it once the hour allows (a person may approve it sooner); no

@@ -65,7 +65,7 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    Rotation (off by default) queues **full** rounds by cadence or by a check-revision change. A
    person's request goes to the front.
 2. **Dispatch.** Foreground first, then tier, then age. A job waits for: the debounce (pushes),
-   the hourly session budget (background agent work only), and the rule of one running job per
+   the hourly token budget (`schedule.tokens_per_hour`, background agent work only), and the rule of one running job per
    (repo, check). At most `slots` run at once.
 3. **Round.** A worktree at the head. Detector checks run their detectors. Review checks open a
    session: the prompt carries the check body, the policies, the repo's `LAMPLIGHTER.md` /

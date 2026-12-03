@@ -14,10 +14,10 @@ import { returnToAdmitted } from '../findings/index.js'
  * first out), then background by tier — 1 security/cve on new commits, 2 fixing what rounds
  * found (and a repo's arbitration, once its rounds have settled), 3 other diff rounds, 4 full
  * rounds whose check revision moved, 5 full rounds past their cadence. Fixing comes before
- * finding more (0.13.0): with the session budget tight, a backlog drains instead of growing. Diff
+ * finding more (0.13.0): with the budget tight, a backlog drains instead of growing. Diff
  * rounds other than security and cve also wait for `quiet_min` without a push, so a burst of
- * pushes (a release, a run of landed fixes) is one round, not one per push. The budget gates agent
- * sessions; detector-only rounds are free.
+ * pushes (a release, a run of landed fixes) is one round, not one per push. The budget (tokens
+ * per rolling hour, since 0.14.0) gates agent sessions; detector-only rounds are free.
  */
 
 const DAY_MS = 86_400_000
@@ -60,10 +60,29 @@ export function sessionsThisHour(app: App): number {
   return (app.db.prepare('SELECT COUNT(*) AS n FROM usage WHERE agent = 1 AND at > ?').get(since) as { n: number }).n
 }
 
+/**
+ * A session whose driver reported no token counts still spent some: it counts as this many, so
+ * a driver without usage reporting cannot run past the budget unseen.
+ */
+export const UNREPORTED_SESSION_TOKENS = 250_000
+
+/** Tokens (in + out) the model spent in agent sessions over the last rolling hour (§8.3). */
+export function tokensThisHour(app: App): number {
+  const since = new Date(Date.now() - 3600_000).toISOString()
+  const r = app.db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN tokens_in IS NULL AND tokens_out IS NULL THEN ?
+                               ELSE COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0) END), 0) AS n
+       FROM usage WHERE agent = 1 AND at > ?`,
+    )
+    .get(UNREPORTED_SESSION_TOKENS, since) as { n: number }
+  return r.n
+}
+
 export interface ScheduleView {
   running: QueueRow[]
   queued: (QueueRow & { waiting?: string })[]
-  budget: { sessions_this_hour: number; sessions_per_hour: number; slots: number }
+  budget: { tokens_this_hour: number; tokens_per_hour: number; sessions_this_hour: number; slots: number }
   enabled: boolean
   rotation: boolean
 }
@@ -233,7 +252,9 @@ export class Scheduler {
     }
     const def = this.app.checks.get(j.check_kind)
     const agent = j.job === 'author' || def?.agent !== 'none'
-    if (agent && !j.foreground && sessionsThisHour(this.app) >= cfg.sessions_per_hour) return 'hourly session budget spent'
+    // A job that starts under the budget runs to its end (author, validation, repairs), so an hour
+    // can overshoot by one job; the next ones wait until the hour's spend ages out.
+    if (agent && !j.foreground && tokensThisHour(this.app) >= cfg.tokens_per_hour) return 'hourly token budget spent'
     for (const r of this.running.keys()) {
       const row = this.app.db.prepare('SELECT repo_key, check_kind FROM queue WHERE id = ?').get(r) as { repo_key: string; check_kind: string } | undefined
       if (row && row.repo_key === j.repo_key && row.check_kind === j.check_kind) return 'same repo and check already running'
@@ -280,7 +301,7 @@ export class Scheduler {
     return {
       running: all.filter((j) => j.state === 'running'),
       queued: all.filter((j) => j.state === 'queued').map((j) => ({ ...j, waiting: this.waitingReason(j) })),
-      budget: { sessions_this_hour: sessionsThisHour(this.app), sessions_per_hour: cfg.sessions_per_hour, slots: cfg.slots },
+      budget: { tokens_this_hour: tokensThisHour(this.app), tokens_per_hour: cfg.tokens_per_hour, sessions_this_hour: sessionsThisHour(this.app), slots: cfg.slots },
       enabled: cfg.enabled,
       rotation: cfg.rotation,
     }

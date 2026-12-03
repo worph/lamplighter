@@ -54,7 +54,7 @@ export const scheduleSchema = z.object({
       quiet_min: z.number().int().min(0).max(1440).default(30),
       repair_turns: z.number().int().min(0).max(3).default(1),
       slots: z.number().int().min(1).max(16).default(2),
-      sessions_per_hour: z.number().int().min(0).max(1000).default(2),
+      tokens_per_hour: z.number().int().min(0).max(1_000_000_000).default(5_000_000),
       deliveries_per_hour: z.number().int().min(0).max(100).default(2),
       open_items_per_repo: z.number().int().min(1).max(100).default(5),
 })
@@ -131,7 +131,7 @@ schedule:
   quiet_min: 30              # diff rounds other than security and cve wait for this long without a push
   repair_turns: 1            # after validation rejects a fix, the author gets this many more turns with the objections
   slots: 2                  # concurrent agent sessions
-  sessions_per_hour: 2       # agent sessions per rolling hour across the fleet; detector-only rounds are free
+  tokens_per_hour: 5000000   # model tokens (in + out) per rolling hour across the fleet; detector-only rounds are free
   deliveries_per_hour: 2     # branches / PRs / pushes per rolling hour across the fleet
   open_items_per_repo: 5     # attention cap: no new proposal while a repo has this many open items waiting on a person (records and reports do not count)
 
@@ -176,6 +176,13 @@ export class ConfigStore {
       )
     }
     this.doc = YAML.parseDocument(readFileSync(file, 'utf8'))
+    // 0.14.0: the hourly budget counts tokens, not sessions. Replace the old key, so the file does
+    // not suggest a session cap still applies.
+    if (this.doc.hasIn(['schedule', 'sessions_per_hour'])) {
+      this.doc.deleteIn(['schedule', 'sessions_per_hour'])
+      if (!this.doc.hasIn(['schedule', 'tokens_per_hour'])) this.doc.setIn(['schedule', 'tokens_per_hour'], scheduleSchema.parse({}).tokens_per_hour)
+      writeFileSync(file, this.doc.toString())
+    }
     this.current = configSchema.parse(this.doc.toJS() ?? {})
   }
 

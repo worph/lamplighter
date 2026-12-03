@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
-import { api } from '../api'
+import { api, tokens } from '../api'
 
 const NAV = [
   { to: '/', label: 'Chat', icon: '💬', end: true },
@@ -46,7 +46,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             <>
               <div>{o.repos} repos · {o.open_findings} open findings{o.not_now ? ` · ${o.not_now} not now` : ''}</div>
               <div>{busy ? `${o.schedule.running.length} running · ${o.schedule.queued.length} queued` : 'idle'}</div>
-              <div>sessions this hour {o.schedule.budget.sessions_this_hour}/{o.schedule.budget.sessions_per_hour}</div>
+              <div>tokens this hour {tokens(o.schedule.budget.tokens_this_hour)}/{tokens(o.schedule.budget.tokens_per_hour)} · {o.schedule.budget.sessions_this_hour} sessions</div>
               <div className="truncate" title={o.inference.url}>{o.inference.driver}</div>
             </>
           )}

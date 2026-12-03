@@ -133,7 +133,7 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
   return {
     code: 'starting',
     text: tick.enabled
-      ? `a fix for ${eligible} finding(s) is queued at the scheduler's next pass (every ${tick.tick_s}s), then runs within the session budget${extra}`
+      ? `a fix for ${eligible} finding(s) is queued at the scheduler's next pass (every ${tick.tick_s}s), then runs within the hourly token budget${extra}`
       : `a fix for ${eligible} finding(s) is ready, but the scheduler is off: only the Fix button starts it${extra}`,
     action: tick.enabled ? undefined : 'fix',
     ...blockedInfo(),
