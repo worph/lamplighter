@@ -12,7 +12,10 @@ RUN npm ci --no-audit --no-fund
 COPY server/ server/
 COPY web/ web/
 RUN npm run build --workspace web && npm run build --workspace server
-RUN npm prune --omit=dev
+# npm hoists what it can to the root node_modules, but a workspace dependency whose version clashes
+# with one at the root stays in server/node_modules (since 0.14.0, @fastify/static 10). Both are copied;
+# the directory is created so the copy works when nothing is nested.
+RUN npm prune --omit=dev && mkdir -p server/node_modules
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
@@ -24,6 +27,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules        ./node_modules
+COPY --from=build /app/server/node_modules ./server/node_modules
 COPY --from=build /app/package.json        ./package.json
 COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/server/dist         ./server/dist

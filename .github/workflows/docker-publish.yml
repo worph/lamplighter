@@ -80,6 +80,20 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
 
+      # Start the image before publishing it: tests cover the source tree, this covers the runtime stage.
+      - name: Build for the start check
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: lamplighter:smoke
+          platforms: linux/amd64
+          cache-from: type=gha
+
+      - name: Start check
+        run: sh deploy/smoke.sh lamplighter:smoke
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
         with:

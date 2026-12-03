@@ -1,6 +1,6 @@
 name: Test
 
-# Typecheck and tests on every branch but main (docker-publish.yml runs the same gate there before it builds the image),
+# Typecheck, tests and an image start check on every branch but main (docker-publish.yml runs the same gate there before it builds the image),
 # and on pull requests. This is also what Lamplighter's own CI gate waits for: it pushes `lamplighter/<check>/…` and
 # reads this run's result before a proposal for this repository is ready.
 
@@ -38,3 +38,11 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # The tests run against the source tree. Build the image and start it, so what only the image can get
+      # wrong (a package the runtime stage does not copy) fails here, before a fix lands, not on a box.
+      - name: Build image
+        run: docker build -f deploy/Dockerfile -t lamplighter:smoke .
+
+      - name: Start check
+        run: sh deploy/smoke.sh lamplighter:smoke
