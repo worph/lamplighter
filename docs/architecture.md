@@ -544,12 +544,12 @@ Touchstone's model, copied. **Foreground** first (what a person asked for, FIFO)
 1. `cve` / `security` diff rounds (new code, possibly new holes)
 2. proposals: authoring and validation of what rounds already found (and a repo's arbitration)
 3. other diff rounds
-
-Fixing comes before finding more (since 0.13.0; until then diff rounds came first). With the
-budget tight, a check's backlog drains instead of growing with every push.
 4. full rounds whose check revision moved
 5. full rounds that are past their cadence, stalest first
 6. full rounds that are merely the oldest (filler: idle capacity has nothing better to do)
+
+Fixing comes before finding more (since 0.13.0; until then diff rounds came first). With the
+budget tight, a check's backlog drains instead of growing with every push.
 
 ### 8.3 Budget
 
