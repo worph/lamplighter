@@ -12,7 +12,7 @@ import { ADMISSIONS, DELIVERIES, LEANS, type CheckSettings, type Config } from '
  */
 
 export const CHECK_KINDS = [
-  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'supply-chain', 'architecture', 'security',
+  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'supply-chain', 'build', 'architecture', 'security',
 ] as const
 export type CheckKind = (typeof CHECK_KINDS)[number]
 

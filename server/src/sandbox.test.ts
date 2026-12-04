@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { Checks } from './checks/index.js'
 import { fromOsvJson, fromSarif } from './checks/detectors/formats.js'
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { SessionRegistry, type Session } from './sessions/session.js'
 import { LocalWorkspace, lexicalRel, type Workspace } from './sessions/workspace.js'
 import { execTool, toolSpecs } from './tools/workspace.js'
-import type { CheckDef } from './checks/index.js'
+import type { CheckDef, ImageDetector } from './checks/index.js'
 import type { RepoRow } from './repos/registry.js'
 import { repoEnv } from './sandbox/repo.js'
 import { SandboxRuntime } from './sandbox/runtime.js'
@@ -127,6 +127,21 @@ describe('scanner output', () => {
     expect(checks.errors).toEqual([])
     expect(checks.get('cve')!.fix_tools[0]!.path).toBe('/osv-scanner')
     expect(checks.get('security')!.detectors).toEqual([expect.objectContaining({ name: 'gitleaks', format: 'sarif' })])
+  })
+
+  it.skipIf(process.platform === 'win32')('hand hadolint every Dockerfile, outside dependency folders, and empty SARIF when there is none', () => {
+    const checks = new Checks(tmp(), fileURLToPath(new URL('../../seed', import.meta.url)))
+    const d = checks.get('build')!.detectors[0] as ImageDetector
+    expect(d).toMatchObject({ name: 'hadolint', format: 'sarif', category: 'dockerfile-issue' })
+    // A stand-in hadolint that prints the files it was given, one per line.
+    const bin = tmp()
+    writeFileSync(join(bin, 'hadolint'), '#!/bin/sh\nfor a; do case "$a" in -*|sarif) ;; *) echo "$a";; esac; done\n', { mode: 0o755 })
+    const run = (repo: string) => execFileSync(d.run[0]!, d.run.slice(1), { cwd: repo, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
+    const repo = tmp()
+    for (const f of ['Dockerfile', 'deploy/Dockerfile.dev', 'my app/web.Dockerfile', 'Containerfile', 'node_modules/x/Dockerfile', 'README.md'])
+      mkdirSync(dirname(join(repo, f)), { recursive: true }), writeFileSync(join(repo, f), 'FROM scratch\n')
+    expect(run(repo).trim().split('\n').sort()).toEqual(['./Containerfile', './Dockerfile', './deploy/Dockerfile.dev', './my app/web.Dockerfile'])
+    expect(JSON.parse(run(tmp()))).toEqual({ runs: [] })
   })
 })
 
