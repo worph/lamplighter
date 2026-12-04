@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BUILTIN_DETECTORS, Checks } from './checks/index.js'
 import { licenseVerdict, npmLicenses, npmLockfile, npmMaintained, unpinned } from './checks/detectors/supply.js'
-import { npmOutdated } from './checks/detectors/index.js'
+import { npmOutdated, runDetectors } from './checks/detectors/index.js'
 
 const repo = (files: Record<string, unknown>) => {
   const dir = mkdtempSync(join(tmpdir(), 'll-supply-'))
@@ -53,6 +55,12 @@ describe('supply chain: pinning', () => {
     expect(r.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([
       ['unpinned-dependency', 'npm:a', 'minor'],
       ['unpinned-dependency', 'npm:c', 'minor'],
+    ])
+    const bare = npmLockfile(repo({ 'package.json': { dependencies: { a: '*', b: '^1.0.0' }, devDependencies: { c: 'latest' } } }))
+    expect(bare.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([
+      ['unpinned-dependency', 'npm:a', 'major'],
+      ['unpinned-dependency', 'npm:c', 'major'],
+      ['missing-lockfile', 'package.json', 'minor'],
     ])
   })
 })
@@ -211,5 +219,31 @@ describe('registry failures', () => {
     expect(r.findings.map((f) => f.anchor)).toEqual(['npm:old'])
     expect([...r.unchecked!].sort()).toEqual(['npm:down', 'npm:flaky'])
     expect(r.notes.join(' ')).toMatch(/not checked, the registry failed: down, flaky/)
+  })
+})
+
+describe('detector dispatch', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('runs every detector a seeded check names, and finds a missing lockfile through it', async () => {
+    const checks = new Checks(mkdtempSync(join(tmpdir(), 'll-supply-')), fileURLToPath(new URL('../../seed', import.meta.url)))
+    const named = new Set<string>(BUILTIN_DETECTORS)
+    for (const c of checks.list())
+      for (const d of c.detectors as (string | { fallback?: string })[]) {
+        if (typeof d === 'string') named.add(d)
+        else if (d.fallback) named.add(d.fallback)
+      }
+    expect([...named]).toEqual(expect.arrayContaining(['npm-lockfile', 'npm-licenses', 'npm-maintained', 'npm-outdated', 'osv']))
+    // A local dependency and no lockfile: nothing to ask a registry about, so no detector goes online.
+    const fetched: string[] = []
+    vi.stubGlobal('fetch', async (u: string | URL | Request) => (fetched.push(String(u)), new Response('', { status: 500 })))
+    const dir = repo({ 'package.json': { private: true, dependencies: { local: 'file:../x' } } })
+    for (const name of named) {
+      const r = await runDetectors([name], dir)
+      expect(r.notes.join(' '), name).not.toMatch(/unknown detector/)
+      if (name === 'npm-lockfile') expect(r.findings).toEqual([expect.objectContaining({ category: 'missing-lockfile', anchor: 'package.json', severity: 'major' })])
+    }
+    expect(fetched).toEqual([])
+    expect((await runDetectors(['nope'], dir)).notes).toEqual(['unknown detector nope'])
   })
 })

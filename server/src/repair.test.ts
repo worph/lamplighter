@@ -167,3 +167,34 @@ describe('the queue fixes before it finds more, and waits out bursts', () => {
     ])
   })
 })
+
+describe('a restart releases what interrupted proposals held', () => {
+  it('fails a drafting or validating proposal and hands its findings back unblocked; a ready one keeps its own', () => {
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','/x','main','now')").run()
+    const finding = (id: string, proposal: string) =>
+      db.prepare("INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, state, input_hash, blocked_input, first_round, last_round, source, proposal_id, created_at, updated_at) VALUES (?,'f~r','docs',?,'c','README.md','t','','minor',0,'proposed','h',NULL,'r0','r0','round',?,'now','now')").run(id, `fp_${id}`, proposal)
+    const proposal = (id: string, state: string, findingIds: string[]) =>
+      db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, state, delivery, finding_ids, created_at, updated_at) VALUES (?, 'f~r', 'docs', 'lamplighter/docs/x', 'abc', ?, 'push', ?, 'now', 'now')").run(id, state, JSON.stringify(findingIds))
+    finding('f1', 'p1')
+    finding('f2', 'p2')
+    finding('f3', 'p3')
+    proposal('p1', 'validating', ['f1'])
+    proposal('p2', 'ready', ['f2'])
+    proposal('p3', 'drafting', ['f3'])
+    const app = { db, config: { current: configSchema.parse({}) }, kick: () => undefined } as unknown as App
+
+    new Scheduler(app) // never started: the constructor alone recovers
+
+    const p = (id: string) => db.prepare('SELECT state, error FROM proposals WHERE id = ?').get(id)
+    const f = (id: string) => db.prepare('SELECT state, proposal_id, blocked_input FROM findings WHERE id = ?').get(id)
+    expect(p('p1')).toEqual({ state: 'failed', error: 'interrupted by a restart' })
+    expect(p('p3')).toEqual({ state: 'failed', error: 'interrupted by a restart' })
+    expect(f('f1')).toEqual({ state: 'admitted', proposal_id: null, blocked_input: null })
+    expect(f('f3')).toEqual({ state: 'admitted', proposal_id: null, blocked_input: null })
+    expect(p('p2')).toEqual({ state: 'ready', error: null })
+    expect(f('f2')).toEqual({ state: 'proposed', proposal_id: 'p2', blocked_input: null })
+  })
+})
