@@ -213,7 +213,10 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
         try {
           const r = await fetchImpl(registryUrl(name, `/${p.version}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
           if (r.ok) license = licenseOf((await r.json()) as { license?: unknown; licenses?: unknown })
-          else if (r.status !== 404) return void notes.push(`${name}: registry → ${r.status}, license not checked`)
+          else {
+            await r.body?.cancel()
+            if (r.status !== 404) return void notes.push(`${name}: registry → ${r.status}, license not checked`)
+          }
         } catch {
           return void notes.push(`${name}: registry unreachable, license not checked`)
         }
@@ -299,7 +302,7 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
         else {
           // Too many releases to read whole: certainly not abandoned. Deprecation still matters.
           const v = await fetchImpl(registryUrl(name, `/${version ?? 'latest'}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-          if (!v.ok) return
+          if (!v.ok) return void (await v.body?.cancel())
           const one = (await v.json()) as { version?: string; deprecated?: string }
           doc = { 'dist-tags': version ? undefined : { latest: one.version }, versions: { [one.version ?? version ?? 'latest']: one } }
         }
