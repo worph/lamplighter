@@ -525,7 +525,7 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
   })
   if (!rejected) return
   const { objections, fail } = rejected
-  const changed = await repairProposal(app, getProposal(app.db, p.id)!, objections, trigger)
+  const changed = await repairProposal(app, getProposal(app.db, p.id)!, objections)
   if (changed) await validate(app, getProposal(app.db, p.id)!, trigger)
   // No change, or the repair itself failed (it then already failed the proposal).
   else if (getProposal(app.db, p.id)!.state !== 'failed') fail()
@@ -536,7 +536,7 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
  * objected to. Returns true when it committed a change (validation then runs again), false when
  * it made none. The turn counts against `schedule.repair_turns` whatever it does.
  */
-async function repairProposal(app: App, p: ProposalRow, objections: string, trigger: string): Promise<boolean> {
+async function repairProposal(app: App, p: ProposalRow, objections: string): Promise<boolean> {
   const repo = getRepo(app.db, p.repo_key)
   const def = checkOf(app, p.check_kind)
   const findings = (JSON.parse(p.finding_ids) as string[])
