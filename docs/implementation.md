@@ -43,7 +43,9 @@ server/src/
   inference/          types, claude-code (MCP query_claude), openai (tool loop), text (tool loop without function calling), driverFor, extractJson
   tools/              workspace (the session toolset), admin (the MCP + chat registry)
   sessions/           session registry, prompts, engine (round, author, validate)
+  sandbox/            the session sandbox: container spec, runtime, infra (network, volumes, caches), repo env (LAMPLIGHTER.md → devcontainer), image detectors, mechanical validation
   findings/           fingerprint, input hash, reconcile, dismiss/reopen
+  admission/          rule per check, per-repo arbiter with precedents (admit / defer / decline)
   delivery/           afterReady, deliver, merge, reject, revert, PR polling
   scheduler/          queue, tiers, poll, rotation, budget, slots, view
   activity/           inbox items, overrides
