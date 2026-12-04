@@ -1,10 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, statSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
 import { z } from 'zod/v3'
 import type { Db } from '../db/index.js'
 import { git } from '../forges/gitcli.js'
 import { checkSettingsSchema, DELIVERIES, ADMISSIONS, type CheckSettings } from '../config/index.js'
+import { checkRel } from '../sessions/workspace.js'
 
 /**
  * The repository's own `.lamplighter/` folder (D12, architecture §5.4), read from the line's head:
@@ -133,8 +133,16 @@ export function narrow<T extends Resolved>(operator: T, repo: CheckSettings | un
 
 /** `.lamplighter/checks/<kind>.md` from a session's worktree, capped; empty when absent. */
 export function checkGuidance(worktree: string, kind: string): string {
-  const p = join(worktree, REPO_CHECKS_DIR, `${kind}.md`)
-  if (!existsSync(p)) return ''
+  // The file comes from the repository: a symlink out of the worktree (/proc/self/environ, the
+  // DB), of the file or of `.lamplighter` itself, must not be read into the prompt. checkRel
+  // refuses escapes, the stat a non-file.
+  let p: string
+  try {
+    p = checkRel(worktree, `${REPO_CHECKS_DIR}/${kind}.md`)
+    if (!statSync(p).isFile()) return ''
+  } catch {
+    return ''
+  }
   const text = readFileSync(p, 'utf8')
   return text.length > GUIDANCE_CHARS ? `${text.slice(0, GUIDANCE_CHARS)}\n… (truncated; read_file for the rest)` : text
 }
