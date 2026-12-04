@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, statSync } from 'node:fs'
 import type { CheckDef } from '../checks/index.js'
 import type { DetectorResult } from '../checks/detectors/index.js'
 import type { FindingRow } from '../findings/index.js'
 import type { Precedent } from '../admission/index.js'
 import type { RepoRow } from '../repos/registry.js'
 import { checkGuidance } from '../repos/inrepo.js'
+import { checkRel } from './workspace.js'
 
 /**
  * Prompts are driver-agnostic: they say what to do and with which tools *by name*. How the tools
@@ -23,8 +23,15 @@ function repoContext(worktree: string, kind?: string): string {
 
 ${guidance}`)
   for (const f of CONTEXT_FILES) {
-    const p = join(worktree, f)
-    if (!existsSync(p)) continue
+    // The file comes from the repository: a symlink out of the worktree (/proc/self/environ, the
+    // DB) must not be read into the prompt. checkRel refuses escapes, the stat a non-file.
+    let p: string
+    try {
+      p = checkRel(worktree, f)
+      if (!statSync(p).isFile()) continue
+    } catch {
+      continue
+    }
     const text = readFileSync(p, 'utf8')
     parts.push(`### ${f} (from the repository)\n\n${text.length > CONTEXT_CHARS ? `${text.slice(0, CONTEXT_CHARS)}\n… (truncated; read_file for the rest)` : text}`)
   }
