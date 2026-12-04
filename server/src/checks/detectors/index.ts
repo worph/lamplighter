@@ -11,6 +11,12 @@ import { npmLicenses, npmLockfile, npmMaintained } from './supply.js'
 export interface DetectorResult {
   findings: RecordedFinding[]
   notes: string[]
+  /**
+   * Anchors this run could not check (a registry that failed, a lookup that timed out). Raising
+   * nothing there means nothing: a full round keeps their findings as they are, and a re-scan
+   * counts them neither as fixed nor as new (invariant 6).
+   */
+  unchecked?: string[]
 }
 
 type Fetch = typeof fetch
@@ -119,12 +125,17 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
   const pkg = JSON.parse(readFileSync(pkgFile, 'utf8')) as Record<string, Record<string, string> | undefined>
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
   const findings: RecordedFinding[] = []
+  const unchecked: string[] = []
   const names = Object.keys(deps).filter((n) => /^\^|~|\d/.test(deps[n]!))
   await Promise.all(
     names.map(async (name) => {
       try {
         const r = await fetchImpl(`https://registry.npmjs.org/${name.replace('/', '%2F')}/latest`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-        if (!r.ok) return
+        if (!r.ok) {
+          await r.body?.cancel()
+          if (r.status !== 404) unchecked.push(`npm:${name}`)
+          return
+        }
         const latest = ((await r.json()) as { version: string }).version
         const d = drift(deps[name]!, latest)
         if (!d) return
@@ -136,12 +147,15 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
           severity: d === 'major' ? 'major' : 'minor',
         })
       } catch {
-        /* one registry hiccup is not a finding */
+        // One registry hiccup is not a finding, and no reason to close one either.
+        unchecked.push(`npm:${name}`)
       }
     }),
   )
   findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
-  return { findings, notes: [`${names.length} direct dependencies compared with the npm registry`] }
+  const notes = [`${names.length} direct dependencies compared with the npm registry`]
+  if (unchecked.length) notes.push(`not checked, the registry failed: ${unchecked.map((a) => a.slice(4)).sort().join(', ')}`)
+  return { findings, notes, unchecked }
 }
 
 const BUILTINS: Record<string, (worktree: string) => DetectorResult | Promise<DetectorResult>> = {
@@ -153,12 +167,13 @@ const BUILTINS: Record<string, (worktree: string) => DetectorResult | Promise<De
 }
 
 export async function runDetectors(names: string[], worktree: string): Promise<DetectorResult> {
-  const all: DetectorResult = { findings: [], notes: [] }
+  const all: DetectorResult = { findings: [], notes: [], unchecked: [] }
   for (const n of names) {
     const run = BUILTINS[n]
-    const r = run ? await run(worktree) : { findings: [], notes: [`unknown detector ${n}`] }
+    const r: DetectorResult = run ? await run(worktree) : { findings: [], notes: [`unknown detector ${n}`] }
     all.findings.push(...r.findings)
     all.notes.push(...r.notes)
+    all.unchecked!.push(...(r.unchecked ?? []))
   }
   return all
 }

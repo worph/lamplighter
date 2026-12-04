@@ -177,12 +177,15 @@ async function scanAt(app: App, repo: RepoRow, sha: string, checks: CheckDef[]) 
     try {
       const found = new Map<string, string>()
       const notes: string[] = []
+      /** `check|anchor` of what a detector could not look at on this commit. */
+      const unchecked = new Set<string>()
       for (const c of checks) {
         const r = await detect(c, worktree, ws, rt ? { rt, cfg: app.config.current.sandbox } : undefined)
         for (const f of r.findings) found.set(`${c.kind}|${f.category}|${f.anchor}`, f.title)
+        for (const a of r.unchecked ?? []) unchecked.add(`${c.kind}|${a}`)
         notes.push(...r.notes)
       }
-      return { found, notes }
+      return { found, notes, unchecked }
     } finally {
       await ws?.dispose?.()
     }
@@ -214,13 +217,20 @@ export async function scanCheck(
   }
   const unfixedKeys = addressed.map((a) => `${a.check}|${a.category}|${a.anchor}`).filter((k) => before.found.has(k) && after.found.has(k))
   const unfixed = unfixedKeys.map((k) => after.found.get(k)!)
-  const introduced = [...after.found.entries()].filter(([k]) => !before.found.has(k)).map(([, title]) => title)
-  return { ran: true, ok: !unfixed.length && !introduced.length, unfixed, unfixedKeys, introduced, notes: [...new Set(after.notes)] }
+  // What a detector could not look at on base is not new on the proposal; one it could not look
+  // at on the proposal is not proven fixed either. Neither fails the proposal (invariant 6): it
+  // is said, and the other validation steps judge it.
+  const anchorKey = (k: string) => k.replace(/^([^|]*)\|[^|]*\|/, '$1|') // check|category|anchor → check|anchor
+  const introduced = [...after.found.entries()].filter(([k]) => !before.found.has(k) && !before.unchecked.has(anchorKey(k))).map(([, title]) => title)
+  const unverified = addressed.filter((a) => after.unchecked.has(`${a.check}|${a.anchor}`)).map((a) => a.anchor)
+  const notes = [...new Set(after.notes)]
+  if (unverified.length) notes.push(`could not be checked again on the proposal, so not proven fixed: ${unverified.join(', ')}`)
+  return { ran: true, ok: !unfixed.length && !introduced.length, unfixed, unfixedKeys, introduced, notes }
 }
 
 export function renderScan(s: ScanCheck): string {
   if (!s.ran) return `_Scanners not run: ${s.notes.join('; ')}._`
-  const lines = [s.ok ? 'The scanners report nothing new on the proposal, and every addressed finding they raised is gone.' : '']
+  const lines = [s.ok ? 'The scanners report nothing new on the proposal, and every addressed finding they raised and could check again is gone.' : '']
   if (s.unfixed.length) lines.push(`Still reported on the proposal:\n${s.unfixed.map((t) => `- ${t}`).join('\n')}`)
   if (s.introduced.length) lines.push(`New on the proposal:\n${s.introduced.map((t) => `- ${t}`).join('\n')}`)
   lines.push(`_${s.notes.join(' · ')}_`)

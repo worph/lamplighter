@@ -196,6 +196,9 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
     const rec = await reconcile(app.db, {
       repo: repo.key, check: def.kind, revision: def.revision, cadenceDays: settingsFor(app, repo, def).cadence_days, roundId: id, scope,
       sensitive: def.sensitive === 'always', worktree, commit: head, recorded,
+      // A review weighs the detectors as hints and records what it judged; only a detector-only
+      // check's findings stand or fall with what the detectors could look at.
+      unchecked: def.agent === 'none' ? det?.unchecked : undefined,
     })
     applyRules(app, repo, rec.ids)
     const touched = rec.ids.length

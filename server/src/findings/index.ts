@@ -149,6 +149,8 @@ export async function reconcile(
   args: {
     repo: string; check: string; revision: number; cadenceDays: number; roundId: string; scope: 'diff' | 'full'; sensitive: boolean
     worktree: string; commit: string; recorded: RecordedFinding[]
+    /** Anchors the round's detectors could not check: a full round leaves their findings as they are. */
+    unchecked?: string[]
   },
 ): Promise<ReconcileResult> {
   const r: ReconcileResult = { ids: [], created: 0, updated: 0, reopened: 0, stillDismissed: 0, held: 0, gone: 0 }
@@ -209,11 +211,13 @@ export async function reconcile(
   }
   if (args.scope === 'full') {
     const seen = new Set(r.ids)
+    const unchecked = new Set(args.unchecked ?? [])
     const left = db
-      .prepare("SELECT id FROM findings WHERE repo_key = ? AND check_kind = ? AND source = 'round' AND state IN ('open','admitted','deferred','declined')")
-      .all(args.repo, args.check) as { id: string }[]
-    for (const { id } of left) {
-      if (seen.has(id)) continue
+      .prepare("SELECT id, anchor FROM findings WHERE repo_key = ? AND check_kind = ? AND source = 'round' AND state IN ('open','admitted','deferred','declined')")
+      .all(args.repo, args.check) as { id: string; anchor: string }[]
+    for (const { id, anchor } of left) {
+      // Not raised because it could not be looked at (invariant 6) is not gone.
+      if (seen.has(id) || unchecked.has(anchor)) continue
       db.prepare("UPDATE findings SET state = 'gone', updated_at = ? WHERE id = ?").run(t, id)
       r.gone++
     }

@@ -242,6 +242,12 @@ describe('reconcile', () => {
     const r4 = await reconcile(db, { ...base, roundId: 'r4', scope: 'diff', commit: c2, recorded: [rec('old command')] })
     expect(r4.reopened).toBe(1)
     expect(getFinding(db, id)!.state).toBe('open')
+    // A detector that could not look at an anchor (the registry failed) does not retire its finding.
+    const r5 = await reconcile(db, { ...base, roundId: 'r5', scope: 'full', commit: c2, recorded: [], unchecked: ['README.md'] })
+    expect(r5.gone).toBe(0)
+    expect(getFinding(db, id)!.state).toBe('open')
+    const r6 = await reconcile(db, { ...base, roundId: 'r6', scope: 'full', commit: c2, recorded: [] })
+    expect(r6.gone).toBe(1)
   })
 })
 

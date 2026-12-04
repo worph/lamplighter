@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { licenseVerdict, npmLicenses, npmLockfile, npmMaintained, unpinned } from './checks/detectors/supply.js'
+import { npmOutdated } from './checks/detectors/index.js'
 
 const repo = (files: Record<string, unknown>) => {
   const dir = mkdtempSync(join(tmpdir(), 'll-supply-'))
@@ -128,6 +129,7 @@ describe('supply chain: licenses', () => {
     const r = await npmLicenses(dir, registry({ 'x/1.0.0': new Response('busy', { status: 503 }) }))
     expect(r.findings).toEqual([])
     expect(r.notes.join(' ')).toMatch(/x: registry → 503/)
+    expect(r.unchecked).toEqual(['npm:x'])
   })
 })
 
@@ -179,6 +181,7 @@ describe('supply chain: maintenance', () => {
     const r = await npmMaintained(dir, registry({ big: huge, 'big/5.0.0': new Response('busy', { status: 503 }) }), NOW)
     expect(r.findings).toEqual([])
     expect(r.notes.join(' ')).toMatch(/big: registry → 503, deprecation not checked/)
+    expect(r.unchecked).toEqual(['npm:big'])
   })
 
   it('does not take a malformed package.json or lockfile for a missing one', async () => {
@@ -193,6 +196,20 @@ describe('supply chain: maintenance', () => {
     const r = await npmMaintained(dir, registry({ down: new Response('oops', { status: 500 }) }), NOW)
     expect(r.findings).toEqual([])
     expect(r.notes.join(' ')).toMatch(/down: registry → 500/)
+    // A 404 is an answer (nothing to check); a failure is not, so `down` keeps any finding it had.
+    expect(r.unchecked).toEqual(['npm:down'])
     expect(r.notes[0]).toMatch(/^2 direct dependencies/)
+  })
+})
+
+describe('registry failures', () => {
+  it('npm-outdated names what it could not compare, so a full deps round keeps its findings', async () => {
+    const dir = repo({ 'package.json': { dependencies: { old: '^1.0.0', down: '^1.0.0', gone: '^1.0.0', flaky: '^1.0.0' } } })
+    const flaky = (async () => { throw new TypeError('fetch failed') }) as unknown as typeof fetch
+    const reg = registry({ 'old/latest': { version: '2.0.0' }, 'down/latest': new Response('busy', { status: 503 }) })
+    const r = await npmOutdated(dir, (async (u: string | URL | Request) => (String(u).includes('/flaky/') ? flaky(u) : reg(u))) as typeof fetch)
+    expect(r.findings.map((f) => f.anchor)).toEqual(['npm:old'])
+    expect([...r.unchecked!].sort()).toEqual(['npm:down', 'npm:flaky'])
+    expect(r.notes.join(' ')).toMatch(/not checked, the registry failed: down, flaky/)
   })
 })

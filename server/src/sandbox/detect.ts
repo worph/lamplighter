@@ -35,10 +35,11 @@ export async function detect(
   ws: Workspace | undefined,
   sandbox: { rt: SandboxRuntime; cfg: SandboxConfig } | undefined,
 ): Promise<DetectorResult> {
-  const all: DetectorResult = { findings: [], notes: [] }
+  const all: DetectorResult = { findings: [], notes: [], unchecked: [] }
   const add = (r: DetectorResult) => {
     all.findings.push(...r.findings)
     all.notes.push(...r.notes)
+    all.unchecked!.push(...(r.unchecked ?? []))
   }
   for (const d of check.detectors as DetectorDef[]) {
     if (typeof d === 'string') add(await runDetectors([d], worktree))

@@ -222,6 +222,7 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
   }
   const findings: RecordedFinding[] = []
   const notes: string[] = [`${shipped.size} shipped packages checked against the project's license (${project ?? 'none declared'})`]
+  const unchecked: string[] = []
   await Promise.all(
     [...shipped.entries()].map(async ([name, p]) => {
       let license = p.license
@@ -231,10 +232,10 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
           if (r.ok) license = licenseOf((await r.json()) as { license?: unknown; licenses?: unknown })
           else {
             await r.body?.cancel()
-            if (r.status !== 404) return void notes.push(`${name}: registry → ${r.status}, license not checked`)
+            if (r.status !== 404) return void (notes.push(`${name}: registry → ${r.status}, license not checked`), unchecked.push(`npm:${name}`))
           }
         } catch {
-          return void notes.push(`${name}: registry unreachable, license not checked`)
+          return void (notes.push(`${name}: registry unreachable, license not checked`), unchecked.push(`npm:${name}`))
         }
       }
       // A private package of the project's own organisation carries no license, by design.
@@ -264,7 +265,7 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
     }),
   )
   findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
-  return { findings, notes }
+  return { findings, notes, unchecked }
 }
 
 /** The body of a response, or undefined when it is larger than `max` bytes. */
@@ -302,6 +303,7 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
   const names = [...d.deps.entries()].filter(([, x]) => !/^(file|link|workspace|portal|git|github|https?):/.test(x.spec) && !/^[\w.-]+\/[\w.-]+(#.*)?$/.test(x.spec)).map(([n]) => n)
   const findings: RecordedFinding[] = []
   const notes: string[] = [`${names.length} direct dependencies checked for deprecation and maintenance`]
+  const unchecked: string[] = []
   await Promise.all(
     names.map(async (name) => {
       const isProd = d.deps.get(name)!.prod
@@ -309,7 +311,10 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
       try {
         const r = await fetchImpl(registryUrl(name), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
         if (!r.ok) {
-          if (r.status !== 404) notes.push(`${name}: registry → ${r.status}`)
+          if (r.status !== 404) {
+            notes.push(`${name}: registry → ${r.status}`)
+            unchecked.push(`npm:${name}`)
+          }
           return void (await r.body?.cancel())
         }
         const text = await readCapped(r, PACKUMENT_MAX_BYTES)
@@ -319,7 +324,10 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
           // Too many releases to read whole: certainly not abandoned. Deprecation still matters.
           const v = await fetchImpl(registryUrl(name, `/${version ?? 'latest'}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
           if (!v.ok) {
-            if (v.status !== 404) notes.push(`${name}: registry → ${v.status}, deprecation not checked`)
+            if (v.status !== 404) {
+              notes.push(`${name}: registry → ${v.status}, deprecation not checked`)
+              unchecked.push(`npm:${name}`)
+            }
             return void (await v.body?.cancel())
           }
           const one = (await v.json()) as { version?: string; deprecated?: string }
@@ -355,9 +363,10 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
         })
       } catch {
         notes.push(`${name}: registry unreachable or unreadable, not checked`)
+        unchecked.push(`npm:${name}`)
       }
     }),
   )
   findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
-  return { findings, notes }
+  return { findings, notes, unchecked }
 }
