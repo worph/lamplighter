@@ -21,6 +21,8 @@ const STORED_RESULT_CHARS = 20_000
 /** Time allowed for one model answer in a chat turn. */
 const CHAT_TURN_TIMEOUT_S = 240
 const HISTORY = 24
+/** The most recent rows of a thread returned to the page: an old thread is never sent whole. */
+const PAGE = 500
 
 export interface ChatMessage {
   id: number
@@ -51,8 +53,21 @@ export function newThread(app: App): string {
   return id
 }
 
-export function messages(app: App, thread = threadId(app)): ChatMessage[] {
-  return app.db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id').all(thread) as ChatMessage[]
+/** The thread's last `limit` rows, oldest first. */
+export function messages(app: App, thread = threadId(app), limit = PAGE): ChatMessage[] {
+  const rows = app.db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?').all(thread, limit) as ChatMessage[]
+  return rows.reverse()
+}
+
+/** The id of the thread's last row (0 when empty). */
+function lastId(app: App, thread: string): number {
+  const r = app.db.prepare('SELECT MAX(id) AS id FROM chat_messages WHERE thread_id = ?').get(thread) as { id: number | null }
+  return r.id ?? 0
+}
+
+/** The thread's rows added after `id`, oldest first. */
+function since(app: App, thread: string, id: number): ChatMessage[] {
+  return app.db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? AND id > ? ORDER BY id').all(thread, id) as ChatMessage[]
 }
 
 function add(app: App, thread: string, role: ChatMessage['role'], content: string, tool?: string, pending?: Pending): void {
@@ -74,11 +89,11 @@ function history(rows: ChatMessage[]): string {
 
 export async function runTurn(app: App, text: string): Promise<ChatMessage[]> {
   const thread = threadId(app)
-  const before = messages(app, thread).length
+  const before = lastId(app, thread)
   add(app, thread, 'user', text)
   const driver = driverFor(app.config.current, app.db)
   for (let i = 0; i < MAX_CALLS; i++) {
-    const prompt = template.replace('{{CATALOGUE}}', catalogue()).replace('{{HISTORY}}', history(messages(app, thread)))
+    const prompt = template.replace('{{CATALOGUE}}', catalogue()).replace('{{HISTORY}}', history(messages(app, thread, HISTORY)))
     let answer: { say?: string; call?: { tool: string; input?: Record<string, unknown> } | null } | undefined
     try {
       const r = await driver.complete({ prompt, timeoutS: CHAT_TURN_TIMEOUT_S })
@@ -119,7 +134,7 @@ export async function runTurn(app: App, text: string): Promise<ChatMessage[]> {
     }
     if (i === MAX_CALLS - 1) add(app, thread, 'assistant', 'I stopped after several tool calls without a final answer — ask me to continue if needed.')
   }
-  return messages(app, thread).slice(before)
+  return since(app, thread, before)
 }
 
 /** The operator typed the confirmation word under a decisive proposal: run it. */
@@ -131,7 +146,7 @@ export async function confirm(app: App, messageId: number, typed: string): Promi
   if (typed.trim() !== p.word) throw new Error(`type "${p.word}" exactly to confirm`)
   const t = adminTool(p.tool)!
   app.db.prepare('UPDATE chat_messages SET pending = ? WHERE id = ?').run(JSON.stringify({ ...p, done: true }), messageId)
-  const before = messages(app, row.thread_id).length
+  const before = lastId(app, row.thread_id)
   try {
     const out = asText(await t.run(app, p.input as never, 'chat (confirmed)'))
     add(app, row.thread_id, 'tool', out, t.name)
@@ -140,5 +155,5 @@ export async function confirm(app: App, messageId: number, typed: string): Promi
     add(app, row.thread_id, 'tool', `error: ${(err as Error).message}`, t.name)
     add(app, row.thread_id, 'assistant', `**${t.title}** failed: ${(err as Error).message}`)
   }
-  return messages(app, row.thread_id).slice(before)
+  return since(app, row.thread_id, before)
 }

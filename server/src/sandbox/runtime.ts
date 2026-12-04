@@ -42,6 +42,18 @@ const GRACE_MS = 15_000
 const HELPER_TIMEOUT_MS = 120_000
 /** Output kept from an exec unless the caller sets maxBytes. */
 const EXEC_MAX_BYTES = 1_000_000
+/**
+ * Time allowed for one Docker API call to answer. docker-modem has no deadline of its own (its
+ * `timeout` is an idle-socket timer, which would also cut long quiet exec streams), so a proxy that
+ * accepts the connection and never answers would otherwise hang the caller forever.
+ */
+const API_TIMEOUT_MS = 120_000
+/** Time allowed to send or read an archive (a fix tool or mise's binary can be hundreds of MB). */
+const ARCHIVE_TIMEOUT_MS = 600_000
+/** Time allowed for an image pull to finish once started. */
+const PULL_TIMEOUT_MS = 1_800_000
+/** Our side's wait on an exec whose caller set no timeout. */
+const EXEC_DEFAULT_WAIT_MS = 600_000
 
 /** Keep the first and last half of a stream, so a long log shows both how it started and how it ended. */
 class Capped {
@@ -98,11 +110,22 @@ function statusOf(err: unknown): number | undefined {
   return (err as { statusCode?: number }).statusCode
 }
 
-/** Wrap a Docker call: a connection failure becomes an infra error, anything else passes through. */
-async function api<T>(what: string, fn: () => Promise<T>): Promise<T> {
+/** `work`, or a rejection with `onTimeout()` once `ms` pass (0: no deadline). */
+export function withDeadline<T>(work: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+  if (!ms) return work
+  let timer: NodeJS.Timeout | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), ms)
+  })
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer))
+}
+
+/** Wrap a Docker call: a connection failure or no answer in time becomes an infra error, anything else passes through. */
+async function api<T>(what: string, fn: () => Promise<T>, timeoutMs = API_TIMEOUT_MS): Promise<T> {
   try {
-    return await fn()
+    return await withDeadline(fn(), timeoutMs, () => new SandboxError(`Docker did not answer within ${Math.round(timeoutMs / 1000)}s (${what})`, 'unreachable'))
   } catch (err) {
+    if (err instanceof SandboxError) throw err
     if (statusOf(err) === undefined) throw new SandboxError(`Docker unreachable (${what}): ${(err as Error).message}`, 'unreachable')
     throw err
   }
@@ -163,6 +186,7 @@ export function firstFile(stream: Readable, maxBytes: number): Promise<{ name: s
     })
     extract.on('finish', () => resolve(result))
     extract.on('error', reject)
+    stream.on('error', reject)
     stream.pipe(extract)
   })
 }
@@ -208,8 +232,15 @@ export class SandboxRuntime {
       if (statusOf(err) !== 404) throw new SandboxError(`image ${ref}: ${(err as Error).message}`, 'image')
     }
     try {
-      const stream = await api('pull', () => this.docker.pull(ref))
-      await new Promise<void>((resolve, reject) => this.docker.modem.followProgress(stream, (e: Error | null) => (e ? reject(e) : resolve())))
+      const stream = (await api('pull', () => this.docker.pull(ref))) as Readable
+      await withDeadline(
+        new Promise<void>((resolve, reject) => this.docker.modem.followProgress(stream, (e: Error | null) => (e ? reject(e) : resolve()))),
+        PULL_TIMEOUT_MS,
+        () => {
+          stream.destroy()
+          return new SandboxError(`pulling ${ref} did not finish within ${PULL_TIMEOUT_MS / 60_000} minutes`, 'image')
+        },
+      )
     } catch (err) {
       if (err instanceof SandboxError) throw err
       throw new SandboxError(`cannot pull ${ref}: ${(err as Error).message}`, 'image')
@@ -251,7 +282,7 @@ export class SandboxRuntime {
     try {
       await api('start', () => c.start())
     } catch (err) {
-      await c.remove({ force: true }).catch(() => undefined)
+      await this.remove(c.id).catch(() => undefined)
       if (err instanceof SandboxError) throw err
       throw new SandboxError(`cannot start the sandbox: ${(err as Error).message}`, 'container')
     }
@@ -270,12 +301,12 @@ export class SandboxRuntime {
     const c = this.docker.getContainer(id)
     try {
       const r = (await Promise.race([
-        api('wait', () => c.wait()),
+        api('wait', () => c.wait(), 0),
         new Promise((_, reject) => setTimeout(() => reject(new SandboxError('helper container timed out', 'container')), timeoutMs)),
       ])) as { StatusCode: number }
       return r.StatusCode
     } finally {
-      await c.remove({ force: true }).catch(() => undefined)
+      await this.remove(id).catch(() => undefined)
     }
   }
 
@@ -286,28 +317,25 @@ export class SandboxRuntime {
     try {
       let timedOut = false
       const waited = await Promise.race([
-        api('wait', () => c.wait()) as Promise<{ StatusCode: number }>,
+        api('wait', () => c.wait(), 0) as Promise<{ StatusCode: number }>,
         new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
       ])
       if (!waited) {
         timedOut = true
-        await c.kill().catch(() => undefined)
+        await api('kill', () => c.kill()).catch(() => undefined)
       }
       const raw = (await api('logs', () => c.logs({ stdout: true, stderr: true, follow: false }))) as unknown as Buffer
       const { stdout, stderr } = demux(raw)
       return { code: waited?.StatusCode ?? -1, stdout, stderr, timedOut }
     } finally {
-      await c.remove({ force: true }).catch(() => undefined)
+      await this.remove(id).catch(() => undefined)
     }
   }
 
   async remove(id: string): Promise<void> {
-    await this.docker
-      .getContainer(id)
-      .remove({ force: true })
-      .catch((err) => {
-        if (statusOf(err) !== 404) throw err
-      })
+    await api('remove', () => this.docker.getContainer(id).remove({ force: true })).catch((err) => {
+      if (statusOf(err) !== 404) throw err
+    })
   }
 
   /**
@@ -338,13 +366,14 @@ export class SandboxRuntime {
     }
     let timedOut = false
     await new Promise<void>((resolve, reject) => {
-      const timer = opts.timeoutMs
-        ? setTimeout(() => {
-            timedOut = true
-            stream.destroy()
-            resolve()
-          }, opts.timeoutMs + GRACE_MS)
-        : undefined
+      const timer = setTimeout(
+        () => {
+          timedOut = true
+          stream.destroy()
+          resolve()
+        },
+        opts.timeoutMs ? opts.timeoutMs + GRACE_MS : EXEC_DEFAULT_WAIT_MS,
+      )
       stream.on('end', () => (clearTimeout(timer), resolve()))
       stream.on('close', () => (clearTimeout(timer), resolve()))
       stream.on('error', (e) => (clearTimeout(timer), reject(e)))
@@ -359,7 +388,7 @@ export class SandboxRuntime {
   }
 
   async putArchive(id: string, path: string, tarball: Buffer): Promise<void> {
-    await api('archive put', () => this.docker.getContainer(id).putArchive(tarball, { path }))
+    await api('archive put', () => this.docker.getContainer(id).putArchive(tarball, { path }), ARCHIVE_TIMEOUT_MS)
   }
 
   /** The regular file at `path`, or null when nothing (or not a file) is there. */
@@ -371,7 +400,11 @@ export class SandboxRuntime {
       if (statusOf(err) === 404) return null
       throw err
     }
-    return (await firstFile(stream, maxBytes))?.content ?? null
+    const file = await withDeadline(firstFile(stream, maxBytes), ARCHIVE_TIMEOUT_MS, () => {
+      stream.destroy()
+      return new SandboxError(`reading ${path} from the sandbox did not finish within ${ARCHIVE_TIMEOUT_MS / 60_000} minutes`, 'unreachable')
+    })
+    return file?.content ?? null
   }
 
   /** Remove what a previous process left behind (a crash or a restart mid-session). */

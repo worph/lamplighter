@@ -1,5 +1,5 @@
 import type { SandboxConfig } from '../config/index.js'
-import { packTar, SandboxError, type SandboxRuntime } from './runtime.js'
+import { packTar, SandboxError, withDeadline, type SandboxRuntime } from './runtime.js'
 import { CACHE_VOLUME, chownSpec, LABEL, MISE_VOLUME, sourceSpec, volumesSpec } from './spec.js'
 
 /**
@@ -13,6 +13,8 @@ const MISE_BINARY = '/usr/local/bin/mise'
 const MISE_MAX_BYTES = 400 * 1024 * 1024
 /** Used only when a repository names no version: its own files win (lower precedence than any repo config). */
 const MISE_DEFAULTS = '[tools]\nnode = "lts"\npython = "3.12"\n'
+/** The most the shared setup may take; past it the memoised attempt fails and is dropped, so the next session retries. */
+const INFRA_TIMEOUT_MS = 3_600_000
 
 async function ensureVolume(rt: SandboxRuntime, cfg: SandboxConfig, name: string): Promise<void> {
   if (await rt.volumeExists(name)) return
@@ -53,17 +55,18 @@ async function seedMise(rt: SandboxRuntime, cfg: SandboxConfig): Promise<void> {
 
 let ready: { key: string; done: Promise<void> } | undefined
 
-/** Idempotent and memoised per configuration; a failure is not cached, so the next session retries. */
+/** Idempotent and memoised per configuration; a failure (or no end in time) is not cached, so the next session retries. */
 export function ensureInfra(rt: SandboxRuntime, cfg: SandboxConfig): Promise<void> {
   const key = JSON.stringify([rt.url, cfg.network, cfg.base_image, cfg.mise_image, cfg.uid])
   if (ready?.key === key) return ready.done
-  const done = (async () => {
+  const work = (async () => {
     await rt.ensureNetwork(cfg.network, SHARED)
     await rt.ensureImage(cfg.base_image)
     await ensureVolume(rt, cfg, MISE_VOLUME)
     await ensureVolume(rt, cfg, CACHE_VOLUME)
     await seedMise(rt, cfg)
   })()
+  const done = withDeadline(work, INFRA_TIMEOUT_MS, () => new SandboxError(`sandbox setup did not finish within ${INFRA_TIMEOUT_MS / 60_000} minutes`, 'unreachable'))
   ready = { key, done }
   done.catch(() => {
     if (ready?.done === done) ready = undefined
