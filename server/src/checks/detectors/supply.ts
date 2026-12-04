@@ -124,7 +124,12 @@ function topLevel(lock: { packages?: Record<string, LockEntry> } | undefined): M
 export function unpinned(spec: string): string | null {
   const s = spec.trim()
   if (/^(file|link|workspace|portal|patch):/.test(s)) return null
-  if (s.startsWith('npm:')) return unpinned(s.slice(s.lastIndexOf('@') + 1))
+  if (s.startsWith('npm:')) {
+    // npm:name[@range]; a scoped name starts with its own @, which is not a version separator.
+    const rest = s.slice('npm:'.length)
+    const at = rest.lastIndexOf('@')
+    return unpinned(at > 0 ? rest.slice(at + 1) : '*')
+  }
   const git = /^(git(\+[a-z]+)?:|github:|gitlab:|bitbucket:)/.test(s) || /^[\w.-]+\/[\w.-]+(#.*)?$/.test(s)
   if (git) return /#[0-9a-f]{7,40}$/i.test(s) ? null : 'a git dependency without a commit hash follows a branch or tag that can move'
   if (/^https?:\/\//.test(s)) return 'a tarball URL can serve different content tomorrow'

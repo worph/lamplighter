@@ -31,6 +31,13 @@ describe('supply chain: pinning', () => {
       expect(unpinned(bad), bad).toBeTruthy()
   })
 
+  it('reads an npm alias without a version as accepting any version', () => {
+    expect(unpinned('npm:foo')).toMatch(/accepts any version/)
+    expect(unpinned('npm:@scope/pkg')).toMatch(/accepts any version/)
+    expect(unpinned('npm:@scope/pkg@^1.0.0')).toBeNull()
+    expect(unpinned('npm:@scope/pkg@latest')).toMatch(/accepts any version/)
+  })
+
   it('reports a missing lockfile, as major for an application', () => {
     const app = npmLockfile(repo({ 'package.json': { private: true, dependencies: { a: '^1.0.0' } } }))
     expect(app.findings).toEqual([expect.objectContaining({ category: 'missing-lockfile', anchor: 'package.json', severity: 'major' })])
