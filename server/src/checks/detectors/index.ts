@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RecordedFinding } from '../../findings/index.js'
+import { npmLicenses, npmLockfile, npmMaintained } from './supply.js'
 
 /**
  * Deterministic detectors, run by Lamplighter itself on the worktree. No model, no session, no
@@ -143,10 +144,19 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
   return { findings, notes: [`${names.length} direct dependencies compared with the npm registry`] }
 }
 
+const BUILTINS: Record<string, (worktree: string) => DetectorResult | Promise<DetectorResult>> = {
+  osv: (w) => osv(w),
+  'npm-outdated': (w) => npmOutdated(w),
+  'npm-lockfile': npmLockfile,
+  'npm-licenses': (w) => npmLicenses(w),
+  'npm-maintained': (w) => npmMaintained(w),
+}
+
 export async function runDetectors(names: string[], worktree: string): Promise<DetectorResult> {
   const all: DetectorResult = { findings: [], notes: [] }
   for (const n of names) {
-    const r = n === 'osv' ? await osv(worktree) : n === 'npm-outdated' ? await npmOutdated(worktree) : { findings: [], notes: [`unknown detector ${n}`] }
+    const run = BUILTINS[n]
+    const r = run ? await run(worktree) : { findings: [], notes: [`unknown detector ${n}`] }
     all.findings.push(...r.findings)
     all.notes.push(...r.notes)
   }

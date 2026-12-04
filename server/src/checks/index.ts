@@ -12,11 +12,11 @@ import { ADMISSIONS, DELIVERIES, LEANS, type CheckSettings, type Config } from '
  */
 
 export const CHECK_KINDS = [
-  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'architecture', 'security',
+  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'supply-chain', 'architecture', 'security',
 ] as const
 export type CheckKind = (typeof CHECK_KINDS)[number]
 
-export const BUILTIN_DETECTORS = ['osv', 'npm-outdated'] as const
+export const BUILTIN_DETECTORS = ['osv', 'npm-outdated', 'npm-lockfile', 'npm-licenses', 'npm-maintained'] as const
 export type BuiltinDetector = (typeof BUILTIN_DETECTORS)[number]
 
 /**

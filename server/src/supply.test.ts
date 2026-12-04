@@ -1,0 +1,176 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { licenseVerdict, npmLicenses, npmLockfile, npmMaintained, unpinned } from './checks/detectors/supply.js'
+
+const repo = (files: Record<string, unknown>) => {
+  const dir = mkdtempSync(join(tmpdir(), 'll-supply-'))
+  for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), typeof body === 'string' ? body : JSON.stringify(body))
+  return dir
+}
+
+/** A registry that answers from a table of URL suffixes; anything else is a 404. */
+const registry = (routes: Record<string, unknown>) =>
+  (async (url: string | URL | Request) => {
+    const u = String(url).replace('https://registry.npmjs.org/', '')
+    if (!(u in routes)) return new Response('not found', { status: 404 })
+    const body = routes[u]
+    if (body instanceof Response) return body
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 })
+  }) as typeof fetch
+
+const DAY = 86_400_000
+const NOW = Date.parse('2026-12-01T00:00:00Z')
+
+describe('supply chain: pinning', () => {
+  it('accepts what a lockfile holds still, and names what it cannot', () => {
+    for (const ok of ['^1.2.3', '~1.2.3', '1.2.3', '>=1.2.0 <2', 'file:../x', 'workspace:*', 'npm:other@^2.0.0', 'user/repo#0123abcd', 'git+https://h/x.git#0123456789abcdef0123456789abcdef01234567'])
+      expect(unpinned(ok), ok).toBeNull()
+    for (const bad of ['*', '', 'latest', 'x', '>=2', '> 1.0', 'user/repo', 'user/repo#main', 'github:user/repo#v1.0.0', 'https://example.com/x.tgz', 'npm:other@*'])
+      expect(unpinned(bad), bad).toBeTruthy()
+  })
+
+  it('reports a missing lockfile, as major for an application', () => {
+    const app = npmLockfile(repo({ 'package.json': { private: true, dependencies: { a: '^1.0.0' } } }))
+    expect(app.findings).toEqual([expect.objectContaining({ category: 'missing-lockfile', anchor: 'package.json', severity: 'major' })])
+    const lib = npmLockfile(repo({ 'package.json': { dependencies: { a: '^1.0.0' } } }))
+    expect(lib.findings[0]).toMatchObject({ severity: 'minor' })
+    expect(npmLockfile(repo({ 'package.json': { name: 'empty' } })).findings).toEqual([])
+    expect(npmLockfile(repo({ 'package.json': { dependencies: { a: '^1.0.0' } }, 'pnpm-lock.yaml': '' })).findings).toEqual([])
+  })
+
+  it('reports unpinned specs, as major without a lockfile', () => {
+    const r = npmLockfile(repo({ 'package.json': { dependencies: { a: '*', b: '^1.0.0' }, devDependencies: { c: 'latest' } }, 'package-lock.json': {} }))
+    expect(r.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([
+      ['unpinned-dependency', 'npm:a', 'minor'],
+      ['unpinned-dependency', 'npm:c', 'minor'],
+    ])
+  })
+})
+
+describe('supply chain: npm workspaces', () => {
+  it('reads each workspace package.json, and skips dependencies between workspaces', async () => {
+    const dir = repo({ 'package.json': { private: true, workspaces: ['server', 'packages/*'], devDependencies: { typescript: '^5.0.0' } }, 'package-lock.json': {} })
+    for (const [d, pkg] of [
+      ['server', { name: '@me/server', dependencies: { matter: '^4.0.0', '@me/ui': '*' } }],
+      ['packages/ui', { name: '@me/ui', dependencies: { loose: '>=1', '@me/server': '*' } }],
+    ] as const) {
+      mkdirSync(join(dir, d), { recursive: true })
+      writeFileSync(join(dir, d, 'package.json'), JSON.stringify(pkg))
+    }
+    const pins = npmLockfile(dir)
+    expect(pins.findings.map((f) => [f.anchor, f.body])).toEqual([['npm:loose', expect.stringMatching(/^packages\/ui\/package\.json asks for/)]])
+    const seen: string[] = []
+    const r = await npmMaintained(dir, (async (u: string | URL | Request) => (seen.push(String(u)), new Response('', { status: 404 }))) as typeof fetch, NOW)
+    expect(r.findings).toEqual([])
+    expect(seen.map((u) => u.replace('https://registry.npmjs.org/', '')).sort()).toEqual(['loose', 'matter', 'typescript'])
+  })
+})
+
+describe('supply chain: licenses', () => {
+  it('judges an SPDX expression against the project', () => {
+    expect(licenseVerdict('MIT', 'UNLICENSED')).toBe('ok')
+    expect(licenseVerdict('GPL-3.0-only', 'MIT')).toBe('conflict')
+    expect(licenseVerdict('GPL-3.0-or-later', undefined)).toBe('conflict')
+    expect(licenseVerdict('GPL-3.0-only', 'GPL-3.0-or-later')).toBe('ok')
+    expect(licenseVerdict('AGPL-3.0', 'AGPL-3.0')).toBe('ok')
+    expect(licenseVerdict('SSPL-1.0', 'AGPL-3.0')).toBe('conflict')
+    expect(licenseVerdict('(MIT OR GPL-2.0)', 'MIT')).toBe('ok')
+    expect(licenseVerdict('MIT AND GPL-2.0', 'MIT')).toBe('conflict')
+    expect(licenseVerdict('GPL-2.0 WITH Classpath-exception-2.0', 'MIT')).toBe('conflict')
+    expect(licenseVerdict('LGPL-3.0', 'MIT')).toBe('ok')
+    expect(licenseVerdict('MPL-2.0', 'Apache-2.0')).toBe('ok')
+    expect(licenseVerdict('LGPL-2.1', 'MIT')).toBe('ok')
+    expect(licenseVerdict(undefined, 'MIT')).toBe('unknown')
+    expect(licenseVerdict('SEE LICENSE IN LICENSE.md', 'MIT')).toBe('unknown')
+  })
+
+  it('checks what ships, not dev dependencies, and asks the registry when the lockfile has no license', async () => {
+    const dir = repo({
+      'package.json': { license: 'MIT', dependencies: { a: '^1.0.0' } },
+      'package-lock.json': {
+        packages: {
+          '': { license: 'MIT' },
+          'node_modules/a': { version: '1.0.0', license: 'MIT' },
+          'node_modules/gpl': { version: '2.0.0', license: 'GPL-3.0' },
+          'node_modules/devgpl': { version: '1.0.0', license: 'GPL-3.0', dev: true },
+          'node_modules/old': { version: '1.17.0' },
+          'node_modules/gone': { version: '0.0.1' },
+          'node_modules/@me/server': { link: true },
+        },
+      },
+    })
+    const r = await npmLicenses(dir, registry({ 'old/1.17.0': { licenses: [{ type: 'MIT' }] } }))
+    expect(r.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([
+      ['unknown-license', 'npm:gone', 'minor'],
+      ['license-conflict', 'npm:gpl', 'major'],
+    ])
+  })
+
+  it('accepts UNLICENSED packages in a private project, as its own organisation’s', async () => {
+    const lock = { packages: { 'node_modules/@org/lib': { version: '1.0.0', license: 'UNLICENSED' } } }
+    const priv = await npmLicenses(repo({ 'package.json': { private: true, license: 'UNLICENSED' }, 'package-lock.json': lock }), registry({}))
+    expect(priv.findings).toEqual([])
+    const open = await npmLicenses(repo({ 'package.json': { license: 'MIT' }, 'package-lock.json': lock }), registry({}))
+    expect(open.findings[0]).toMatchObject({ category: 'unknown-license' })
+  })
+
+  it('does not report a license the registry could not be asked about', async () => {
+    const dir = repo({ 'package.json': { license: 'MIT' }, 'package-lock.json': { packages: { 'node_modules/x': { version: '1.0.0' } } } })
+    const r = await npmLicenses(dir, registry({ 'x/1.0.0': new Response('busy', { status: 503 }) }))
+    expect(r.findings).toEqual([])
+    expect(r.notes.join(' ')).toMatch(/x: registry → 503/)
+  })
+})
+
+describe('supply chain: maintenance', () => {
+  const lock = (deps: Record<string, string>) => ({ packages: Object.fromEntries(Object.entries(deps).map(([n, v]) => [`node_modules/${n}`, { version: v }])) })
+  const doc = (latest: string, published: string, versions: Record<string, { deprecated?: string }> = {}) => ({ 'dist-tags': { latest }, time: { [latest]: published }, versions: { [latest]: {}, ...versions } })
+
+  it('reports a deprecated installed version, an end-of-life package and an abandoned one', async () => {
+    const dir = repo({
+      'package.json': { dependencies: { req: '^2.0.0', eol: '^1.0.0', stale: '^1.0.0', fresh: '^3.0.0' }, devDependencies: { '@types/old': '^1.0.0', devdep: '^1.0.0' } },
+      'package-lock.json': lock({ req: '2.88.0', eol: '1.0.0', stale: '1.0.0', fresh: '3.1.0', '@types/old': '1.0.0', devdep: '1.0.0' }),
+    })
+    const r = await npmMaintained(
+      dir,
+      registry({
+        req: doc('2.88.2', '2020-02-11T00:00:00Z', { '2.88.0': { deprecated: 'request has been deprecated' } }),
+        eol: { 'dist-tags': { latest: '1.1.0' }, time: { '1.1.0': '2026-01-01T00:00:00Z' }, versions: { '1.0.0': {}, '1.1.0': { deprecated: 'use other instead' } } },
+        stale: doc('1.0.0', new Date(NOW - 800 * DAY).toISOString()),
+        fresh: doc('3.1.0', new Date(NOW - 30 * DAY).toISOString()),
+        '@types%2Fold': doc('1.0.0', '2018-01-01T00:00:00Z'),
+        devdep: doc('1.0.0', '2026-01-01T00:00:00Z', { '1.0.0': { deprecated: 'gone' } }),
+      }),
+      NOW,
+    )
+    expect(r.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([
+      ['deprecated-package', 'npm:devdep', 'minor'],
+      ['deprecated-package', 'npm:eol', 'major'],
+      ['deprecated-package', 'npm:req', 'major'],
+      ['unmaintained-package', 'npm:stale', 'minor'],
+    ])
+    expect(r.findings.find((f) => f.anchor === 'npm:req')!.body).toMatch(/request has been deprecated/)
+    expect(r.findings.find((f) => f.anchor === 'npm:stale')!.title).toMatch(/no release for 2 years/)
+  })
+
+  it('reads only the version document of a package too large to read whole', async () => {
+    const dir = repo({ 'package.json': { dependencies: { big: '^5.0.0', bigdep: '^1.0.0' } }, 'package-lock.json': lock({ big: '5.0.0', bigdep: '1.0.0' }) })
+    const huge = JSON.stringify({ 'dist-tags': { latest: '5.0.0' }, time: { '5.0.0': '2010-01-01T00:00:00Z' }, pad: 'x'.repeat(2_100_000) })
+    const r = await npmMaintained(
+      dir,
+      registry({ big: huge, 'big/5.0.0': { version: '5.0.0' }, bigdep: huge, 'bigdep/1.0.0': { version: '1.0.0', deprecated: 'moved' } }),
+      NOW,
+    )
+    expect(r.findings.map((f) => [f.category, f.anchor])).toEqual([['deprecated-package', 'npm:bigdep']])
+  })
+
+  it('skips local, git and unknown packages, and notes a registry failure', async () => {
+    const dir = repo({ 'package.json': { dependencies: { local: 'file:../x', fork: 'user/repo#0123abc', private: '^1.0.0', down: '^1.0.0' } } })
+    const r = await npmMaintained(dir, registry({ down: new Response('oops', { status: 500 }) }), NOW)
+    expect(r.findings).toEqual([])
+    expect(r.notes.join(' ')).toMatch(/down: registry → 500/)
+    expect(r.notes[0]).toMatch(/^2 direct dependencies/)
+  })
+})

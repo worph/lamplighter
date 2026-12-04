@@ -209,7 +209,7 @@ x-compose-app:
     en_us: |
       **Lamplighter walks its rounds over your git repositories — on a schedule and after every push — and keeps them lit.**
 
-      Eleven checks: documentation drift, known CVEs, outdated dependencies, dead code, refactoring, code quality, bad patterns, logic bugs, test coverage, architecture and security. Findings are remembered — a dismissal sticks until the code it is about changes. Fixes are written by an LLM in a credential-free sandbox where it can run the tests and the package manager, validated by the repository's own tests on base and proposal, a re-scan, a second, independent session and the repository's own CI on the forge, and delivered per check as a report, a branch, a pull request or a push, with you approving each one in the Activity page.
+      Twelve checks: documentation drift, known CVEs, outdated dependencies, dead code, refactoring, code quality, bad patterns, logic bugs, test coverage, supply chain (licenses, abandoned packages, lockfiles), architecture and security. Findings are remembered — a dismissal sticks until the code it is about changes. Fixes are written by an LLM in a credential-free sandbox where it can run the tests and the package manager, validated by the repository's own tests on base and proposal, a re-scan, a second, independent session and the repository's own CI on the forge, and delivered per check as a report, a branch, a pull request or a push, with you approving each one in the Activity page.
 
       - GitHub, Gitea and plain git remotes; forge tokens stay in Lamplighter, never in a prompt
       - Any inference backend: Claude Code over MCP through Beacon or its OpenAI API, or any OpenAI-compatible API
@@ -266,7 +266,7 @@ x-casaos:
     en_us: |
       **Lamplighter walks its rounds over your git repositories — on a schedule and after every push — and keeps them lit.**
 
-      Eleven checks: documentation drift, known CVEs, outdated dependencies, dead code, refactoring, code quality, bad patterns, logic bugs, test coverage, architecture and security. Findings are remembered — a dismissal sticks until the code it is about changes. Fixes are written by an LLM in a credential-free sandbox where it can run the tests and the package manager, validated by the repository's own tests on base and proposal, a re-scan, a second, independent session and the repository's own CI on the forge, and delivered per check as a report, a branch, a pull request or a push, with you approving each one in the Activity page.
+      Twelve checks: documentation drift, known CVEs, outdated dependencies, dead code, refactoring, code quality, bad patterns, logic bugs, test coverage, supply chain (licenses, abandoned packages, lockfiles), architecture and security. Findings are remembered — a dismissal sticks until the code it is about changes. Fixes are written by an LLM in a credential-free sandbox where it can run the tests and the package manager, validated by the repository's own tests on base and proposal, a re-scan, a second, independent session and the repository's own CI on the forge, and delivered per check as a report, a branch, a pull request or a push, with you approving each one in the Activity page.
 
       - GitHub, Gitea and plain git remotes; forge tokens stay in Lamplighter, never in a prompt
       - Any inference backend: Claude Code over MCP through Beacon or its OpenAI API, or any OpenAI-compatible API

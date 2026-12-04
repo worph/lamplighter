@@ -5,7 +5,7 @@ import { ago, api } from '../api'
 import { Badge, Button, Card, Empty, ErrorNote, Field, LampDot, inputCls } from '../components/ui'
 
 const SHORT: Record<string, string> = {
-  docs: 'docs', cve: 'cve', deps: 'deps', 'dead-code': 'dead', refactor: 'refac', quality: 'qual', patterns: 'patt', bugs: 'bugs', tests: 'tests', architecture: 'arch', security: 'sec',
+  docs: 'docs', cve: 'cve', deps: 'deps', 'dead-code': 'dead', refactor: 'refac', quality: 'qual', patterns: 'patt', bugs: 'bugs', tests: 'tests', 'supply-chain': 'supply', architecture: 'arch', security: 'sec',
 }
 
 export default function Repos() {

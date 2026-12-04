@@ -36,7 +36,8 @@ server/src/
   config/             ConfigStore — config.yaml read, validated, written back
   db/                 openDb + migrations
   checks/             check files, settings resolution (default → config → group → repo)
-  checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest)
+  checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest);
+                      supply.ts: npm-lockfile, npm-licenses, npm-maintained
   forges/             gitcli, refs (OwnBranch brand, trailers), github, gitea, git, http, auth (credential resolution)
   repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
   inference/          types, claude-code (MCP query_claude), openai (tool loop), text (tool loop without function calling), driverFor, extractJson
@@ -51,7 +52,7 @@ server/src/
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool
   api/                REST for the SPA
 web/src/pages/        Chat, Repos, Repo, Round, Proposal, Activity, Settings
-seed/checks/          the eleven checks;  seed/policy/default.md
+seed/checks/          the twelve checks;  seed/policy/default.md
 deploy/Dockerfile     backend image (Debian slim + git, curl, openssh-client)
 deploy/dev/           docker-compose.yml (lamplighter, +gitea, +mcp profiles), seed-fixtures.sh
 Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + AppShield
