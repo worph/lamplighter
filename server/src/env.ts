@@ -15,6 +15,11 @@ export interface Env {
   seedDir: string
   /** Seeds the admin MCP token (kept in the db) on first boot. Unset: one is generated and shown in Settings. */
   adminMcpToken?: string
+  /**
+   * Hosts (names or addresses) of the access gate in front of the app. Set: the admin REST API
+   * (/api/v1) answers only TCP peers that are one of them. Unset: no restriction (local dev).
+   */
+  gateHosts?: string[]
   seed: {
     publicUrl?: string
     inferenceDriver?: string
@@ -32,6 +37,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 
 export function loadEnv(): Env {
   const e = process.env
+  const gateHosts = (e.LAMPLIGHTER_GATE_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
   return {
     dataDir: e.LAMPLIGHTER_DATA_DIR ?? '/DATA',
     port: Number(e.LAMPLIGHTER_PORT ?? 8080),
@@ -41,6 +47,7 @@ export function loadEnv(): Env {
     publicDir: join(here, '..', 'public'),
     seedDir: e.LAMPLIGHTER_SEED_DIR ?? join(here, '..', '..', 'seed'),
     adminMcpToken: e.LAMPLIGHTER_ADMIN_MCP_TOKEN || undefined,
+    gateHosts: gateHosts.length ? gateHosts : undefined,
     seed: {
       publicUrl: e.LAMPLIGHTER_PUBLIC_URL || undefined,
       inferenceDriver: e.LAMPLIGHTER_INFERENCE_DRIVER || undefined,

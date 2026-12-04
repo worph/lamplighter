@@ -37,6 +37,9 @@ services:
       LAMPLIGHTER_PUBLIC_URL: http://lamplighter-backend:8080
       # Bearer of the admin MCP endpoint, shared with the lamplighter-mcp sidecar.
       LAMPLIGHTER_ADMIN_MCP_TOKEN: ${LAMPLIGHTER_ADMIN_MCP_TOKEN}
+      # The admin REST API (/api/v1) answers the AppShield gate below only: other containers on
+      # `pcs` (the claude-code agent among them) reach the workspace and admin MCP endpoints alone.
+      LAMPLIGHTER_GATE_HOSTS: lamplighter
       # The session sandbox (Settings → Sandbox): Docker through the proxy below, never the socket.
       # Seeds config.yaml on first boot, and turns the sandbox on there.
       LAMPLIGHTER_DOCKER_URL: tcp://lamplighter-docker:2375

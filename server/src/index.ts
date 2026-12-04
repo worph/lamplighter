@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { registerApi } from './api/index.js'
+import { registerGateGuard } from './api/gate.js'
 import { Checks } from './checks/index.js'
 import { ConfigStore } from './config/index.js'
 import type { App } from './context.js'
@@ -44,6 +45,7 @@ async function main() {
   scheduler = new Scheduler(app)
 
   const f = Fastify({ logger: { level: env.logLevel }, disableRequestLogging: true, bodyLimit: 5 * 1024 * 1024, trustProxy: true })
+  registerGateGuard(f, env.gateHosts)
   registerHooks(f, app, () => scheduler?.nudge())
   registerApi(f, app)
   registerMcp(f, app)
