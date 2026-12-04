@@ -60,20 +60,20 @@ picks `report`, `branch`, `pr` or `push` per check (globally, per group, per rep
 
 | Check | Found by | Default delivery |
 |---|---|---|
-| `docs`: README/CLAUDE.md/docs drift from the code | diff since last doc touch + LLM | **push** |
+| `docs`: README/CLAUDE.md/docs drift from the code, README steps that fail when followed in the sandbox | diff since last doc touch + LLM | **push** |
 | `cve`: known vulnerabilities in dependencies | OSV over the lockfile | **report** (a fix bumps the manifest; `npm install` refreshes the lockfile) |
 | `deps`: outdated dependencies | npm registry lookup | **report** (same) |
-| `dead-code`: unused exports, files, deps | LLM, proving each one with grep | **pr** |
+| `dead-code`: unused exports, files, deps, stale feature flags | LLM, proving each one with grep | **pr** |
 | `refactor`: duplication, oversized units | LLM | **pr** |
 | `quality`: cleaning, consistency, lint debt | LLM | **pr** |
-| `patterns`: known bad patterns, anti-idioms | LLM | **pr** |
+| `patterns`: known bad patterns, anti-idioms, missing timeouts, unbounded retries and growth | LLM | **pr** |
 | `bugs`: logic bugs, edge cases, boundaries | LLM, proving each one with a test that fails first | **pr** |
 | `tests`: untested critical paths, weak or flaky tests | LLM, breaking the covered line to prove each test | **pr** |
 | `supply-chain`: license conflicts, deprecated or abandoned packages, missing lockfile, unpinned specs | lockfile + npm registry | **report** |
 | `build`: CI that ignores failures or is missing, Dockerfile issues, suppressed warnings, unreproducible builds | hadolint + LLM | **pr** |
 | `contracts`: breaking API, schema or migration changes, undocumented breaks (diff rounds only) | LLM | **report** |
 | `architecture`: structure, boundaries, drift | LLM only | **report** (a fix is a small structural step) |
-| `security`: design-level and code-level review | LLM | **branch**, private (see below) |
+| `security`: design-level and code-level review, secrets and personal data in logs | LLM | **branch**, private (see below) |
 
 Where a deterministic tool can detect something, the tool detects it and the LLM judges and fixes.
 Where only a model can see it, the model does both, and the result is held to the same validation.

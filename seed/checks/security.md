@@ -1,7 +1,7 @@
 ---
 kind: security
 title: Security review
-revision: 2
+revision: 3
 scopes: [diff, full]
 agent: review
 detectors:            # hints for the review, in the sandbox only: committed secrets, history included
@@ -10,14 +10,16 @@ detectors:            # hints for the review, in the sandbox only: committed sec
     run: [git, /work/repo, --report-format, sarif, --report-path, /dev/stdout, --no-banner, --log-level, error, --exit-code, '0']
     format: sarif
     category: secret-in-code
-categories: [injection, authn-authz, secret-in-code, unsafe-deserialization, path-traversal, ssrf, xss, crypto-misuse]
+categories: [injection, authn-authz, secret-in-code, unsafe-deserialization, path-traversal, ssrf, xss, crypto-misuse, sensitive-logging]
 sensitive: always
 defaults: { enabled: true, delivery: branch, auto_submit: false, armed: false, cadence_days: 14, admission: arbiter, lean: admit }
 always_when: { severity: [critical, major] }
 ---
 Review the code for exploitable security problems: injection (SQL, command, template, eval),
 missing or broken authentication and authorization, secrets committed to the repository,
-unsafe deserialization, path traversal, SSRF, XSS, misuse of cryptography.
+unsafe deserialization, path traversal, SSRF, XSS, misuse of cryptography, and secrets, tokens, passwords or personal data written to logs,
+error messages, telemetry or crash reports (`sensitive-logging`: anchor on the line that logs it,
+and say who can read that log).
 
 Only report what an attacker could actually reach, and say how (the input, the route, the
 call). Severity: critical = remote and unauthenticated, major = needs some access, minor =
