@@ -214,7 +214,7 @@ The backend is on `pcs` with:
 - `LAMPLIGHTER_PUBLIC_URL=http://lamplighter-backend:8080`, so the agent calls back by service
   name and never through the SSO gate.
 
-The beaconify sidecar announces the admin MCP. AppShield 4.1 fronts everything, with platform SSO
+The beaconify sidecar announces the admin MCP. AppShield 5.1 fronts everything, with platform SSO
 and a generated fallback password. It opens no path: the store's `appshield-wiring` rule forbids
 `ALLOWED_PATHS` for machine paths, so webhooks do not arrive there and polling (`poll_min`) is how
 a box notices pushes. The official ClaudeCode listing ships with MCP **off**, so the preset
