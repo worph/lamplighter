@@ -228,8 +228,10 @@ export async function pollCi(app: App): Promise<void> {
         const onBase = await baseFailing(api, repo, p.base_sha)
         const own = failing.filter((n) => !onBase.has(n))
         if (own.length) await ciFailed(app, p, repo, { ...next, state: 'failure' }, own)
-        else if (status.checks.some((c) => c.state === 'pending')) setCi(app, p.id, { ...next, base_failing: failing })
-        else await settleCi(app, p, { ...next, state: 'success', base_failing: failing, detail: `failing on the base too, so not counted: ${failing.join(', ')}` })
+        else if (status.checks.some((c) => c.state === 'pending')) {
+          if (elapsed >= cfg.timeout_min * 60_000) await settleCi(app, p, { ...next, state: 'timeout', base_failing: failing, detail: `CI still running after ${cfg.timeout_min} min` })
+          else setCi(app, p.id, { ...next, base_failing: failing })
+        } else await settleCi(app, p, { ...next, state: 'success', base_failing: failing, detail: `failing on the base too, so not counted: ${failing.join(', ')}` })
       } else if (status.state === 'success' && elapsed >= CI_SETTLE_MS) {
         await settleCi(app, p, { ...next, state: 'success' })
       } else if (status.state === 'none' && elapsed >= cfg.appear_min * 60_000) {

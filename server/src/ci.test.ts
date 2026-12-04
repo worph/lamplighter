@@ -211,6 +211,21 @@ describe('the CI gate', () => {
     expect(item()).toMatch(/not auto-submitted: CI timeout/)
   })
 
+  it('still running after timeout_min with a check red on the base too: a person decides', async () => {
+    const { app, head, baseSha, age, p, item } = await setup({ ci: { timeout_min: 30 } })
+    await afterReady(app, 'p1')
+    statuses.set(baseSha, [{ context: 'flaky-e2e', status: 'failure' }])
+    statuses.set(head, [{ context: 'flaky-e2e', status: 'failure' }, { context: 'test', status: 'pending' }])
+    age(2)
+    await pollCi(app)
+    expect(p().state).toBe('ci')
+    age(31)
+    await pollCi(app)
+    expect(p().state).toBe('ready')
+    expect(ciOf(p())).toMatchObject({ state: 'timeout', base_failing: ['flaky-e2e'] })
+    expect(item()).toMatch(/not auto-submitted: CI timeout/)
+  })
+
   it('a rejection while waiting removes the branch; over MCP it is left', async () => {
     const one = await setup()
     await afterReady(one.app, 'p1')
