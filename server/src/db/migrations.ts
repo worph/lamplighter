@@ -302,4 +302,11 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE proposals ADD COLUMN repairs INTEGER NOT NULL DEFAULT 0;`,
   // 0.13.1: findings raised again after a fix kept the fixed proposal's id, so no fix took them.
   `UPDATE findings SET proposal_id = NULL WHERE proposal_id IS NOT NULL AND state IN ('open','admitted','deferred','declined','dismissed','gone');`,
+  // 0.15.2: the events log is trimmed, so rebases are counted on the proposal (like repairs), and
+  // the log's readers by code and by repo get indexes.
+  `ALTER TABLE proposals ADD COLUMN rebases INTEGER NOT NULL DEFAULT 0;
+   UPDATE proposals SET rebases = (
+     SELECT COUNT(*) FROM events WHERE code = 'PROPOSAL_REBASED' AND detail LIKE '%"proposal":"' || proposals.id || '"%');
+   CREATE INDEX events_code ON events(code, at);
+   CREATE INDEX events_repo ON events(repo_key, id);`,
 ]

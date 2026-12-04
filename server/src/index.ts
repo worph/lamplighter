@@ -9,7 +9,7 @@ import { ConfigStore } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { loadEnv } from './env.js'
-import { logEvent } from './events.js'
+import { logEvent, trimEvents } from './events.js'
 import { registerHooks } from './hooks/index.js'
 import { registerMcp, VERSION } from './mcp/index.js'
 import { ensureDefaultGroup, getRepo } from './repos/registry.js'
@@ -75,6 +75,13 @@ async function main() {
   }
   void housekeeping('reap')
   setInterval(() => void housekeeping('trim'), SANDBOX_TRIM_MS).unref()
+
+  const trimLog = () => {
+    const n = trimEvents(db, config.current.schedule.events_keep_days)
+    if (n) logEvent(db, { code: 'EVENTS_TRIMMED', message: `${n} log rows older than ${config.current.schedule.events_keep_days} days deleted` })
+  }
+  trimLog()
+  setInterval(trimLog, SANDBOX_TRIM_MS).unref()
 }
 
 const SANDBOX_TRIM_MS = 24 * 3600 * 1000

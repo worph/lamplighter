@@ -35,3 +35,9 @@ export function listEvents(db: Db, opts: { limit?: number; repo?: string } = {})
   }
   return db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(limit) as EventRow[]
 }
+
+/** Retention: delete log rows older than `keepDays`. Timer-driven writers (failed polls) would otherwise grow it forever. */
+export function trimEvents(db: Db, keepDays: number): number {
+  const before = new Date(Date.now() - keepDays * 86_400_000).toISOString()
+  return db.prepare('DELETE FROM events WHERE at < ?').run(before).changes
+}

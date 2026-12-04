@@ -41,6 +41,8 @@ export interface CiGate {
 export interface ProposalRow {
   /** Repair turns spent after validation rejected it (0.13.0). */
   repairs: number
+  /** Times it was replayed on a moved line (0.15.2). */
+  rebases: number
   id: string
   repo_key: string
   check_kind: string
@@ -405,10 +407,6 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
 /** How many times one proposal may be replayed on a moved line before it is left stale. */
 export const MAX_REBASES = 3
 
-function rebaseCount(app: App, id: string): number {
-  return (app.db.prepare("SELECT COUNT(*) AS n FROM events WHERE code = 'PROPOSAL_REBASED' AND detail LIKE ?").get(`%"proposal":"${id}"%`) as { n: number }).n
-}
-
 /**
  * The line moved while a push waited (another fix landed, a person pushed). Instead of throwing a
  * validated fix away, replay its commits on the new head. When they apply cleanly the proposal
@@ -417,7 +415,7 @@ function rebaseCount(app: App, id: string): number {
  * attempt. Returns whether the proposal was rebased.
  */
 async function rebaseOnLine(app: App, p: ProposalRow, repo: RepoRow, head: string): Promise<boolean> {
-  if (!p.head_sha || rebaseCount(app, p.id) >= MAX_REBASES) return false
+  if (!p.head_sha || p.rebases >= MAX_REBASES) return false
   const wt = await app.mirrors.addWorktree(repo, newId('rb'), head)
   const ident = commitIdentity(app, repo)
   const config = { 'user.name': ident.name, 'user.email': ident.email, 'commit.gpgsign': 'false' }
@@ -433,7 +431,7 @@ async function rebaseOnLine(app: App, p: ProposalRow, repo: RepoRow, head: strin
     await app.mirrors.removeWorktree(repo, wt)
   }
   if (!sha) return false
-  app.db.prepare('UPDATE proposals SET base_sha = ?, head_sha = ?, ci = NULL, auto_waiting = 0, updated_at = ? WHERE id = ?').run(head, sha, now(), p.id)
+  app.db.prepare('UPDATE proposals SET base_sha = ?, head_sha = ?, ci = NULL, auto_waiting = 0, rebases = rebases + 1, updated_at = ? WHERE id = ?').run(head, sha, now(), p.id)
   resolveFor(app.db, p.id, 'rebased', `replayed on ${head.slice(0, 10)}`)
   logEvent(app.db, { code: 'PROPOSAL_REBASED', repo: repo.key, message: `${p.check_kind} proposal: ${repo.line} moved to ${head.slice(0, 10)}; the fix was replayed on it cleanly, and goes through CI again`, detail: { proposal: p.id } })
   const fresh = mustGet(app, p.id)

@@ -57,6 +57,7 @@ export const scheduleSchema = z.object({
       tokens_per_hour: z.number().int().min(0).max(1_000_000_000).default(5_000_000),
       deliveries_per_hour: z.number().int().min(0).max(100).default(2),
       open_items_per_repo: z.number().int().min(1).max(100).default(5),
+      events_keep_days: z.number().int().min(1).max(3650).default(90),
 })
 
 /** Images are pinned by digest: "present" is then exact, and an upgrade is a config change someone made. */
@@ -134,6 +135,7 @@ schedule:
   tokens_per_hour: 5000000   # model tokens (in + out) per rolling hour across the fleet; detector-only rounds are free
   deliveries_per_hour: 2     # branches / PRs / pushes per rolling hour across the fleet
   open_items_per_repo: 5     # attention cap: no new proposal while a repo has this many open items waiting on a person (records and reports do not count)
+  events_keep_days: 90       # the operations log keeps this many days of history
 
 sandbox:                     # a credential-free container per session, to run tests, package managers and scanners
   enabled: __SANDBOX_ENABLED__
