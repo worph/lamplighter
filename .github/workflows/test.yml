@@ -45,4 +45,4 @@ jobs:
         run: docker build -f deploy/Dockerfile -t lamplighter:smoke .
 
       - name: Start check
-        run: sh deploy/smoke.sh lamplighter:smoke
+        run: sh deploy/smoke.sh lamplighter:smoke "$(node -p 'require("./package.json").version')"

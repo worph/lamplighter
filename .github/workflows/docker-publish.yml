@@ -92,7 +92,7 @@ jobs:
           cache-from: type=gha
 
       - name: Start check
-        run: sh deploy/smoke.sh lamplighter:smoke
+        run: sh deploy/smoke.sh lamplighter:smoke "$(node -p 'require("./package.json").version')"
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
