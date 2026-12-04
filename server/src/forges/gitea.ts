@@ -18,7 +18,7 @@ export class GiteaForge implements ForgeApi {
   readonly kind = 'gitea' as const
   private readonly base: string
 
-  constructor(private readonly row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
+  constructor(row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
     if (!row.base_url) throw new Error('a Gitea forge needs base_url')
     this.base = row.base_url.replace(/\/$/, '')
   }

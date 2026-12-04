@@ -18,7 +18,7 @@ export class GitHubForge implements ForgeApi {
   readonly kind = 'github' as const
   private readonly api: string
 
-  constructor(private readonly row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
+  constructor(row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
     this.api = (row.base_url || 'https://api.github.com').replace(/\/$/, '')
   }
 
