@@ -166,6 +166,21 @@ describe('supply chain: maintenance', () => {
     expect(r.findings.map((f) => [f.category, f.anchor])).toEqual([['deprecated-package', 'npm:bigdep']])
   })
 
+  it('notes a failed version lookup for a package too large to read whole', async () => {
+    const dir = repo({ 'package.json': { dependencies: { big: '^5.0.0' } }, 'package-lock.json': lock({ big: '5.0.0' }) })
+    const huge = JSON.stringify({ pad: 'x'.repeat(2_100_000) })
+    const r = await npmMaintained(dir, registry({ big: huge, 'big/5.0.0': new Response('busy', { status: 503 }) }), NOW)
+    expect(r.findings).toEqual([])
+    expect(r.notes.join(' ')).toMatch(/big: registry → 503, deprecation not checked/)
+  })
+
+  it('does not take a malformed package.json or lockfile for a missing one', async () => {
+    expect(() => npmLockfile(repo({ 'package.json': '{ not json' }))).toThrow(/package\.json is not valid JSON/)
+    const dir = repo({ 'package.json': { dependencies: { a: '^1.0.0' } }, 'package-lock.json': '{ not json' })
+    await expect(npmLicenses(dir, registry({}))).rejects.toThrow(/package-lock\.json is not valid JSON/)
+    await expect(npmMaintained(dir, registry({}), NOW)).rejects.toThrow(/package-lock\.json is not valid JSON/)
+  })
+
   it('skips local, git and unknown packages, and notes a registry failure', async () => {
     const dir = repo({ 'package.json': { dependencies: { local: 'file:../x', fork: 'user/repo#0123abc', private: '^1.0.0', down: '^1.0.0' } } })
     const r = await npmMaintained(dir, registry({ down: new Response('oops', { status: 500 }) }), NOW)

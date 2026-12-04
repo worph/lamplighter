@@ -45,7 +45,7 @@ interface Declared {
  * workspace's dependencies on its siblings are the project itself, not packages to judge.
  */
 export function declared(worktree: string): { root: PackageJson; deps: Map<string, Declared> } | undefined {
-  const root = readJson<PackageJson>(join(worktree, 'package.json'))
+  const root = readJson<PackageJson>(worktree, 'package.json')
   if (!root) return undefined
   const patterns = (Array.isArray(root.workspaces) ? root.workspaces : (root.workspaces?.packages ?? [])).filter((p) => !p.startsWith('!'))
   const dirs: string[] = []
@@ -58,7 +58,7 @@ export function declared(worktree: string): { root: PackageJson; deps: Map<strin
   }
   const manifests: [string, PackageJson][] = [['package.json', root]]
   for (const d of dirs) {
-    const pkg = readJson<PackageJson>(join(worktree, d, 'package.json'))
+    const pkg = readJson<PackageJson>(worktree, `${d}/package.json`)
     if (pkg) manifests.push([`${d}/package.json`, pkg])
   }
   const own = new Set(manifests.map(([, p]) => p.name).filter((n): n is string => !!n))
@@ -83,11 +83,22 @@ interface LockEntry {
   license?: unknown
 }
 
-function readJson<T>(file: string): T | undefined {
+/**
+ * A JSON file of the worktree, or undefined when it does not exist. A file that exists but cannot
+ * be read or parsed throws, naming it: unreadable input is reported, never taken for absent.
+ */
+function readJson<T>(worktree: string, file: string): T | undefined {
+  let text: string
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T
-  } catch {
-    return undefined
+    text = readFileSync(join(worktree, file), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw new Error(`${file} unreadable: ${(err as Error).message}`)
+  }
+  try {
+    return JSON.parse(text) as T
+  } catch (err) {
+    throw new Error(`${file} is not valid JSON: ${(err as Error).message}`)
   }
 }
 
@@ -191,9 +202,9 @@ function licenseOf(doc: { license?: unknown; licenses?: unknown }): string | und
  * reported as unknown.
  */
 export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): Promise<DetectorResult> {
-  const pkg = readJson<PackageJson>(join(worktree, 'package.json'))
+  const pkg = readJson<PackageJson>(worktree, 'package.json')
   if (!pkg) return { findings: [], notes: ['no package.json'] }
-  const lock = readJson<{ packages?: Record<string, LockEntry> }>(join(worktree, 'package-lock.json'))
+  const lock = readJson<{ packages?: Record<string, LockEntry> }>(worktree, 'package-lock.json')
   if (!lock?.packages) return { findings: [], notes: ['no package-lock.json (v2 or later): licenses not checked'] }
   const project = pkg.license
   const ownPrivate = pkg.private || !project || /^UNLICENSED$/i.test(project)
@@ -282,7 +293,7 @@ async function readCapped(res: Response, max: number): Promise<string | undefine
 export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, now = Date.now()): Promise<DetectorResult> {
   const d = declared(worktree)
   if (!d) return { findings: [], notes: ['no package.json'] }
-  const installed = topLevel(readJson(join(worktree, 'package-lock.json')))
+  const installed = topLevel(readJson(worktree, 'package-lock.json'))
   const names = [...d.deps.entries()].filter(([, x]) => !/^(file|link|workspace|portal|git|github|https?):/.test(x.spec) && !/^[\w.-]+\/[\w.-]+(#.*)?$/.test(x.spec)).map(([n]) => n)
   const findings: RecordedFinding[] = []
   const notes: string[] = [`${names.length} direct dependencies checked for deprecation and maintenance`]
@@ -302,7 +313,10 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
         else {
           // Too many releases to read whole: certainly not abandoned. Deprecation still matters.
           const v = await fetchImpl(registryUrl(name, `/${version ?? 'latest'}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-          if (!v.ok) return void (await v.body?.cancel())
+          if (!v.ok) {
+            if (v.status !== 404) notes.push(`${name}: registry → ${v.status}, deprecation not checked`)
+            return void (await v.body?.cancel())
+          }
           const one = (await v.json()) as { version?: string; deprecated?: string }
           doc = { 'dist-tags': version ? undefined : { latest: one.version }, versions: { [one.version ?? version ?? 'latest']: one } }
         }
