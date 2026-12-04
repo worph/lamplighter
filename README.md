@@ -52,7 +52,7 @@ public and private, across GitHub, Gitea and plain git remotes.
 
 ## The checks
 
-Thirteen kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
+Fourteen kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
 so they can be tuned without a rebuild, the same way Touchstone's protocols are:
 
 Every check takes every delivery mode. The column below is only the seeded default; the maintainer
@@ -71,6 +71,7 @@ picks `report`, `branch`, `pr` or `push` per check (globally, per group, per rep
 | `tests`: untested critical paths, weak or flaky tests | LLM, breaking the covered line to prove each test | **pr** |
 | `supply-chain`: license conflicts, deprecated or abandoned packages, missing lockfile, unpinned specs | lockfile + npm registry | **report** |
 | `build`: CI that ignores failures or is missing, Dockerfile issues, suppressed warnings, unreproducible builds | hadolint + LLM | **pr** |
+| `contracts`: breaking API, schema or migration changes, undocumented breaks (diff rounds only) | LLM | **report** |
 | `architecture`: structure, boundaries, drift | LLM only | **report** (a fix is a small structural step) |
 | `security`: design-level and code-level review | LLM | **branch**, private (see below) |
 

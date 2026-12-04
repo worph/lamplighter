@@ -52,7 +52,7 @@ server/src/
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool
   api/                REST for the SPA
 web/src/pages/        Chat, Repos, Repo, Round, Proposal, Activity, Settings
-seed/checks/          the thirteen checks;  seed/policy/default.md
+seed/checks/          the fourteen checks;  seed/policy/default.md
 deploy/Dockerfile     backend image (Debian slim + git, curl, openssh-client)
 deploy/dev/           docker-compose.yml (lamplighter, +gitea, +mcp profiles), seed-fixtures.sh
 Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + AppShield

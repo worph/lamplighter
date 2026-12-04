@@ -11,7 +11,7 @@ import { execTool, WORKSPACE_TOOLS } from '../tools/workspace.js'
 export const VERSION = '0.14.1'
 
 const ADMIN_INSTRUCTIONS = `Lamplighter keeps a fleet of git repositories maintained: it runs checks (docs, cve, deps,
-dead-code, refactor, quality, patterns, bugs, tests, supply-chain, build, architecture, security) as rounds, records findings, and prepares
+dead-code, refactor, quality, patterns, bugs, tests, supply-chain, build, contracts, architecture, security) as rounds, records findings, and prepares
 validated fixes that a person approves in Lamplighter's Activity page.
 
 This surface reads the fleet, configures it, requests rounds or fixes, dismisses findings with a
