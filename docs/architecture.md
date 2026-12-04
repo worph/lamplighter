@@ -467,8 +467,10 @@ lockfile.
 2. **Cross-checks.** The proposal's own check's detectors and the `cve` detectors, whatever the
    kind (a refactor can pull in a dependency), on base and on the proposal. An addressed finding a
    scanner raised must be gone from the proposal — for a CVE, the deterministic proof — and the
-   proposal may not raise anything the base did not. A registry hiccup in a built-in skips this
-   step; it never fails a proposal (invariant 6).
+   proposal may not raise anything the base did not. A registry hiccup in a built-in never fails a
+   proposal (invariant 6): a package the registry could not answer for counts neither as new nor
+   as proven fixed and is named in the step's notes (since 0.15.1); a detector that cannot run at
+   all skips this step.
 3. **Confirming round.** A fresh session runs the same check at `diff` scope on the proposal.
    The addressed findings must be gone and no new finding may appear (invariant 3).
    **Repair turn** (since 0.13.0, `schedule.repair_turns`, default 1): when this round records
