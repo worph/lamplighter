@@ -75,6 +75,13 @@ describe('repository environment', () => {
     expect(repoEnv(b)).toMatchObject({ test: [], testsFrom: 'none' })
   })
 
+  it('installs yarn and pnpm through corepack, creating its shim directory first', () => {
+    const y = write(tmp(), { 'package.json': '{}', 'yarn.lock': '' })
+    expect(repoEnv(y).install).toEqual(['mkdir -p /tmp/corepack && corepack enable --install-directory /tmp/corepack && PATH=/tmp/corepack:$PATH yarn install --frozen-lockfile'])
+    const p = write(tmp(), { 'package.json': '{}', 'pnpm-lock.yaml': '', 'yarn.lock': '' })
+    expect(repoEnv(p).install).toEqual(['mkdir -p /tmp/corepack && corepack enable --install-directory /tmp/corepack && PATH=/tmp/corepack:$PATH pnpm install --frozen-lockfile'])
+  })
+
   it('detects a Python project with pytest', () => {
     const r = write(tmp(), { 'requirements.txt': 'requests==2.25.0\n', 'requirements-dev.txt': 'pytest==8.3.4\n' })
     const env = repoEnv(r)

@@ -67,12 +67,18 @@ function json(root: string, rel: string, jsonc = false): unknown {
   }
 }
 
+/**
+ * Corepack's shims go to a directory of our own (the image's node prefix is not ours to write), and
+ * corepack does not create it: without the mkdir it fails with ENOENT on lstat.
+ */
+const COREPACK = 'mkdir -p /tmp/corepack && corepack enable --install-directory /tmp/corepack && PATH=/tmp/corepack:$PATH'
+
 export function detectInstall(root: string): string[] {
   const has = (f: string) => existsSync(join(root, f))
   const out: string[] = []
   if (has('package.json')) {
-    if (has('pnpm-lock.yaml')) out.push('corepack enable --install-directory /tmp/corepack && PATH=/tmp/corepack:$PATH pnpm install --frozen-lockfile')
-    else if (has('yarn.lock')) out.push('corepack enable --install-directory /tmp/corepack && PATH=/tmp/corepack:$PATH yarn install --frozen-lockfile')
+    if (has('pnpm-lock.yaml')) out.push(`${COREPACK} pnpm install --frozen-lockfile`)
+    else if (has('yarn.lock')) out.push(`${COREPACK} yarn install --frozen-lockfile`)
     else if (has('package-lock.json') || has('npm-shrinkwrap.json')) out.push('npm ci --no-audit --no-fund')
     else out.push('npm install --no-audit --no-fund')
   }

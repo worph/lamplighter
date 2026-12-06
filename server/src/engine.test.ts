@@ -12,7 +12,7 @@ import { openDb } from './db/index.js'
 import { afterReady, getProposal } from './delivery/index.js'
 import { Mirrors } from './repos/mirror.js'
 import type { RepoRow } from './repos/registry.js'
-import { judge, type CommandOutcome } from './sandbox/validate.js'
+import { installBroken, judge, type CommandOutcome } from './sandbox/validate.js'
 import { validate } from './sessions/engine.js'
 import { SessionRegistry } from './sessions/session.js'
 
@@ -40,6 +40,15 @@ describe('mechanical validation (architecture §7.3)', () => {
     const v = await judge(['npm test', 'npm run lint'], [red, green], [red, green], async () => (reruns++, red))
     expect(reruns).toBe(0)
     expect(v.ok).toBe(true)
+  })
+
+  it('calls the comparison void when the install failed on both sides, not a pass', () => {
+    const noInstall: CommandOutcome = { ok: false, exit: 1, ms: 0, timedOut: false, tail: 'install step `yarn install` exited 1:\nENOENT', installFailed: true }
+    expect(installBroken([noInstall, noInstall], [noInstall, noInstall])).toBe('the install failed on the base and on the proposal (install step `yarn install` exited 1)')
+    // One side got past the install: the outcomes are evidence, judged as usual.
+    expect(installBroken([noInstall], [red])).toBeUndefined()
+    expect(installBroken([green], [noInstall])).toBeUndefined()
+    expect(installBroken([red], [red])).toBeUndefined()
   })
 })
 

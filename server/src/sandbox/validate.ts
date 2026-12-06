@@ -22,6 +22,8 @@ export interface CommandOutcome {
   /** The end of the output, for the PR body and the report. */
   tail: string
   cached?: boolean
+  /** The command never ran: an install step failed before it. Says nothing about the code. */
+  installFailed?: boolean
 }
 
 export interface CommandResult {
@@ -68,14 +70,30 @@ export async function judge(
   return { ok: results.every((r) => !r.regression), results }
 }
 
+/**
+ * Why the comparison is void, when no command got past the install steps on either side: both
+ * sides "failing" alike is then the sandbox's trouble, not evidence of no regression.
+ */
+export function installBroken(base: CommandOutcome[], head: CommandOutcome[]): string | undefined {
+  if (!base.length || !base.every((o) => o.installFailed) || !head.every((o) => o.installFailed)) return undefined
+  const first = (o: CommandOutcome) => o.tail.split('\n', 1)[0]!.replace(/:$/, '')
+  return `the install failed on the base and on the proposal (${first(base[0]!)})`
+}
+
+const INSTALL_TAIL = /^install step `/
+
 function cached(app: App, repo: string, sha: string, command: string, image: string): CommandOutcome | undefined {
   const row = app.db.prepare('SELECT ok, exit, ms, timed_out, tail FROM command_runs WHERE repo_key = ? AND sha = ? AND command = ? AND image = ?').get(repo, sha, command, image) as
     | { ok: number; exit: number; ms: number; timed_out: number; tail: string }
     | undefined
-  return row ? { ok: !!row.ok, exit: row.exit, ms: row.ms, timedOut: !!row.timed_out, tail: row.tail, cached: true } : undefined
+  // An install failure is not kept (see remember); rows from before that rule are run again.
+  if (!row || INSTALL_TAIL.test(row.tail)) return undefined
+  return { ok: !!row.ok, exit: row.exit, ms: row.ms, timedOut: !!row.timed_out, tail: row.tail, cached: true }
 }
 
+/** Only outcomes of a command that ran are kept: an install failure may be the sandbox's, fixed by the next release. */
 function remember(app: App, repo: string, sha: string, command: string, image: string, o: CommandOutcome) {
+  if (o.installFailed) return
   app.db
     .prepare('INSERT OR REPLACE INTO command_runs (repo_key, sha, command, image, ok, exit, ms, timed_out, tail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(repo, sha, command, image, o.ok ? 1 : 0, o.exit, o.ms, o.timedOut ? 1 : 0, o.tail, now())
@@ -95,7 +113,7 @@ async function runAt(app: App, repo: RepoRow, sha: string, env: RepoEnv, command
         const r = await ws.exec(step, { timeoutMs, maxBytes: OUTPUT_BYTES })
         if (r.code !== 0) {
           const tail = `install step \`${step}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}:\n${r.output.slice(-TAIL_CHARS)}`
-          return commands.map(() => ({ ok: false, exit: r.code, ms: 0, timedOut: r.timedOut, tail }))
+          return commands.map(() => ({ ok: false, exit: r.code, ms: 0, timedOut: r.timedOut, tail, installFailed: true }))
         }
       }
       const out: CommandOutcome[] = []
@@ -138,6 +156,8 @@ export async function mechanical(app: App, repo: RepoRow, base: string, head: st
     })
   }
   const headOut = await runAt(app, repo, head, env, env.test)
+  const broken = installBroken(baseOut as CommandOutcome[], headOut)
+  if (broken) return { ran: false, ok: true, reason: broken, image, results: [] }
   const verdict = await judge(env.test, baseOut as CommandOutcome[], headOut, async (c) => (await runAt(app, repo, head, env, [c]))[0]!)
   return { ran: true, image, ...verdict }
 }
