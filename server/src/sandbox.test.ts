@@ -129,6 +129,17 @@ describe('scanner output', () => {
     expect(fromOsvJson('', { category: 'c', tool: 'osv-scanner' }).notes[0]).toMatch(/no package sources/)
   })
 
+  it('names the lockfiles osv-scanner read even when none has a vulnerable package', () => {
+    // A clean scan: the JSON lists no source, only the log says what was read.
+    const clean = JSON.stringify({ results: [] })
+    const log = 'Scanning dir /work/repo\nStarting filesystem walk for root: /\nScanned /work/repo/yarn.lock file and found 318 packages\n'
+    const r = fromOsvJson(clean, { category: 'c', tool: 'osv-scanner', log })
+    expect(r.findings).toEqual([])
+    expect(r.notes[0]).toBe('osv-scanner: scanned yarn.lock (318 packages); 0 vulnerable package version(s)')
+    // Without a log, an empty result says nothing about which files were read, and never "no lockfile".
+    expect(fromOsvJson(clean, { category: 'c', tool: 'osv-scanner' }).notes[0]).toBe('osv-scanner: 0 vulnerable package version(s)')
+  })
+
   it('ship check files that parse', () => {
     const checks = new Checks(tmp(), fileURLToPath(new URL('../../seed', import.meta.url)))
     expect(checks.errors).toEqual([])

@@ -82,8 +82,23 @@ function osvSeverity(p: OsvPackage): RecordedFinding['severity'] {
   return 'minor'
 }
 
+const REPO_PREFIX = /^\/work\/repo\//
+
+/**
+ * The files osv-scanner read, from its log (`Scanned /work/repo/yarn.lock file and found 318
+ * packages`). Its JSON lists only sources with a vulnerable package, so a clean lockfile shows up
+ * nowhere else.
+ */
+function osvScanned(log: string): string[] {
+  const out: string[] = []
+  for (const m of log.matchAll(/Scanned (\S+) file\b[^\n]*?found (\d+) packages?/g)) {
+    out.push(`${m[1]!.replace(REPO_PREFIX, '')} (${m[2]} package${m[2] === '1' ? '' : 's'})`)
+  }
+  return out
+}
+
 /** One finding per vulnerable package version, as the built-in `osv` detector raises them. */
-export function fromOsvJson(text: string, o: { category: string; tool: string }): DetectorResult {
+export function fromOsvJson(text: string, o: { category: string; tool: string; log?: string }): DetectorResult {
   // osv-scanner exits 128 and prints nothing when the repository has no lockfile or manifest.
   if (!text.trim()) return { findings: [], notes: [`${o.tool}: no package sources found`] }
   let doc: { results?: { source?: { path?: string }; packages?: OsvPackage[] }[] }
@@ -96,7 +111,7 @@ export function fromOsvJson(text: string, o: { category: string; tool: string })
   const sources: string[] = []
   const seen = new Set<string>()
   for (const r of doc.results ?? []) {
-    if (r.source?.path) sources.push(r.source.path.replace(/^\/work\/repo\//, ''))
+    if (r.source?.path) sources.push(r.source.path.replace(REPO_PREFIX, ''))
     for (const p of r.packages ?? []) {
       const eco = p.package.ecosystem.toLowerCase()
       const anchor = `${eco}:${p.package.name}@${p.package.version}`
@@ -116,5 +131,10 @@ export function fromOsvJson(text: string, o: { category: string; tool: string })
       })
     }
   }
-  return { findings, notes: [`${o.tool}: scanned ${sources.join(', ') || 'no lockfile'}; ${findings.length} vulnerable package version(s)`] }
+  // The log names every file read; the JSON only those with a vulnerable package. Neither: say
+  // nothing about which files were read rather than claim there were none.
+  const scanned = osvScanned(o.log ?? '')
+  const label = scanned.length ? scanned.join(', ') : sources.join(', ')
+  const count = `${findings.length} vulnerable package version(s)`
+  return { findings, notes: [label ? `${o.tool}: scanned ${label}; ${count}` : `${o.tool}: ${count}`] }
 }

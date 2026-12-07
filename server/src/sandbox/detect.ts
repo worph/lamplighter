@@ -26,7 +26,7 @@ async function runImage(rt: SandboxRuntime, cfg: SandboxConfig, sessionId: strin
     throw new SandboxError(`${d.name} exited ${r.code}: ${r.stderr.trim().slice(-500)}`, 'container')
   }
   const category = d.category ?? check.categories[0]!
-  return d.format === 'sarif' ? fromSarif(r.stdout, { category, root: REPO_DIR, tool: d.name }) : fromOsvJson(r.stdout, { category, tool: d.name })
+  return d.format === 'sarif' ? fromSarif(r.stdout, { category, root: REPO_DIR, tool: d.name }) : fromOsvJson(r.stdout, { category, tool: d.name, log: r.stderr })
 }
 
 export async function detect(
