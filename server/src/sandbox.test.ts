@@ -140,6 +140,27 @@ describe('scanner output', () => {
     expect(fromOsvJson(clean, { category: 'c', tool: 'osv-scanner' }).notes[0]).toBe('osv-scanner: 0 vulnerable package version(s)')
   })
 
+  it('hands osv-scanner\'s log (stderr) to the note, in the scanner\'s own wording', async () => {
+    const { detect } = await import('./sandbox/detect.js')
+    const checks = new Checks(tmp(), fileURLToPath(new URL('../../seed', import.meta.url)))
+    // Captured verbatim from osv-scanner 2.7.1 (the version seed/checks/cve.md pins) scanning a
+    // package-lock.json that holds lodash alone. Re-capture it when the image is bumped.
+    const stderr = [
+      'Scanning dir /work/repo',
+      'Starting filesystem walk for root: /',
+      'Scanned /work/repo/package-lock.json file and found 1 package',
+      'End status: 51 dirs visited, 207 inodes visited, 1 Extract calls, 14.558201ms elapsed, 14.558442ms wall time',
+      '',
+    ].join('\n')
+    const stdout = JSON.stringify({ results: [{ source: { path: '/work/repo/package-lock.json', type: 'lockfile' }, packages: [{ package: { name: 'lodash', version: '4.17.15', ecosystem: 'npm' }, groups: [{ ids: ['GHSA-x'], max_severity: '9.1' }], vulnerabilities: [{ id: 'GHSA-x', summary: 'proto pollution' }] }] }] })
+    // Only the container is stubbed: detect() and runImage() run as they do in a round.
+    const rt = { ensureImage: async () => undefined, runCapture: async () => ({ code: 1, stdout, stderr, timedOut: false }) } as unknown as SandboxRuntime
+    const ws = { sessionId: 's1', exportPatch: async () => '' } as unknown as SandboxWorkspace
+    const r = await detect(checks.get('cve')!, tmp(), ws, { rt, cfg })
+    expect(r.findings.map((f) => f.anchor)).toEqual(['npm:lodash@4.17.15'])
+    expect(r.notes).toEqual(['osv-scanner: scanned package-lock.json (1 package); 1 vulnerable package version(s)'])
+  })
+
   it('ship check files that parse', () => {
     const checks = new Checks(tmp(), fileURLToPath(new URL('../../seed', import.meta.url)))
     expect(checks.errors).toEqual([])
