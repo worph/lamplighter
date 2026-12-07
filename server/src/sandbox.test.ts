@@ -300,6 +300,9 @@ describe.skipIf(!DOCKER)('a real sandbox', () => {
     try {
       const cve = await detect(checks.get('cve')!, root, sb, { rt, cfg })
       expect(cve.findings.map((f) => f.anchor)).toContain('npm:lodash@4.17.15')
+      // The note names the lockfile from the scanner's own log (stderr), with its package count:
+      // the JSON alone would name it without one.
+      expect(cve.notes.join('\n')).toContain('osv-scanner: scanned package-lock.json (1 package)')
       const sec = await detect(checks.get('security')!, root, sb, { rt, cfg })
       expect(sec.findings.map((f) => f.anchor)).toContain('creds.txt#aws-access-token')
       expect(JSON.stringify(sec)).not.toMatch(/AKIAIOSFODNN7EXAMPLQ/)
