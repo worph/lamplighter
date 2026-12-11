@@ -374,6 +374,37 @@ export interface CheckQuality {
   tokens: { review: number; fix: number; per_landed: number | null }
 }
 
+/** What spent the tokens: a round's kind, or the chat. */
+export type UsageKind = 'round' | 'author' | 'confirm' | 'arbitrate' | 'chat'
+export const USAGE_KINDS: readonly UsageKind[] = ['round', 'author', 'confirm', 'arbitrate', 'chat']
+
+export interface UsageDay {
+  day: string
+  calls: number
+  unreported: number
+  in: number
+  out: number
+  cache_read: number
+  cost_usd: number
+  by_kind: Partial<Record<UsageKind, { in: number; out: number }>>
+}
+
+export interface UsageSubject {
+  name: string
+  calls: number
+  in: number
+  out: number
+  cost_usd: number
+}
+
+export interface UsageSummary {
+  days: UsageDay[]
+  repos: UsageSubject[]
+  checks: UsageSubject[]
+  totals: { calls: number; unreported: number; in: number; out: number; cache_read: number; cache_write: number; cost_usd: number }
+  since: string | null
+}
+
 export interface QualityReport {
   days: number
   since: string
@@ -438,6 +469,7 @@ export const api = {
   addGroup: (b: { id: string; name: string }) => request('/api/v1/groups', { method: 'POST', json: b }),
   patchGroup: (id: string, b: { policy?: string; name?: string; credential_id?: string | null }) => request(`/api/v1/groups/${id}`, { method: 'PATCH', json: b }),
   schedule: () => request<Schedule>('/api/v1/schedule'),
+  usage: (days: number, repo?: string) => request<UsageSummary>(`/api/v1/usage?days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ''}`),
   quality: (days: number, repo?: string) => request<QualityReport>(`/api/v1/quality?days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ''}`),
   cancelJob: (id: string) => request(`/api/v1/queue/${id}`, { method: 'DELETE' }),
   chat: () => request<{ messages: ChatMessage[] }>('/api/v1/chat'),

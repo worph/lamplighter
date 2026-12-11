@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, api, tokens, type CheckQuality } from '../api'
 import { Card, Empty, ErrorNote, inputCls, Sha } from '../components/ui'
+import UsageChart from '../components/UsageChart'
 
 const DAYS = [7, 30, 90, 365]
 
@@ -71,6 +72,7 @@ export default function Quality() {
   const [repo, setRepo] = useState('')
   const repos = useQuery({ queryKey: ['repos'], queryFn: api.repos })
   const q = useQuery({ queryKey: ['quality', days, repo], queryFn: () => api.quality(days, repo || undefined) })
+  const u = useQuery({ queryKey: ['usage', days, repo], queryFn: () => api.usage(days, repo || undefined) })
   const d = q.data
   return (
     <div className="space-y-4 max-w-6xl">
@@ -86,7 +88,8 @@ export default function Quality() {
           </select>
         </div>
       </div>
-      <ErrorNote error={q.error} />
+      <ErrorNote error={q.error ?? u.error} />
+      <Card title="Token usage">{u.data ? <UsageChart data={u.data} /> : <Empty>Loading…</Empty>}</Card>
       <Card title="By check">
         {d && !d.checks.length ? <Empty>Nothing ran in this window.</Empty> : (
           <div className="overflow-x-auto -mx-2">

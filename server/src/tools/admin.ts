@@ -13,6 +13,7 @@ import { maybePropose } from '../sessions/engine.js'
 import { checkForge, writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { qualityReport } from '../quality/index.js'
+import { usageSummary } from '../usage/index.js'
 
 /**
  * One registry behind the admin MCP and the chat (Newsdesk/Aube's shape). Tools marked `chat`
@@ -154,6 +155,15 @@ export const ADMIN_TOOLS: AdminTool[] = [
     schema: z.object({ repo: z.string().optional(), days: z.number().int().min(1).max(365).optional() }),
     async run(app, { repo, days }) {
       return qualityReport(app, { repo: repo ? getRepo(app.db, repo).key : undefined, days })
+    },
+  }),
+  tool({
+    name: 'get_usage', title: 'Token usage', scope: 'both', readOnly: true,
+    description:
+      'Model tokens spent per day over the last `days` (default 30), for one repo or the fleet: tokens in (with the cache-read share) and out per kind of work (round = review, author = fix, confirm = validation, arbitrate = admission, chat), list-price cost, calls the backend reported no counts for, and the costliest repos and checks. A repo filter leaves chat out.',
+    schema: z.object({ repo: z.string().optional(), days: z.number().int().min(1).max(365).optional() }),
+    async run(app, { repo, days }) {
+      return usageSummary(app, { repo: repo ? getRepo(app.db, repo).key : undefined, days })
     },
   }),
   tool({

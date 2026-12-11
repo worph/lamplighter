@@ -5,6 +5,7 @@ import { now } from '../db/index.js'
 import { driverFor, extractJson } from '../inference/index.js'
 import { ADMIN_TOOLS, adminTool, asText, jsonSchema } from '../tools/admin.js'
 import { getSetting, setSetting } from '../settings.js'
+import { recordUsage } from '../usage/index.js'
 
 /**
  * The administrator chat. Lamplighter owns the loop and the tools; the model only picks the next
@@ -97,6 +98,7 @@ export async function runTurn(app: App, text: string): Promise<ChatMessage[]> {
     let answer: { say?: string; call?: { tool: string; input?: Record<string, unknown> } | null } | undefined
     try {
       const r = await driver.complete({ prompt, timeoutS: CHAT_TURN_TIMEOUT_S })
+      recordUsage(app.db, r.usage, { kind: 'chat', agent: false })
       answer = extractJson(r.text)
       if (!answer) {
         add(app, thread, 'assistant', r.text.trim() || '(no answer)')

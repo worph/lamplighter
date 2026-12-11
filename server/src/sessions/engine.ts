@@ -21,6 +21,7 @@ import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/
 import { installFixTools } from '../sandbox/workspace.js'
 import { LineMovedError } from '../repos/push.js'
 import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, type ProposalRow } from '../delivery/index.js'
+import { recordUsage, type UsageKind } from '../usage/index.js'
 
 export interface QueueRow {
   id: string
@@ -75,9 +76,8 @@ export async function drive(app: App, s: Session, prompt: string, roundId: strin
     callback: { url: `${cfg.public_url.replace(/\/$/, '')}/api/v1/ws`, token: s.token },
     isDone: () => !!s.done,
   })
-  app.db
-    .prepare('INSERT INTO usage (at, round_id, agent, tokens_in, tokens_out, cost_usd, wall_ms) VALUES (?, ?, 1, ?, ?, ?, ?)')
-    .run(now(), roundId, result.usage.tokens_in ?? null, result.usage.tokens_out ?? null, result.usage.cost_usd ?? null, result.usage.wall_ms)
+  const kind = (app.db.prepare('SELECT kind FROM rounds WHERE id = ?').get(roundId) as { kind: UsageKind } | undefined)?.kind ?? 'round'
+  recordUsage(app.db, result.usage, { kind, roundId, agent: true })
   // An agentic backend that never reached the workspace did no review at all — that is an
   // environment fault (wrong public_url, no network), not a clean repository (invariant 6).
   if (s.calls === 0) {

@@ -851,7 +851,7 @@ deleted by delivery itself (§9).
 
 | Tool | Kind |
 |---|---|
-| `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `get_quality(repo?, days?)`, `list_checks` | read |
+| `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `get_quality(repo?, days?)`, `get_usage(repo?, days?)`, `list_checks` | read |
 | `request_round(repo, check, scope?)`, `request_fix(repo, check)` | request: queued, never run inline |
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
@@ -892,6 +892,28 @@ It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is st
 
 This is what the operator tunes check prompts and policy against, and the evidence for moving a
 check's settings (armed, auto-submit, delivery) up or down.
+
+### 11.5 Token usage
+
+What the model spent, per day, as the backend reported it (Touchstone requirements §25): the top
+of the **Quality** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP and chat).
+
+- **One `usage` row per model call that does work**: every agent session (`drive`, `agent = 1`,
+  the rows the hourly budget of §8.3 reads) and every chat answer (`agent = 0`, kind `chat`,
+  outside the budget). A row names its `kind` (`round`, `author`, `confirm`, `arbitrate`, `chat`;
+  rows from before 0.17 take it from their round) and keeps tokens in (fresh plus cache reads and
+  writes), the cache split, tokens out, list-price cost, turns and models, as far as the driver
+  reports them: `claude-code` from `_meta.usage` (claude-code-container >= 1.0.29), `openai` and
+  `text` from each completion's `usage` (`prompt_tokens_details.cached_tokens` for cache reads).
+  Probes are not recorded.
+- **A call with no counts is a call, never zero tokens**: it is counted apart (`unreported`) and
+  left out of the totals, since a zero would draw as a cheap day.
+- `usage/` buckets the window by UTC day, empty days included, split by kind, with totals, the
+  ten costliest repos and checks, and `since` (the first row with counts). The page draws tokens
+  in and tokens out as **two** stacked charts, never one with two axes (a day reads ~10⁶ in and
+  ~10⁴ out). A repo filter leaves chat out.
+- **Observation, not judgement**: nothing here reaches the scheduler; the budget keeps its own
+  query over the same rows. Cost is list price, an estimate on a subscription login.
 
 ---
 

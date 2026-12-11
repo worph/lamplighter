@@ -72,13 +72,33 @@ export function classify(status: number, text: string): InferenceError | undefin
   return undefined
 }
 
-function usageOf(msg: RpcEnvelope | undefined, wallMs: number): Usage {
-  const u = msg?.result?._meta?.usage as Record<string, number> | undefined
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+/**
+ * The run's usage from `_meta.usage` (claude-code-container >= 1.0.29: summed over `modelUsage`,
+ * subagents included; `models` is an object keyed by model name, or an array in older builds).
+ * No `_meta` leaves the counts absent, never zero.
+ */
+export function usageOf(msg: RpcEnvelope | undefined, wallMs: number): Usage {
+  const u = msg?.result?._meta?.usage as Record<string, unknown> | undefined
+  if (!u || typeof u !== 'object') return { wall_ms: wallMs }
+  const fresh = num(u.input_tokens) ?? 0
+  const read = num(u.cache_read_input_tokens) ?? 0
+  const write = num(u.cache_creation_input_tokens) ?? 0
+  const models = Array.isArray(u.models)
+    ? u.models.filter((m): m is string => typeof m === 'string')
+    : u.models && typeof u.models === 'object'
+      ? Object.keys(u.models)
+      : []
   return {
     wall_ms: wallMs,
-    tokens_in: u ? (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) : undefined,
-    tokens_out: u?.output_tokens,
-    cost_usd: (u as Record<string, number> | undefined)?.total_cost_usd,
+    tokens_in: fresh + read + write,
+    tokens_out: num(u.output_tokens) ?? 0,
+    cache_read: read,
+    cache_write: write,
+    cost_usd: num(u.total_cost_usd),
+    turns: num(u.num_turns),
+    ...(models.length ? { models } : {}),
   }
 }
 

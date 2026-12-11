@@ -309,4 +309,13 @@ export const MIGRATIONS: string[] = [
      SELECT COUNT(*) FROM events WHERE code = 'PROPOSAL_REBASED' AND detail LIKE '%"proposal":"' || proposals.id || '"%');
    CREATE INDEX events_code ON events(code, at);
    CREATE INDEX events_repo ON events(repo_key, id);`,
+  // 0.17.0: token usage per day. Rows keep the cache split, turns and models; `kind` names the
+  // work (a round's kind, or `chat`, whose rows have no round), backfilled from the rounds.
+  `ALTER TABLE usage ADD COLUMN kind TEXT;
+   ALTER TABLE usage ADD COLUMN cache_read INTEGER;
+   ALTER TABLE usage ADD COLUMN cache_write INTEGER;
+   ALTER TABLE usage ADD COLUMN turns INTEGER;
+   ALTER TABLE usage ADD COLUMN models TEXT;
+   UPDATE usage SET kind = (SELECT kind FROM rounds WHERE rounds.id = usage.round_id) WHERE round_id IS NOT NULL;
+   CREATE INDEX usage_at ON usage(at);`,
 ]

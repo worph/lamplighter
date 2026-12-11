@@ -1,4 +1,5 @@
-import type { CompleteRequest, Driver, SessionRequest, SessionResult, Usage } from './types.js'
+import type { CompleteRequest, CompletionUsage, Driver, SessionRequest, SessionResult, Usage } from './types.js'
+import { addCompletion } from './types.js'
 import { InferenceError } from './types.js'
 import { postJson } from './http.js'
 
@@ -26,7 +27,8 @@ interface Message {
 
 interface Completion {
   choices?: { message: Message; finish_reason?: string }[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number }
+  usage?: CompletionUsage
+  model?: string
   error?: { message: string }
 }
 
@@ -77,8 +79,7 @@ export function createOpenAiDriver(opts: OpenAiOptions): Driver {
         const remaining = deadline - Date.now()
         if (remaining <= 0) throw new InferenceError(`session exceeded ${req.timeoutS}s`, 'timeout')
         const c = await call({ messages, tools, tool_choice: 'auto' }, remaining)
-        usage.tokens_in! += c.usage?.prompt_tokens ?? 0
-        usage.tokens_out! += c.usage?.completion_tokens ?? 0
+        addCompletion(usage, c)
         const msg = c.choices?.[0]?.message
         if (!msg) throw new InferenceError('answer had no choices', 'error')
         messages.push({ role: 'assistant', content: msg.content ?? null, ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}) })
@@ -115,7 +116,7 @@ export function createOpenAiDriver(opts: OpenAiOptions): Driver {
       const c = await call({ messages: [{ role: 'user', content: req.prompt }] }, (req.timeoutS ?? 180) * 1000)
       return {
         text: c.choices?.[0]?.message?.content ?? '',
-        usage: { wall_ms: Date.now() - started, tokens_in: c.usage?.prompt_tokens, tokens_out: c.usage?.completion_tokens },
+        usage: addCompletion({ wall_ms: Date.now() - started }, c),
       }
     },
     async probe() {

@@ -50,6 +50,7 @@ server/src/
   scheduler/          queue, tiers, poll, rotation, budget, slots, view
   activity/           inbox items, overrides
   quality/            the per-check quality report (architecture §11.4): outcomes, a person's judgements, follow-ups on the mirror, tokens
+  usage/              token usage (architecture §11.5): recordUsage for sessions and chat, the per-day summary for the Quality page
   hooks/              GitHub/Gitea push webhooks (HMAC) → repo due now
   chat/               administrator chat loop + prompt.md
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool

@@ -1,4 +1,5 @@
-import type { CompleteRequest, Driver, SessionRequest, SessionResult, ToolSpec, Usage } from './types.js'
+import type { CompleteRequest, CompletionUsage, Driver, SessionRequest, SessionResult, ToolSpec, Usage } from './types.js'
+import { addCompletion } from './types.js'
 import { InferenceError } from './types.js'
 import { postJson } from './http.js'
 import { completionsUrl } from './openai.js'
@@ -31,7 +32,8 @@ interface Message {
 
 interface Completion {
   choices?: { message?: { content?: string | null } }[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number }
+  usage?: CompletionUsage
+  model?: string
   error?: { message: string }
 }
 
@@ -166,8 +168,7 @@ export function createTextDriver(opts: TextOptions): Driver {
         const remaining = deadline - Date.now()
         if (remaining <= 0) throw new InferenceError(`session exceeded ${req.timeoutS}s`, 'timeout')
         const { text, c } = await call(messages, remaining, true)
-        usage.tokens_in! += c.usage?.prompt_tokens ?? 0
-        usage.tokens_out! += c.usage?.completion_tokens ?? 0
+        addCompletion(usage, c)
         messages.push({ role: 'assistant', content: text })
         const calls = parseToolCalls(text)
         if (!calls) {
@@ -203,7 +204,7 @@ export function createTextDriver(opts: TextOptions): Driver {
     async complete(req: CompleteRequest): Promise<SessionResult> {
       const started = Date.now()
       const { text, c } = await call([{ role: 'user', content: req.prompt }], (req.timeoutS ?? 180) * 1000)
-      return { text, usage: { wall_ms: Date.now() - started, tokens_in: c.usage?.prompt_tokens, tokens_out: c.usage?.completion_tokens } }
+      return { text, usage: addCompletion({ wall_ms: Date.now() - started }, c) }
     },
     async probe() {
       try {

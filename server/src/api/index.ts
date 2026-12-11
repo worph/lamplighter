@@ -25,6 +25,7 @@ import { randomBytes } from 'node:crypto'
 import { confirm, messages, newThread, runTurn } from '../chat/index.js'
 import { VERSION } from '../mcp/index.js'
 import { qualityReport } from '../quality/index.js'
+import { usageSummary } from '../usage/index.js'
 
 type Lamp = 'lit' | 'dim' | 'out' | 'unlit' | 'off'
 
@@ -455,6 +456,11 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.get('/api/v1/quality', async (req) => {
     const q = z.object({ repo: z.string().min(1).optional(), days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query)
     return qualityReport(app, { repo: q.repo ? getRepo(app.db, q.repo).key : undefined, days: q.days })
+  })
+  // ── token usage per day ─────────────────────────────────────────────────────────────────
+  f.get('/api/v1/usage', async (req) => {
+    const q = z.object({ repo: z.string().min(1).optional(), days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query)
+    return usageSummary(app, { repo: q.repo ? getRepo(app.db, q.repo).key : undefined, days: q.days })
   })
   f.delete('/api/v1/queue/:id', async (req) => {
     const r = app.db.prepare("DELETE FROM queue WHERE id = ? AND state = 'queued'").run((req.params as { id: string }).id)
