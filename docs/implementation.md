@@ -134,6 +134,7 @@ A repository's own `.lamplighter/config.yaml` can then narrow a check's settings
 | `LAMPLIGHTER_ADMIN_MCP_TOKEN` | (db) | admin MCP bearer, shared with the beaconify sidecar |
 | `LAMPLIGHTER_DOCKER_URL` | `sandbox.docker_url` | docker-socket-proxy URL; set, it also seeds `sandbox.enabled: true` |
 | `LAMPLIGHTER_DATA_DIR`, `_SEED_DIR`, `_PORT`, `_HOST`, `_LOG_LEVEL` | — | runtime (`_SEED_DIR` is where `seed/checks` and `seed/policy` are read from) |
+| `LAMPLIGHTER_GATE_HOSTS` | — | runtime: comma-separated hosts of the access gate (AppShield); set, `/api/v1` answers 403 to any other TCP peer (`/api/v1/ws/:tool` and `/api/v1/mcp/workspace` keep their per-session tokens); unset, no restriction (local dev) |
 
 A forge holds several **credentials** (table `credentials`): one per account Lamplighter speaks as
 there — you, an organisation's token, a bot. A fine-grained GitHub token reaches one resource
@@ -213,7 +214,9 @@ The backend is on `pcs` with:
 - `LAMPLIGHTER_INFERENCE_URL=http://beacon-backend:9300/mcp` (via beacon), which is the same
   shared claude-code the other apps use;
 - `LAMPLIGHTER_PUBLIC_URL=http://lamplighter-backend:8080`, so the agent calls back by service
-  name and never through the SSO gate.
+  name and never through the SSO gate;
+- `LAMPLIGHTER_GATE_HOSTS=lamplighter`, so only the AppShield gate reaches the admin REST API,
+  and not the other containers on `pcs` (the claude-code agent among them).
 
 The beaconify sidecar announces the admin MCP. AppShield 5.1 fronts everything, with platform SSO
 and a generated fallback password. It opens no path: the store's `appshield-wiring` rule forbids
