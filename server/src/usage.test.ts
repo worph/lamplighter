@@ -6,6 +6,7 @@ import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { usageOf } from './inference/claude-code.js'
 import { addCompletion } from './inference/types.js'
+import { sessionsThisHour, tokensThisHour, UNREPORTED_SESSION_TOKENS } from './scheduler/index.js'
 import { recordUsage, summarizeUsage, TOP, usageSummary, type UsageRow } from './usage/index.js'
 
 const row = (o: Partial<UsageRow> & { at: string }): UsageRow => ({
@@ -96,5 +97,34 @@ describe('usageSummary', () => {
     expect(one.totals).toMatchObject({ calls: 1, in: 300 })
     // The chat row is not an agent session: the hourly budget never reads it.
     expect((db.prepare('SELECT agent FROM usage WHERE kind = ?').get('chat') as { agent: number }).agent).toBe(0)
+  })
+})
+
+describe('hourly budget over recorded usage', () => {
+  const freshApp = () => ({ db: openDb(join(mkdtempSync(join(tmpdir(), 'll-budget-')), 'db.sqlite')) }) as unknown as App
+
+  it('counts what recordUsage stores for an agent session toward tokensThisHour and sessionsThisHour', () => {
+    const app = freshApp()
+    expect(tokensThisHour(app)).toBe(0)
+    expect(sessionsThisHour(app)).toBe(0)
+    recordUsage(app.db, { wall_ms: 1, tokens_in: 1000, tokens_out: 10 }, { kind: 'round', roundId: 'r1', agent: true })
+    expect(tokensThisHour(app)).toBe(1010)
+    expect(sessionsThisHour(app)).toBe(1)
+  })
+
+  it('charges a session that reported no counts as UNREPORTED_SESSION_TOKENS', () => {
+    const app = freshApp()
+    recordUsage(app.db, { wall_ms: 1, tokens_in: 1000, tokens_out: 10 }, { kind: 'round', roundId: 'r1', agent: true })
+    recordUsage(app.db, { wall_ms: 1 }, { kind: 'author', roundId: 'r2', agent: true })
+    expect(tokensThisHour(app)).toBe(1010 + UNREPORTED_SESSION_TOKENS)
+    expect(sessionsThisHour(app)).toBe(2)
+  })
+
+  it('leaves chat answers out of the budget', () => {
+    const app = freshApp()
+    recordUsage(app.db, { wall_ms: 1, tokens_in: 500, tokens_out: 5 }, { kind: 'chat', agent: false })
+    recordUsage(app.db, { wall_ms: 1 }, { kind: 'chat', agent: false })
+    expect(tokensThisHour(app)).toBe(0)
+    expect(sessionsThisHour(app)).toBe(0)
   })
 })
