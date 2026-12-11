@@ -157,7 +157,7 @@ export function createTextDriver(opts: TextOptions): Driver {
     async runSession(req: SessionRequest): Promise<SessionResult> {
       const started = Date.now()
       const deadline = started + req.timeoutS * 1000
-      const usage: Usage = { wall_ms: 0, tokens_in: 0, tokens_out: 0 }
+      const usage: Usage = { wall_ms: 0 }
       const messages: Message[] = [
         { role: 'system', content: toolProtocol(req.tools) },
         { role: 'user', content: req.prompt },

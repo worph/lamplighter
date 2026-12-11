@@ -2,6 +2,7 @@ import type { Db } from '../db/index.js'
 import { now } from '../db/index.js'
 import type { App } from '../context.js'
 import type { Usage } from '../inference/types.js'
+import { logEvent } from '../events.js'
 
 /**
  * Token usage: what the model spent, per day, as the backend reported it (Touchstone §25).
@@ -42,8 +43,14 @@ export function recordUsage(db: Db, usage: Usage, tag: { kind: UsageKind; roundI
       usage.models?.length ? JSON.stringify(usage.models) : null,
       usage.wall_ms,
     )
-  } catch {
-    /* best-effort */
+  } catch (err) {
+    // Never fail the call, but say so: agent rows are all the hourly budget reads.
+    const message = `usage of a ${tag.kind} call not recorded: ${(err as Error).message}`
+    try {
+      logEvent(db, { level: 'warn', code: 'USAGE_NOT_RECORDED', message, detail: { kind: tag.kind, round: tag.roundId ?? null, agent: tag.agent } })
+    } catch {
+      console.warn(message)
+    }
   }
 }
 

@@ -154,11 +154,42 @@ export function forgeAlert(app: App, forgeId: string): void {
   }
 }
 
-/** Every credential on the forge re-checked, then its alert. */
-export async function checkForge(app: App, forgeId: string): Promise<void> {
+async function checkForgeOnce(app: App, forgeId: string): Promise<void> {
   // Best effort per credential: checkCredential records forge failures itself; one must not stop the others, and the next AUTH_CHECK_MS tick retries.
   for (const c of listCredentials(app.db, forgeId).filter((x) => x.token)) await checkCredential(app, c.id).catch(() => undefined)
   forgeAlert(app, forgeId)
+}
+
+/** The check running per forge, and whether a request came in while it ran. */
+const forgeChecks = new WeakMap<App, Map<string, { done: Promise<void>; again: boolean }>>()
+
+/**
+ * Every credential on the forge re-checked, then its alert. Coalesced per forge: a request while
+ * a check runs marks one re-run after it rather than starting another, so checks never overlap
+ * (an older one cannot overwrite a newer answer) and a burst of added repos costs two checks.
+ */
+export function checkForge(app: App, forgeId: string): Promise<void> {
+  let running = forgeChecks.get(app)
+  if (!running) forgeChecks.set(app, (running = new Map()))
+  const current = running.get(forgeId)
+  if (current) {
+    current.again = true
+    return current.done
+  }
+  const entry = { done: Promise.resolve(), again: false }
+  const map = running
+  entry.done = (async () => {
+    try {
+      do {
+        entry.again = false
+        await checkForgeOnce(app, forgeId)
+      } while (entry.again)
+    } finally {
+      map.delete(forgeId)
+    }
+  })()
+  map.set(forgeId, entry)
+  return entry.done
 }
 
 /** Every forge, re-checked — on boot and then periodically from the scheduler. */

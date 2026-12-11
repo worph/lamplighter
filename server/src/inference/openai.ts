@@ -71,7 +71,7 @@ export function createOpenAiDriver(opts: OpenAiOptions): Driver {
     async runSession(req: SessionRequest): Promise<SessionResult> {
       const started = Date.now()
       const deadline = started + req.timeoutS * 1000
-      const usage: Usage = { wall_ms: 0, tokens_in: 0, tokens_out: 0 }
+      const usage: Usage = { wall_ms: 0 }
       const tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
       const messages: Message[] = [{ role: 'user', content: req.prompt }]
       let lastText = ''
