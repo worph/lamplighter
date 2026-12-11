@@ -119,6 +119,8 @@ export default function Quality() {
             left out). <b>Overridden</b>: rejected or reverted by a person. <b>Failed</b>: validation, CI, the author gave up, or stale.{' '}
             <b>Followed up</b>: landed fixes one of whose added lines a commit not by Lamplighter changed or removed within {d.follow_up_days} days,
             a sign a person had to finish or correct them. Admission spent {tokens(d.admission_tokens)} tokens on top. Hover a cell for its parts.
+            {d.follow_up_errors > 0 && <> {d.follow_up_errors} landed fixes could not be checked for follow-ups (git failed).</>}
+            {d.follow_up_unchecked > 0 && <> {d.follow_up_unchecked} landed fixes were not checked for follow-ups: the report ran out of time.</>}
           </p>
         )}
       </Card>

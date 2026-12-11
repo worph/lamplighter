@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { App } from '../context.js'
-import { git } from '../forges/gitcli.js'
+import { git, GitError } from '../forges/gitcli.js'
 import { TRAILER_ROUND } from '../forges/refs.js'
 import { IN_FLIGHT, type ProposalState } from '../delivery/index.js'
 import type { RepoRow } from '../repos/registry.js'
@@ -18,6 +20,12 @@ const DAY_MS = 86_400_000
 const FOLLOW_UP_CHECKS = 500
 /** At most this many follow-ups are listed. */
 const FOLLOW_UP_LIST = 50
+/** One report spends at most this long on follow-up checks; landed fixes not reached by then are left unchecked. */
+const FOLLOW_UP_DEADLINE_MS = 60_000
+/** One fix's `git log` gets at most this long (and never more than what is left of the deadline). */
+const FOLLOW_UP_GIT_TIMEOUT_MS = 30_000
+/** What git says when the line's ref is not in the mirror (the line is gone, or was never fetched). */
+const UNKNOWN_REF = /unknown revision|bad revision|ambiguous argument/i
 
 export interface CheckQuality {
   check: string
@@ -90,6 +98,13 @@ export interface QualityReport {
   /** Tokens the per-repo arbiter spent deciding admission (not one check's). */
   admission_tokens: number
   follow_ups: FollowUp[]
+  /**
+   * Landed fixes whose follow-up check failed for a reason other than a missing mirror or line
+   * (a git timeout, an oversized log, a broken mirror): left out of `followed_up.checked`.
+   */
+  follow_up_errors: number
+  /** Landed fixes left out of `followed_up.checked` because the report's follow-up deadline passed. */
+  follow_up_unchecked: number
 }
 
 type ProposalLite = {
@@ -161,10 +176,10 @@ export function changedLines(patch: string, sign: '+' | '-'): Set<string> {
  * added. Matching lines, not files: a release that bumps a version in a README the fix also
  * edited is not a follow-up of the fix; rewriting the sentence it wrote is.
  */
-async function foreignTouches(app: App, repo: RepoRow, files: string[], added: Set<string>, from: string, to: string): Promise<FollowUp['commits']> {
+async function foreignTouches(app: App, repo: RepoRow, files: string[], added: Set<string>, from: string, to: string, timeoutMs: number): Promise<FollowUp['commits']> {
   const out = await git(
     ['log', '--reverse', '-p', '-U0', '--no-color', '--format=%x1e%H%x1f%s%x1f%B%x1f', `--since=${from}`, `--until=${to}`, `refs/remotes/origin/${repo.line}`, '--', ...files],
-    { gitDir: app.mirrors.gitDir(repo), timeoutMs: 30_000 },
+    { gitDir: app.mirrors.gitDir(repo), timeoutMs },
   )
   const touched: FollowUp['commits'] = []
   for (const rec of out.split('\x1e')) {
@@ -264,21 +279,36 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     if (!repos.has(key)) repos.set(key, (app.db.prepare('SELECT * FROM repos WHERE key = ?').get(key) as RepoRow | undefined) ?? null)
     return repos.get(key)!
   }
+  const deadline = Date.now() + FOLLOW_UP_DEADLINE_MS
   let checks = 0
+  let errors = 0
+  let unchecked = 0
   for (const p of ps) {
     if (p.state !== 'landed' || !p.patch || checks >= FOLLOW_UP_CHECKS) continue
     const rp = repoOf(p.repo_key)
     const files = patchFiles(p.patch)
     const added = changedLines(p.patch, '+')
     if (!rp || !files.length) continue
+    const left = deadline - Date.now()
+    if (left <= 0) {
+      unchecked++
+      continue
+    }
     checks++
     const to = new Date(Math.min(at.getTime(), new Date(p.updated_at).getTime() + FOLLOW_UP_DAYS * DAY_MS)).toISOString()
-    let commits: FollowUp['commits']
-    try {
-      // A fix that only removed lines (dead code) has nothing a person could rework: untouched.
-      commits = added.size ? await foreignTouches(app, rp, files, added, p.updated_at, to) : []
-    } catch {
-      continue // no mirror (yet), or the line is gone: unknown, not "untouched"
+    let commits: FollowUp['commits'] = []
+    // A fix that only removed lines (dead code) has nothing a person could rework: untouched.
+    if (added.size) {
+      // No mirror (yet): unknown, not "untouched".
+      if (!existsSync(join(app.mirrors.gitDir(rp), 'HEAD'))) continue
+      try {
+        commits = await foreignTouches(app, rp, files, added, p.updated_at, to, Math.min(FOLLOW_UP_GIT_TIMEOUT_MS, left))
+      } catch (err) {
+        // The line is gone from the mirror: unknown, as expected. Anything else (a timeout, an
+        // oversized log, a broken mirror) is unknown too, but counted so the report says so.
+        if (!(err instanceof GitError && UNKNOWN_REF.test(err.stderr))) errors++
+        continue
+      }
     }
     const r = row(p.check_kind)
     r.followed_up.checked++
@@ -293,5 +323,15 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
   const checksOut = [...rows.values()]
     .filter((r) => r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken)
     .sort((a, b) => b.proposals.total - a.proposals.total || b.findings.raised - a.findings.raised || a.check.localeCompare(b.check))
-  return { days, since, repo, follow_up_days: FOLLOW_UP_DAYS, checks: checksOut, admission_tokens: admission, follow_ups: followUps.reverse() }
+  return {
+    days,
+    since,
+    repo,
+    follow_up_days: FOLLOW_UP_DAYS,
+    checks: checksOut,
+    admission_tokens: admission,
+    follow_ups: followUps.reverse(),
+    follow_up_errors: errors,
+    follow_up_unchecked: unchecked,
+  }
 }

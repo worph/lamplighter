@@ -382,6 +382,8 @@ export interface QualityReport {
   checks: CheckQuality[]
   admission_tokens: number
   follow_ups: { proposal: string; repo: string; check: string; title: string; landed_at: string; commits: { sha: string; subject: string }[] }[]
+  follow_up_errors: number
+  follow_up_unchecked: number
 }
 
 export const api = {

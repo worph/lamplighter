@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -155,6 +155,19 @@ describe('the quality report', () => {
     s.proposal('p1', 'docs', 'landed', { patch: patch('README.md') })
     const r = await qualityReport(s.app)
     expect(r.checks.find((c) => c.check === 'docs')!.followed_up).toEqual({ checked: 0, touched: 0 })
+  })
+
+  it('a landed fix whose git check fails for another reason is counted as an error, not untouched', async () => {
+    const s = await setup()
+    s.proposal('p1', 'docs', 'landed', { patch: patch('README.md') })
+    // A mirror directory that exists but is not a repository: git fails, and not for a missing ref.
+    const dir = s.app.mirrors.gitDir(s.repo())
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'HEAD'), 'garbage')
+    const r = await qualityReport(s.app)
+    expect(r.checks.find((c) => c.check === 'docs')!.followed_up).toEqual({ checked: 0, touched: 0 })
+    expect(r.follow_up_errors).toBe(1)
+    expect(r.follow_up_unchecked).toBe(0)
   })
 
   it('reads why a fix failed and which files a patch touched', () => {
