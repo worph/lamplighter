@@ -13,7 +13,7 @@ import { getProposal } from './delivery/index.js'
 import { Mirrors } from './repos/mirror.js'
 import type { RepoRow } from './repos/registry.js'
 import { enqueueRound, Scheduler } from './scheduler/index.js'
-import { maybePropose, validate } from './sessions/engine.js'
+import { maybePropose, repairSubject, validate } from './sessions/engine.js'
 import { SessionRegistry } from './sessions/session.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-repair-'))
@@ -115,7 +115,19 @@ describe('a rejected fix gets a repair turn', () => {
     const show = (ref: string) => execFileSync('git', ['--git-dir', mirror, 'show', ref], { encoding: 'utf8' })
     expect(show(`${p.head_sha}:README.md`)).toBe('# fx\n\nAccurate now.\n')
     expect(execFileSync('git', ['--git-dir', mirror, 'rev-parse', `${p.head_sha}~1`], { encoding: 'utf8' }).trim()).toBe(head)
+    // It carries the fix's own subject, marked as the review's half of it.
+    const subject = execFileSync('git', ['--git-dir', mirror, 'log', '-1', '--format=%s', p.head_sha!], { encoding: 'utf8' }).trim()
+    expect(subject).toBe('docs: fix (after review)')
     expect(origin).toBeTruthy()
+  })
+
+  it('the repair subject keeps the mark within 72 characters', () => {
+    const long = `Fix ${'x'.repeat(100)}\n\nbody`
+    const s = repairSubject(long)
+    expect(s.length).toBeLessThanOrEqual(72)
+    expect(s).toMatch(/^Fix x+… \(after review\)$/)
+    expect(repairSubject('## Bump zod\n\nwhy')).toBe('Bump zod (after review)')
+    expect(repairSubject(null)).toBe('Address the review of the change')
   })
 
   it('a second rejection fails it: one repair turn, then the usual failure', async () => {

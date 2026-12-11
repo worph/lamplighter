@@ -349,12 +349,31 @@ export function sweepFixes(app: App, at = Date.now()): string[] {
   return started
 }
 
+const SUBJECT_MAX = 72
+const AFTER_REVIEW = ' (after review)'
+
+/** A commit subject from a summary's first line, as the author's commit is titled. */
+function subjectOf(summary: string): string {
+  return (summary.trim().split('\n')[0] ?? '').replace(/^#+\s*/, '').trim()
+}
+
+/**
+ * The repair commit's subject: the fix's own subject marked "(after review)", so on the line it
+ * reads as the second half of that fix, not as an anonymous follow-up.
+ */
+export function repairSubject(proposalSummary: string | null): string {
+  const title = subjectOf(proposalSummary ?? '')
+  if (!title) return 'Address the review of the change'
+  const room = SUBJECT_MAX - AFTER_REVIEW.length
+  return `${title.length > room ? `${title.slice(0, room - 1).trimEnd()}…` : title}${AFTER_REVIEW}`
+}
+
 function commitMessage(def: CheckDef, summary: string, sensitive: boolean, roundId: string, findings: FindingRow[]): string {
   const trailers = `${TRAILER_ROUND}: ${roundId}\n${TRAILER_CHECK}: ${def.kind}`
   // A sensitive fix says nothing about what it fixes (invariant 5).
   if (sensitive) return `chore: maintenance\n\n${trailers}\n`
   const lines = summary.trim().split('\n')
-  const title = (lines[0] ?? 'Maintenance').replace(/^#+\s*/, '').slice(0, 72)
+  const title = (subjectOf(summary) || 'Maintenance').slice(0, SUBJECT_MAX)
   const body = lines.slice(1).join('\n').trim()
   return `${title}\n\n${body ? `${body}\n\n` : ''}Addresses: ${findings.map((f) => f.id).join(', ')}\n\n${trailers}\n`
 }
@@ -578,7 +597,7 @@ async function repairProposal(app: App, p: ProposalRow, objections: string): Pro
     await git(['commit', '-q', '-F', '-'], {
       cwd: worktree,
       config: { 'user.name': id.name, 'user.email': id.email, 'commit.gpgsign': 'false' },
-      input: commitMessage(def, `Address the review of the change\n\n${said}`, def.sensitive === 'always', roundId, findings),
+      input: commitMessage(def, `${repairSubject(p.summary)}\n\n${said}`, def.sensitive === 'always', roundId, findings),
     })
     const head = (await git(['rev-parse', 'HEAD'], { cwd: worktree })).trim()
     await git(['update-ref', `refs/heads/${p.branch}`, head], { gitDir: app.mirrors.gitDir(repo) })
