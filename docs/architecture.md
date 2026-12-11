@@ -569,7 +569,8 @@ cadence, sets the pace:
   waits while the last hour's tokens reach the budget. Tokens rather than sessions, because
   sessions differ by an order of magnitude (a short review against a fix with a repair turn),
   and tokens are what the backend's quota and cost follow. A session whose driver reports no
-  counts is charged a fixed 250,000. The check is made when a job starts, and a started job
+  counts is charged a fixed 250,000 (an `openai` or `text` session whose backend sends no `usage`
+  is recorded as zero and charged nothing). The check is made when a job starts, and a started job
   runs to its end (author, validation, repairs), so an hour can overshoot by one job. Hourly
   rather than daily, so a backlog drains steadily instead of in one burst that hits the
   backend's own rate limit. The default is about twice the busiest hour measured on a small
@@ -907,7 +908,8 @@ of the **Quality** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP a
   `text` from each completion's `usage` (`prompt_tokens_details.cached_tokens` for cache reads).
   Probes are not recorded.
 - **A call with no counts is a call, never zero tokens**: it is counted apart (`unreported`) and
-  left out of the totals, since a zero would draw as a cheap day.
+  left out of the totals, since a zero would draw as a cheap day. Agent sessions on `openai` and
+  `text` are the exception: a backend that sends no `usage` on any completion is recorded as zero.
 - `usage/` buckets the window by UTC day, empty days included, split by kind, with totals, the
   ten costliest repos and checks, and `since` (the first row with counts). The page draws tokens
   in and tokens out as **two** stacked charts, never one with two axes (a day reads ~10⁶ in and
