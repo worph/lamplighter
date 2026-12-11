@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { anchorPath, fingerprint, reconcile, dismiss, getFinding } from './findings/index.js'
 import { asOwnBranch, isOwnBranch, ownBranch } from './forges/refs.js'
 import { checkRel } from './sessions/workspace.js'
@@ -419,7 +419,8 @@ describe('forge credentials and write access', () => {
       const m = /^\/repos\/([^/]+\/[^/]+)(\/git\/blobs)?$/.exec(path)
       const grant = m ? me.repos[m[1]!] : undefined
       if (!grant) return json(404, { message: 'Not Found' })
-      if (!m![2]) return json(200, { permissions: { push: grant[0] } })
+      const [owner, name] = m![1]!.split('/')
+      if (!m![2]) return json(200, { permissions: { push: grant[0] }, owner: { login: owner }, name, default_branch: 'main', private: false, clone_url: `https://github.com/${m![1]}.git` })
       return grant[1] ? json(422, { message: 'Invalid request' }) : json(403, { message: 'Resource not accessible by personal access token' })
     }) as typeof fetch
   const openAlerts = (db: ReturnType<typeof setup>['db']) => (db.prepare("SELECT COUNT(*) AS n FROM activity WHERE kind = 'alert' AND state = 'open'").get() as { n: number }).n
@@ -470,6 +471,25 @@ describe('forge credentials and write access', () => {
     }
     // Tokens never leave the server: the view the Settings page gets has no token in it.
     expect(JSON.stringify(forgeView(db, forgeRow(db, 'github')))).not.toMatch(/pat_/)
+  })
+
+  it('checks write access to a repo added from the admin MCP or the chat at once', async () => {
+    const { addCredential } = await import('./forges/auth.js')
+    const { setCredentialToken, writeAccess } = await import('./repos/access.js')
+    const { adminTool } = await import('./tools/admin.js')
+    const { db, app, repoRow } = setup()
+    const bot = addCredential(app, 'github', { label: 'Bot' })
+    const real = globalThis.fetch
+    try {
+      globalThis.fetch = fakeGitHub({ pat_x: { login: 'bot', id: 42, repos: { 'o/r': [true, true], 'o/new': [true, true] } } })
+      await setCredentialToken(app, bot.id, 'pat_x', 'test')
+      const withPoll = { ...app, pollNow: async () => undefined } as typeof app
+      await adminTool('add_repo')!.run(withPoll, { forge_id: 'github', owner: 'o', name: 'new', line: 'main', visibility: 'public' } as never, 'mcp')
+      // Not left "not checked yet" until the next periodic check: fixing may start right away.
+      await vi.waitFor(() => expect(writeAccess(app, repoRow('github~o/new')).ok).toBe(true))
+    } finally {
+      globalThis.fetch = real
+    }
   })
 
   it('gives each repo the credential that may push there, unless one is pinned', async () => {

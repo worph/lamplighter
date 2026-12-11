@@ -10,7 +10,7 @@ import { listItems } from '../activity/index.js'
 import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy } from '../repos/registry.js'
 import { enqueueRound } from '../scheduler/index.js'
 import { maybePropose } from '../sessions/engine.js'
-import { writeAccess } from '../repos/access.js'
+import { checkForge, writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { qualityReport } from '../quality/index.js'
 
@@ -247,6 +247,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
       const r = await addRepo(app.db, input)
       logEvent(app.db, { code: 'REPO_ADDED', repo: r.key, message: `added by ${caller}` })
       void app.pollNow(r.key)
+      void checkForge(app, r.forge_id).catch(() => undefined) // a new repo is a new "may it push here?" for every credential
       return { key: r.key, line: r.line, visibility: r.visibility }
     },
   }),
