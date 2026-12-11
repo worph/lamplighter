@@ -11,7 +11,7 @@ import type { RepoRow } from '../repos/registry.js'
  * mirror for the follow-ups; nothing is stored.
  */
 
-/** A landed fix counts as followed up when a commit that is not Lamplighter's touches its files within this. */
+/** A landed fix counts as followed up when a commit that is not Lamplighter's changes or removes a line the fix added within this. */
 export const FOLLOW_UP_DAYS = 7
 const DAY_MS = 86_400_000
 /** At most this many landed fixes are checked against git per report. */
@@ -65,7 +65,7 @@ export interface CheckQuality {
   first_pass: number
   /** Proposals that had a repair turn, and how many of those landed. */
   repaired: { total: number; landed: number }
-  /** Landed fixes whose files a commit not by Lamplighter touched within FOLLOW_UP_DAYS. */
+  /** Landed fixes with a line that a commit not by Lamplighter changed or removed within FOLLOW_UP_DAYS. */
   followed_up: { checked: number; touched: number }
   /** Model tokens (in + out) spent in the window. */
   tokens: { review: number; fix: number; per_landed: number | null }
@@ -77,7 +77,7 @@ export interface FollowUp {
   check: string
   title: string
   landed_at: string
-  /** Commits not by Lamplighter that touched the fix's files, oldest first. */
+  /** Commits not by Lamplighter that changed or removed a line the fix added, oldest first. */
   commits: { sha: string; subject: string }[]
 }
 
@@ -257,7 +257,7 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     else row(u.check_kind).tokens.fix += n
   }
 
-  // ── follow-ups: did a person touch a landed fix's files soon after? ──
+  // ── follow-ups: did a person change or remove a line a landed fix added soon after? ──
   const followUps: FollowUp[] = []
   const repos = new Map<string, RepoRow | null>()
   const repoOf = (key: string) => {

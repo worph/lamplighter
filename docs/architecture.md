@@ -866,7 +866,7 @@ for the configure tools, and a read-only mode are not built. See [implementation
 
 ### 11.4 Quality
 
-How good each check's work is, over a window (7 to 365 days, default 30), for one repo or the
+How good each check's work is, over a window (1 to 365 days, default 30; the page offers 7, 30, 90 and 365), for one repo or the
 fleet: the **Quality** page, `GET /api/v1/quality?days=&repo=`, and `get_quality` (MCP and chat).
 It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is stored. Per check:
 
