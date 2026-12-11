@@ -150,6 +150,35 @@ describe('the quality report', () => {
     expect(r.follow_ups).toEqual([])
   })
 
+  it('only a commit between the fix landing and 7 days later is a follow-up', async () => {
+    const s = await setup()
+    // A person's commit, dated (msAgo < 0 is in the future), on the line in date order.
+    const commitAt = (msAgo: number, file: string, msg: string) => {
+      writeFileSync(join(s.origin, file), `a person rewrote it\nversion 1\n`)
+      const when = iso(msAgo)
+      execFileSync('git', ['-c', 'user.name=P', '-c', 'user.email=p@x', 'commit', '-qam', msg], { cwd: s.origin, env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } })
+    }
+    // before: b.ts's fixed line is rewritten 30 min before its fix lands.
+    s.proposal('p1', 'before', 'landed', { patch: patch('b.ts'), createdAgo: 2 * HOUR, updatedAgo: HOUR })
+    // inside: README.md's fixed line is rewritten 6 days after its fix lands.
+    s.proposal('p2', 'inside', 'landed', { patch: patch('README.md'), updatedAgo: 2 * HOUR })
+    // after: a.ts's fixed line is rewritten 8 days after its fix lands.
+    s.proposal('p3', 'after', 'landed', { patch: patch('a.ts'), updatedAgo: 2 * HOUR })
+    commitAt(HOUR + HOUR / 2, 'b.ts', 'early edit')
+    commitAt(-6 * DAY, 'README.md', 'rework within the week')
+    commitAt(-8 * DAY, 'a.ts', 'rework weeks later')
+    await s.app.mirrors.fetch(s.repo())
+
+    const r = await qualityReport(s.app, { days: 30, at: new Date(Date.now() + 10 * DAY) })
+    const followed = (check: string) => r.checks.find((c) => c.check === check)!.followed_up
+    expect(followed('before')).toEqual({ checked: 1, touched: 0 })
+    expect(followed('inside')).toEqual({ checked: 1, touched: 1 })
+    expect(followed('after')).toEqual({ checked: 1, touched: 0 })
+    expect(r.follow_ups).toEqual([
+      expect.objectContaining({ proposal: 'p2', commits: [expect.objectContaining({ subject: 'rework within the week' })] }),
+    ])
+  })
+
   it('a landed fix with no mirror is unknown, not untouched', async () => {
     const s = await setup()
     s.proposal('p1', 'docs', 'landed', { patch: patch('README.md') })
