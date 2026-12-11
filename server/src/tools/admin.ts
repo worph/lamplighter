@@ -12,6 +12,7 @@ import { enqueueRound } from '../scheduler/index.js'
 import { maybePropose } from '../sessions/engine.js'
 import { writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
+import { qualityReport } from '../quality/index.js'
 
 /**
  * One registry behind the admin MCP and the chat (Newsdesk/Aube's shape). Tools marked `chat`
@@ -144,6 +145,15 @@ export const ADMIN_TOOLS: AdminTool[] = [
     schema: z.object({}),
     async run(app) {
       return app.schedule()
+    },
+  }),
+  tool({
+    name: 'get_quality', title: 'Quality', scope: 'both', readOnly: true,
+    description:
+      'How good each check’s work has been over the last `days` (default 30), for one repo or the fleet: what its findings became (and how many a person dismissed), what its fixes became (landed, first pass, repaired, rejected, reverted, failed and why), how many landed fixes a person reworked (changed a line the fix added) within 7 days, and model tokens per landed fix.',
+    schema: z.object({ repo: z.string().optional(), days: z.number().int().min(1).max(365).optional() }),
+    async run(app, { repo, days }) {
+      return qualityReport(app, { repo: repo ? getRepo(app.db, repo).key : undefined, days })
     },
   }),
   tool({

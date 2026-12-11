@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -851,7 +851,7 @@ deleted by delivery itself (§9).
 
 | Tool | Kind |
 |---|---|
-| `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `list_checks` | read |
+| `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `get_quality(repo?, days?)`, `list_checks` | read |
 | `request_round(repo, check, scope?)`, `request_fix(repo, check)` | request: queued, never run inline |
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
@@ -863,6 +863,35 @@ those are the chat-only tools of §11.2.
 
 **v1:** `get_budget`, `get_policy`, `get_check`, `discover_repos`, `set_repo_group`, restore points
 for the configure tools, and a read-only mode are not built. See [implementation.md §7](implementation.md#7-next).
+
+### 11.4 Quality
+
+How good each check's work is, over a window (7 to 365 days, default 30), for one repo or the
+fleet: the **Quality** page, `GET /api/v1/quality?days=&repo=`, and `get_quality` (MCP and chat).
+It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is stored. Per check:
+
+- **Findings** raised in the window, by the state they are in now, and how many a **person
+  dismissed** (the check raised what is not worth fixing) or **took** after admission set them
+  aside (admission too cautious). An MCP judgement counts as a person's here.
+- **Fixes** started in the window, by outcome: landed, in flight, **rejected** or **reverted** by
+  a person, stale, and failed, split by why: **infra** (inference, sandbox or a restart: a blocked
+  session, `interrupted by a restart`, `validation could not run`), **validation** (still objected
+  after the repair turns), **CI**, or the **author** made no change. "Landed" is over the fixes that
+  reached a verdict on the fix itself: infra failures and work in flight are left out.
+- **First pass** (landed without a repair turn) and **repaired** (had a repair turn, and landed).
+- **Followed up**: a landed fix one of whose added lines a commit *not* by Lamplighter (no
+  `Lamplighter-Round:` trailer) changed or removed on the line within 7 days of landing, from one
+  `git log -p` per fix on the mirror (at most 500 per report). Lines, not files: a release that
+  bumps a version in a README the fix also edited does not count; rewriting the sentence the fix
+  wrote does. It is a proxy for a person finishing or correcting the fix. A fix that only removed
+  lines has nothing to rework; one whose mirror is missing is not counted either way. The page
+  lists each followed-up fix with those commits, a sensitive one under its neutral title.
+- **Tokens** (in + out) spent on review rounds and on fixes (author, repair and validation
+  sessions), and fix tokens per landed fix. The arbiter's tokens are reported apart, since they
+  belong to no single check.
+
+This is what the operator tunes check prompts and policy against, and the evidence for moving a
+check's settings (armed, auto-submit, delivery) up or down.
 
 ---
 

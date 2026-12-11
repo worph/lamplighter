@@ -1,0 +1,297 @@
+import type { App } from '../context.js'
+import { git } from '../forges/gitcli.js'
+import { TRAILER_ROUND } from '../forges/refs.js'
+import { IN_FLIGHT, type ProposalState } from '../delivery/index.js'
+import type { RepoRow } from '../repos/registry.js'
+
+/**
+ * How good the work of each check is (architecture §11.4): what its findings became, what its
+ * fixes became, what a person did to them afterwards, and what it cost. Everything is derived
+ * from rows Lamplighter keeps anyway, plus one `git log` per landed fix on the repository's
+ * mirror for the follow-ups; nothing is stored.
+ */
+
+/** A landed fix counts as followed up when a commit that is not Lamplighter's touches its files within this. */
+export const FOLLOW_UP_DAYS = 7
+const DAY_MS = 86_400_000
+/** At most this many landed fixes are checked against git per report. */
+const FOLLOW_UP_CHECKS = 500
+/** At most this many follow-ups are listed. */
+const FOLLOW_UP_LIST = 50
+
+export interface CheckQuality {
+  check: string
+  /** Findings raised in the window, by the state they are in now. */
+  findings: {
+    raised: number
+    open: number
+    admitted: number
+    not_now: number
+    proposed: number
+    fixed: number
+    gone: number
+    dismissed: number
+  }
+  /** Judgements a person (or an MCP caller) made in the window. */
+  person: {
+    /** Findings dismissed: a check raising what is not worth fixing. */
+    dismissed: number
+    /** Findings taken after admission put them aside: admission too cautious. */
+    taken: number
+  }
+  /** Proposals started in the window, by what became of them. */
+  proposals: {
+    total: number
+    landed: number
+    in_flight: number
+    /** Refused by a person (or a PR closed without merge). */
+    rejected: number
+    /** Landed, then reverted by a person. */
+    reverted: number
+    /** The line moved under it and it could not be replayed. */
+    stale: number
+    failed: {
+      /** Inference or sandbox trouble, or a restart: says nothing about the fix. */
+      infra: number
+      /** Validation still objected after the repair turns. */
+      validation: number
+      /** The repository's CI failed on it. */
+      ci: number
+      /** The author made no change or said it could not. */
+      author: number
+    }
+  }
+  /** Landed without a repair turn. */
+  first_pass: number
+  /** Proposals that had a repair turn, and how many of those landed. */
+  repaired: { total: number; landed: number }
+  /** Landed fixes whose files a commit not by Lamplighter touched within FOLLOW_UP_DAYS. */
+  followed_up: { checked: number; touched: number }
+  /** Model tokens (in + out) spent in the window. */
+  tokens: { review: number; fix: number; per_landed: number | null }
+}
+
+export interface FollowUp {
+  proposal: string
+  repo: string
+  check: string
+  title: string
+  landed_at: string
+  /** Commits not by Lamplighter that touched the fix's files, oldest first. */
+  commits: { sha: string; subject: string }[]
+}
+
+export interface QualityReport {
+  days: number
+  since: string
+  repo: string | null
+  follow_up_days: number
+  checks: CheckQuality[]
+  /** Tokens the per-repo arbiter spent deciding admission (not one check's). */
+  admission_tokens: number
+  follow_ups: FollowUp[]
+}
+
+type ProposalLite = {
+  id: string
+  repo_key: string
+  check_kind: string
+  state: ProposalState
+  error: string | null
+  repairs: number
+  sensitive: number
+  summary: string | null
+  patch: string | null
+  updated_at: string
+}
+
+function empty(check: string): CheckQuality {
+  return {
+    check,
+    findings: { raised: 0, open: 0, admitted: 0, not_now: 0, proposed: 0, fixed: 0, gone: 0, dismissed: 0 },
+    person: { dismissed: 0, taken: 0 },
+    proposals: { total: 0, landed: 0, in_flight: 0, rejected: 0, reverted: 0, stale: 0, failed: { infra: 0, validation: 0, ci: 0, author: 0 } },
+    first_pass: 0,
+    repaired: { total: 0, landed: 0 },
+    followed_up: { checked: 0, touched: 0 },
+    tokens: { review: 0, fix: 0, per_landed: null },
+  }
+}
+
+/** Why a failed proposal failed, from its error and whether one of its sessions was blocked. */
+export function failureKind(p: Pick<ProposalLite, 'error'>, blocked: boolean): keyof CheckQuality['proposals']['failed'] {
+  const e = p.error ?? ''
+  if (blocked || e === 'interrupted by a restart' || e.startsWith('validation could not run')) return 'infra'
+  if (e.startsWith('CI failed')) return 'ci'
+  if (e.startsWith('validation:')) return 'validation'
+  return 'author'
+}
+
+/** The files a unified diff changes (both sides of a rename). */
+export function patchFiles(patch: string): string[] {
+  const files = new Set<string>()
+  for (const m of patch.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
+    files.add(m[1]!)
+    files.add(m[2]!)
+  }
+  return [...files]
+}
+
+function title(p: ProposalLite): string {
+  if (p.sensitive) return `${p.check_kind}: maintenance`
+  return (p.summary ?? '').split('\n')[0]!.replace(/^#+\s*/, '').slice(0, 100) || `${p.check_kind} fix`
+}
+
+/** A line worth tracking: one with a letter or digit, so `}` or a blank line matches nothing. */
+const meaningful = (l: string) => l.length >= 3 && /[A-Za-z0-9]/.test(l)
+
+/** The lines a unified diff adds (`+`), or removes (`-`), trimmed and meaningful. */
+export function changedLines(patch: string, sign: '+' | '-'): Set<string> {
+  const out = new Set<string>()
+  for (const raw of patch.split('\n')) {
+    if (!raw.startsWith(sign) || raw.startsWith(sign.repeat(3))) continue
+    const l = raw.slice(1).trim()
+    if (meaningful(l)) out.add(l)
+  }
+  return out
+}
+
+/**
+ * Commits not by Lamplighter on the line, in (from, to], that changed or removed a line the fix
+ * added. Matching lines, not files: a release that bumps a version in a README the fix also
+ * edited is not a follow-up of the fix; rewriting the sentence it wrote is.
+ */
+async function foreignTouches(app: App, repo: RepoRow, files: string[], added: Set<string>, from: string, to: string): Promise<FollowUp['commits']> {
+  const out = await git(
+    ['log', '--reverse', '-p', '-U0', '--no-color', '--format=%x1e%H%x1f%s%x1f%B%x1f', `--since=${from}`, `--until=${to}`, `refs/remotes/origin/${repo.line}`, '--', ...files],
+    { gitDir: app.mirrors.gitDir(repo), timeoutMs: 30_000 },
+  )
+  const touched: FollowUp['commits'] = []
+  for (const rec of out.split('\x1e')) {
+    const [sha, subject, body, diff] = rec.split('\x1f') as [string, string?, string?, string?]
+    if (!sha?.trim() || body === undefined || body.includes(`${TRAILER_ROUND}:`)) continue
+    const removed = changedLines(diff ?? '', '-')
+    for (const l of removed) {
+      if (added.has(l)) {
+        touched.push({ sha: sha.trim(), subject: subject ?? '' })
+        break
+      }
+    }
+  }
+  return touched
+}
+
+export async function qualityReport(app: App, opts: { days?: number; repo?: string; at?: Date } = {}): Promise<QualityReport> {
+  const days = Math.max(1, Math.min(365, Math.floor(opts.days ?? 30)))
+  const at = opts.at ?? new Date()
+  const since = new Date(at.getTime() - days * DAY_MS).toISOString()
+  const repo = opts.repo ?? null
+  const byRepo = (col: string) => (repo ? ` AND ${col} = ?` : '')
+  const args = (...a: unknown[]) => (repo ? [...a, repo] : a)
+  const rows = new Map<string, CheckQuality>()
+  const row = (check: string) => {
+    let r = rows.get(check)
+    if (!r) rows.set(check, (r = empty(check)))
+    return r
+  }
+  for (const c of app.checks.list()) row(c.kind)
+
+  // ── findings raised in the window, by the state they are in now ──
+  const fs = app.db
+    .prepare(`SELECT check_kind, state, COUNT(*) AS n FROM findings WHERE created_at >= ?${byRepo('repo_key')} GROUP BY check_kind, state`)
+    .all(...args(since)) as { check_kind: string; state: string; n: number }[]
+  for (const f of fs) {
+    const r = row(f.check_kind).findings
+    r.raised += f.n
+    if (f.state === 'deferred' || f.state === 'declined') r.not_now += f.n
+    else if (f.state in r) r[f.state as keyof typeof r] += f.n
+  }
+
+  // ── what a person decided ──
+  const ds = app.db
+    .prepare(
+      `SELECT f.check_kind, d.decision, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
+        WHERE d.by IN ('user','mcp') AND d.decision IN ('dismiss','take') AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind, d.decision`,
+    )
+    .all(...args(since)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
+  for (const d of ds) row(d.check_kind).person[d.decision === 'dismiss' ? 'dismissed' : 'taken'] += d.n
+
+  // ── proposals started in the window ──
+  const ps = app.db
+    .prepare(
+      `SELECT id, repo_key, check_kind, state, error, repairs, sensitive, summary, patch, updated_at FROM proposals
+        WHERE created_at >= ?${byRepo('repo_key')} ORDER BY created_at`,
+    )
+    .all(...args(since)) as ProposalLite[]
+  const blocked = new Set(
+    (app.db.prepare("SELECT DISTINCT proposal_id AS id FROM rounds WHERE status = 'blocked' AND proposal_id IS NOT NULL").all() as { id: string }[]).map((x) => x.id),
+  )
+  const inFlight = new Set<string>(IN_FLIGHT)
+  for (const p of ps) {
+    const r = row(p.check_kind)
+    r.proposals.total++
+    if (p.repairs > 0) r.repaired.total++
+    if (p.state === 'landed') {
+      r.proposals.landed++
+      if (p.repairs === 0) r.first_pass++
+      else r.repaired.landed++
+    } else if (p.state === 'reverted') r.proposals.reverted++
+    else if (p.state === 'rejected') r.proposals.rejected++
+    else if (p.state === 'stale') r.proposals.stale++
+    else if (p.state === 'failed') r.proposals.failed[failureKind(p, blocked.has(p.id))]++
+    else if (inFlight.has(p.state)) r.proposals.in_flight++
+  }
+
+  // ── tokens spent in the window ──
+  const us = app.db
+    .prepare(
+      `SELECT r.check_kind, r.kind, SUM(COALESCE(u.tokens_in, 0) + COALESCE(u.tokens_out, 0)) AS n FROM usage u JOIN rounds r ON r.id = u.round_id
+        WHERE u.at >= ?${byRepo('r.repo_key')} GROUP BY r.check_kind, r.kind`,
+    )
+    .all(...args(since)) as { check_kind: string; kind: string; n: number | null }[]
+  let admission = 0
+  for (const u of us) {
+    const n = u.n ?? 0
+    if (u.kind === 'arbitrate') admission += n
+    else if (u.kind === 'round') row(u.check_kind).tokens.review += n
+    else row(u.check_kind).tokens.fix += n
+  }
+
+  // ── follow-ups: did a person touch a landed fix's files soon after? ──
+  const followUps: FollowUp[] = []
+  const repos = new Map<string, RepoRow | null>()
+  const repoOf = (key: string) => {
+    if (!repos.has(key)) repos.set(key, (app.db.prepare('SELECT * FROM repos WHERE key = ?').get(key) as RepoRow | undefined) ?? null)
+    return repos.get(key)!
+  }
+  let checks = 0
+  for (const p of ps) {
+    if (p.state !== 'landed' || !p.patch || checks >= FOLLOW_UP_CHECKS) continue
+    const rp = repoOf(p.repo_key)
+    const files = patchFiles(p.patch)
+    const added = changedLines(p.patch, '+')
+    if (!rp || !files.length) continue
+    checks++
+    const to = new Date(Math.min(at.getTime(), new Date(p.updated_at).getTime() + FOLLOW_UP_DAYS * DAY_MS)).toISOString()
+    let commits: FollowUp['commits']
+    try {
+      // A fix that only removed lines (dead code) has nothing a person could rework: untouched.
+      commits = added.size ? await foreignTouches(app, rp, files, added, p.updated_at, to) : []
+    } catch {
+      continue // no mirror (yet), or the line is gone: unknown, not "untouched"
+    }
+    const r = row(p.check_kind)
+    r.followed_up.checked++
+    if (!commits.length) continue
+    r.followed_up.touched++
+    if (followUps.length < FOLLOW_UP_LIST) {
+      followUps.push({ proposal: p.id, repo: p.repo_key, check: p.check_kind, title: title(p), landed_at: p.updated_at, commits })
+    }
+  }
+
+  for (const r of rows.values()) r.tokens.per_landed = r.proposals.landed ? Math.round(r.tokens.fix / r.proposals.landed) : null
+  const checksOut = [...rows.values()]
+    .filter((r) => r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken)
+    .sort((a, b) => b.proposals.total - a.proposals.total || b.findings.raised - a.findings.raised || a.check.localeCompare(b.check))
+  return { days, since, repo, follow_up_days: FOLLOW_UP_DAYS, checks: checksOut, admission_tokens: admission, follow_ups: followUps.reverse() }
+}

@@ -360,6 +360,30 @@ export interface ChatMessage {
   at: string
 }
 
+export interface CheckQuality {
+  check: string
+  findings: { raised: number; open: number; admitted: number; not_now: number; proposed: number; fixed: number; gone: number; dismissed: number }
+  person: { dismissed: number; taken: number }
+  proposals: {
+    total: number; landed: number; in_flight: number; rejected: number; reverted: number; stale: number
+    failed: { infra: number; validation: number; ci: number; author: number }
+  }
+  first_pass: number
+  repaired: { total: number; landed: number }
+  followed_up: { checked: number; touched: number }
+  tokens: { review: number; fix: number; per_landed: number | null }
+}
+
+export interface QualityReport {
+  days: number
+  since: string
+  repo: string | null
+  follow_up_days: number
+  checks: CheckQuality[]
+  admission_tokens: number
+  follow_ups: { proposal: string; repo: string; check: string; title: string; landed_at: string; commits: { sha: string; subject: string }[] }[]
+}
+
 export const api = {
   overview: () => request<{ repos: number; open_findings: number; not_now: number; inbox: number; schedule: Schedule; inference: { driver: string; url: string }; check_errors: string[] }>('/api/v1/overview'),
   repos: () => request<RepoSummary[]>('/api/v1/repos'),
@@ -412,6 +436,7 @@ export const api = {
   addGroup: (b: { id: string; name: string }) => request('/api/v1/groups', { method: 'POST', json: b }),
   patchGroup: (id: string, b: { policy?: string; name?: string; credential_id?: string | null }) => request(`/api/v1/groups/${id}`, { method: 'PATCH', json: b }),
   schedule: () => request<Schedule>('/api/v1/schedule'),
+  quality: (days: number, repo?: string) => request<QualityReport>(`/api/v1/quality?days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ''}`),
   cancelJob: (id: string) => request(`/api/v1/queue/${id}`, { method: 'DELETE' }),
   chat: () => request<{ messages: ChatMessage[] }>('/api/v1/chat'),
   sendChat: (message: string) => request<{ messages: ChatMessage[] }>('/api/v1/chat', { method: 'POST', json: { message } }),

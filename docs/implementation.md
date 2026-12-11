@@ -49,11 +49,12 @@ server/src/
   delivery/           afterReady, deliver, merge, reject, revert, PR polling
   scheduler/          queue, tiers, poll, rotation, budget, slots, view
   activity/           inbox items, overrides
+  quality/            the per-check quality report (architecture §11.4): outcomes, a person's judgements, follow-ups on the mirror, tokens
   hooks/              GitHub/Gitea push webhooks (HMAC) → repo due now
   chat/               administrator chat loop + prompt.md
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool
   api/                REST for the SPA
-web/src/pages/        Chat, Repos, Repo, Round, Proposal, Activity, Settings
+web/src/pages/        Chat, Repos, Repo, Check, Round, Proposal, Activity, Quality, Settings
 seed/checks/          the fourteen checks;  seed/policy/default.md
 deploy/Dockerfile     backend image (Debian slim + git, curl, openssh-client)
 deploy/dev/           docker-compose.yml (lamplighter, +gitea, +mcp profiles), seed-fixtures.sh

@@ -8,6 +8,7 @@ import Activity from './pages/Activity'
 import Settings from './pages/Settings'
 import Round from './pages/Round'
 import Proposal from './pages/Proposal'
+import Quality from './pages/Quality'
 
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="/rounds/:id" element={<Round />} />
         <Route path="/proposals/:id" element={<Proposal />} />
         <Route path="/activity" element={<Activity />} />
+        <Route path="/quality" element={<Quality />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
