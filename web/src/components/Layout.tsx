@@ -9,6 +9,7 @@ const NAV = [
   { to: '/activity', label: 'Activity', icon: '📥' },
   { to: '/quality', label: 'Quality', icon: '📊' },
   { to: '/settings', label: 'Settings', icon: '⚙️' },
+  { to: '/info', label: 'How it works', icon: '📖' },
 ]
 
 export default function Layout({ children }: { children: ReactNode }) {
