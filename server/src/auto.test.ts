@@ -33,6 +33,11 @@ describe('delivery auto: how a validated fix lands (§9.2)', () => {
     expect(s).toEqual({ files: 1, lines: 4, truncated: false })
   })
 
+  it('counts changed lines whose content starts with "-- " or "++ " inside a hunk', () => {
+    const patch = 'diff --git a/m.sql b/m.sql\n--- a/m.sql\n+++ b/m.sql\n@@ -1,3 +1,2 @@\n--- a comment\n-x\n+++ y\n keep\n'
+    expect(diffStats(patch)).toEqual({ files: 1, lines: 3, truncated: false })
+  })
+
   it('follows the validator: push, review (a PR, a branch on bare git), report', () => {
     expect(judgeLanding({ landing: 'push', why: 'a plain typo fix' }, small, 'github').delivery).toBe('push')
     expect(judgeLanding({ landing: 'review', why: 'changes the public API' }, small, 'gitea').delivery).toBe('pr')

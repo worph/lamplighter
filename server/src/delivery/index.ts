@@ -50,12 +50,17 @@ export function diffStats(patch: string, truncated = false): DiffStats {
   let files = 0
   let lines = 0
   let lock = false
+  // `---`/`+++` are file headers only before a file's first `@@`; inside a hunk they are changed
+  // lines whose content starts with `-- ` or `++ ` (SQL comments, signature separators).
+  let inHunk = false
   for (const l of patch.split('\n')) {
     if (l.startsWith('diff --git ')) {
       const path = / b\/(.+)$/.exec(l)?.[1] ?? ''
       lock = LOCKFILE.test(path)
       if (!lock) files++
-    } else if (!lock && (l.startsWith('+') || l.startsWith('-')) && !l.startsWith('+++ ') && !l.startsWith('--- ')) lines++
+      inHunk = false
+    } else if (l.startsWith('@@')) inHunk = true
+    else if (inHunk && !lock && (l.startsWith('+') || l.startsWith('-'))) lines++
   }
   return { files, lines, truncated }
 }
