@@ -243,7 +243,23 @@ export interface QueueRow {
   waiting?: string
 }
 
+/** One thing being worked on now (scheduler `WorkItem`). */
+export interface WorkItem {
+  id: string
+  round_id: string | null
+  kind: 'round' | 'author' | 'confirm' | 'arbitrate' | 'fetch'
+  repo_key: string
+  check_kind: string
+  proposal_id: string | null
+  started_at: string
+  phase: string
+  calls?: number
+  last_tool?: string
+  last_call_at?: string
+}
+
 export interface Schedule {
+  working: WorkItem[]
   running: QueueRow[]
   queued: QueueRow[]
   budget: { tokens_this_hour: number; tokens_per_hour: number; sessions_this_hour: number; slots: number }

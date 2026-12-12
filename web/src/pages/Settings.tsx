@@ -485,7 +485,7 @@ function Schedule({ s }: { s: SettingsView }) {
         {num('repair_turns', 'Repair turns', 'after a rejected validation')}
         {num('tick_s', 'Tick (s)')}
       </div>
-      <div className="mt-4">
+      <div className="mt-4 scroll-mt-4" id="queue">
         <h3 className="text-xs font-semibold text-stone-500 mb-1">Queue — {sch.running.length} running, {sch.queued.length} queued · tokens this hour {tokens(sch.budget.tokens_this_hour)}/{tokens(sch.budget.tokens_per_hour)} ({sch.budget.sessions_this_hour} sessions)</h3>
         <ul className="text-xs space-y-1">
           {[...sch.running, ...sch.queued].map((j) => (

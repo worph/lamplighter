@@ -267,5 +267,7 @@ export async function execTool(s: Session, name: string, raw: unknown): Promise<
   const parsed = tool.schema.safeParse(raw ?? {})
   if (!parsed.success) throw new ToolInputError(`bad arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
   s.calls++
+  s.lastTool = name
+  s.lastCallAt = Date.now()
   return (tool.run as (s: Session, i: unknown) => Promise<string>)(s, parsed.data)
 }

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { ago, api } from '../api'
 import { Badge, Button, Card, ErrorNote, LampDot } from '../components/ui'
+import { WorkingBanner } from '../components/Working'
 import { FindingsCard, NeedsYouCard, ProposalsCard, ReasonLine, RoundsCard } from './Repo'
 
 /**
@@ -48,6 +49,7 @@ export default function Check() {
         </div>
       </div>
       <ErrorNote error={round.error} />
+      <WorkingBanner repo={key} check={kind} />
       {lamp?.reason && (
         <Card>
           {lamp.lamp === 'lit'

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, api } from '../api'
 import { Badge, Button, Card, Empty, ErrorNote, Field, LampDot, inputCls } from '../components/ui'
+import { PulseDot, useBusyMap } from '../components/Working'
 
 const SHORT: Record<string, string> = {
   docs: 'docs', cve: 'cve', deps: 'deps', 'dead-code': 'dead', refactor: 'refac', quality: 'qual', patterns: 'patt', bugs: 'bugs', tests: 'tests', 'supply-chain': 'supply', build: 'build', contracts: 'contr', architecture: 'arch', security: 'sec',
@@ -11,6 +12,7 @@ const SHORT: Record<string, string> = {
 export default function Repos() {
   const repos = useQuery({ queryKey: ['repos'], queryFn: api.repos, refetchInterval: 10_000 })
   const [adding, setAdding] = useState(false)
+  const busy = useBusyMap()
   const kinds = Object.keys(repos.data?.[0]?.lamps ?? SHORT)
   return (
     <div className="space-y-4 max-w-6xl">
@@ -41,6 +43,7 @@ export default function Repos() {
                   <tr key={r.key} className="border-b last:border-0 border-stone-100 dark:border-stone-800/70 hover:bg-stone-50 dark:hover:bg-stone-800/40">
                     <td className="px-4 py-2">
                       <Link to={`/repos/${encodeURIComponent(r.key)}`} className="font-medium hover:underline">{r.owner ? `${r.owner}/` : ''}{r.name}</Link>
+                      {busy.has(r.key) && <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-amber-700 dark:text-amber-400" title={[...busy.get(r.key)!.values()].join('\n')}><PulseDot on /> working</span>}
                       <div className="flex gap-1 mt-0.5">
                         <Badge>{r.forge_id}</Badge>
                         {r.credential && <span title={`pushes as ${r.credential.label}${r.credential.login ? ` (${r.credential.login})` : ''}`}><Badge tone={r.credential.via === 'repo' || r.credential.via === 'group' ? 'violet' : 'stone'}>as {r.credential.label}</Badge></span>}
@@ -51,7 +54,7 @@ export default function Repos() {
                     </td>
                     <td className="px-2 py-2 text-xs"><code>{r.line}</code> <span className="text-stone-400 font-mono">{r.last_head?.slice(0, 7)}</span></td>
                     {kinds.map((k) => (
-                      <td key={k} className="px-1.5 py-2 text-center"><Link to={`/repos/${encodeURIComponent(r.key)}/checks/${k}`}><LampDot state={r.lamps[k]?.lamp ?? 'unlit'} count={r.lamps[k]?.open} later={r.lamps[k]?.later} title={r.lamps[k]?.reason && r.lamps[k]?.lamp !== 'lit' ? `${k} — ${r.lamps[k]!.reason!.text}` : k} /></Link></td>
+                      <td key={k} className="px-1.5 py-2 text-center"><Link to={`/repos/${encodeURIComponent(r.key)}/checks/${k}`}><LampDot state={r.lamps[k]?.lamp ?? 'unlit'} count={r.lamps[k]?.open} later={r.lamps[k]?.later} busy={busy.get(r.key)?.get(k)} title={r.lamps[k]?.reason && r.lamps[k]?.lamp !== 'lit' ? `${k} — ${r.lamps[k]!.reason!.text}` : k} /></Link></td>
                     ))}
                     <td className="px-4 py-2 text-xs text-stone-500">{r.fetch_error ? <span className="text-red-600" title={r.fetch_error}>fetch failed</span> : ago(r.last_fetch_at)}</td>
                   </tr>

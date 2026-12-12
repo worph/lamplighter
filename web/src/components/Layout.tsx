@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import { api, tokens } from '../api'
+import { NowPanel } from './Working'
 
 const NAV = [
   { to: '/', label: 'Chat', icon: '💬', end: true },
@@ -15,7 +16,6 @@ const NAV = [
 export default function Layout({ children }: { children: ReactNode }) {
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: 10_000 })
   const o = overview.data
-  const busy = (o?.schedule.running.length ?? 0) + (o?.schedule.queued.length ?? 0)
   return (
     <div className="min-h-screen md:flex">
       <aside className="md:w-56 md:shrink-0 md:border-r border-b md:border-b-0 border-stone-200 dark:border-stone-800 bg-stone-100/60 dark:bg-stone-900/60">
@@ -42,12 +42,12 @@ export default function Layout({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </nav>
+        <NowPanel />
         <div className="hidden md:block px-4 py-3 text-[11px] text-stone-500 space-y-1">
           {overview.error ? <div className="text-red-600">API unreachable</div> : null}
           {o && (
             <>
               <div>{o.repos} repos · {o.open_findings} open findings{o.not_now ? ` · ${o.not_now} not now` : ''}</div>
-              <div>{busy ? `${o.schedule.running.length} running · ${o.schedule.queued.length} queued` : 'idle'}</div>
               <div>tokens this hour {tokens(o.schedule.budget.tokens_this_hour)}/{tokens(o.schedule.budget.tokens_per_hour)} · {o.schedule.budget.sessions_this_hour} sessions</div>
               <div className="truncate" title={o.inference.url}>{o.inference.driver}</div>
             </>

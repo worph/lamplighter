@@ -60,10 +60,14 @@ const LAMP: Record<LampState, { cls: string; label: string }> = {
 }
 
 /** `later`: what admission put aside (not now, declined), shown so green is never reached quietly. */
-export function LampDot({ state, count, later, title }: { state: LampState; count?: number; later?: number; title?: string }) {
+/** `busy`: Lamplighter is working on this check right now (a ring pulses around the lamp). */
+export function LampDot({ state, count, later, title, busy }: { state: LampState; count?: number; later?: number; title?: string; busy?: string }) {
   return (
-    <span title={`${title ? `${title}: ` : ''}${LAMP[state].label}${count ? ` (${count})` : ''}${later ? ` · ${later} not now` : ''}`} className="inline-flex items-center gap-1">
-      <span className={`inline-block h-3 w-3 rounded-full ${LAMP[state].cls}`} />
+    <span title={`${title ? `${title}: ` : ''}${LAMP[state].label}${count ? ` (${count})` : ''}${later ? ` · ${later} not now` : ''}${busy ? ` · working now: ${busy}` : ''}`} className="inline-flex items-center gap-1">
+      <span className="relative inline-flex h-3 w-3">
+        {busy && <span className="absolute -inset-1 rounded-full border-2 border-amber-400 animate-ping" />}
+        <span className={`inline-block h-3 w-3 rounded-full ${LAMP[state].cls}`} />
+      </span>
       {count ? <span className="text-[11px] text-stone-500 tabular-nums">{count}</span> : null}
       {later ? <span className="text-[11px] text-stone-400 dark:text-stone-600 tabular-nums">·{later}</span> : null}
     </span>

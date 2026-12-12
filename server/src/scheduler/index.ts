@@ -79,7 +79,53 @@ export function tokensThisHour(app: App): number {
   return r.n
 }
 
+/**
+ * What Lamplighter is doing right now, for the UI's "working" indicators: each running round
+ * (review, fix, validation, repair, arbitration) with its phase and, while a model session is
+ * open, its tool calls so far, plus running jobs that have not opened a round yet (fetching).
+ */
+export interface WorkItem {
+  /** The round, or the queue job while it has none yet. */
+  id: string
+  round_id: string | null
+  kind: 'round' | 'author' | 'confirm' | 'arbitrate' | 'fetch'
+  repo_key: string
+  check_kind: string
+  proposal_id: string | null
+  started_at: string
+  phase: string
+  calls?: number
+  last_tool?: string
+  last_call_at?: string
+}
+
+export function workingNow(app: App, runningJobs: QueueRow[]): WorkItem[] {
+  const rounds = app.db
+    .prepare("SELECT id, repo_key, check_kind, kind, trigger, proposal_id, started_at FROM rounds WHERE status = 'running' ORDER BY started_at ASC")
+    .all() as { id: string; repo_key: string; check_kind: string; kind: WorkItem['kind']; trigger: string; proposal_id: string | null; started_at: string }[]
+  const items: WorkItem[] = rounds.map((r) => {
+    const s = app.sessions.byId(r.id)
+    const phase =
+      r.kind === 'round' ? (s ? 'reviewing' : 'running detectors')
+      : r.kind === 'author' ? (s ? (r.trigger === 'repair' ? 'repairing the fix' : 'writing a fix') : 'preparing the worktree')
+      : r.kind === 'confirm' ? (s ? 'reviewing the fix' : 'running tests and scanners')
+      : 'judging admission'
+    return {
+      id: r.id, round_id: r.id, kind: r.kind, repo_key: r.repo_key, check_kind: r.check_kind, proposal_id: r.proposal_id, started_at: r.started_at, phase,
+      ...(s ? { calls: s.calls, last_tool: s.lastTool, last_call_at: s.lastCallAt ? new Date(s.lastCallAt).toISOString() : undefined } : {}),
+    }
+  })
+  // A running job before its round exists is fetching the repository (or about to give up).
+  for (const j of runningJobs) {
+    if (rounds.some((r) => r.repo_key === j.repo_key && r.check_kind === j.check_kind)) continue
+    items.push({ id: j.id, round_id: null, kind: 'fetch', repo_key: j.repo_key, check_kind: j.check_kind, proposal_id: null, started_at: j.started_at ?? j.created_at, phase: 'fetching' })
+  }
+  return items
+}
+
 export interface ScheduleView {
+  /** What is being worked on now (rounds and their phase); `running` is the queue's view of it. */
+  working: WorkItem[]
   running: QueueRow[]
   queued: (QueueRow & { waiting?: string })[]
   budget: { tokens_this_hour: number; tokens_per_hour: number; sessions_this_hour: number; slots: number }
@@ -298,8 +344,10 @@ export class Scheduler {
   view(): ScheduleView {
     const cfg = this.app.config.current.schedule
     const all = this.app.db.prepare("SELECT * FROM queue WHERE state IN ('queued','running') ORDER BY foreground DESC, tier ASC, created_at ASC").all() as QueueRow[]
+    const running = all.filter((j) => j.state === 'running')
     return {
-      running: all.filter((j) => j.state === 'running'),
+      working: workingNow(this.app, running),
+      running,
       queued: all.filter((j) => j.state === 'queued').map((j) => ({ ...j, waiting: this.waitingReason(j) })),
       budget: { tokens_this_hour: tokensThisHour(this.app), tokens_per_hour: cfg.tokens_per_hour, sessions_this_hour: sessionsThisHour(this.app), slots: cfg.slots },
       enabled: cfg.enabled,

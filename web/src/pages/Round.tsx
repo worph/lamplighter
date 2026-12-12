@@ -2,6 +2,22 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { ago, api } from '../api'
 import { Badge, Card, ErrorNote, Markdown, Sha, stateTone } from '../components/ui'
+import { PulseDot, useSchedule } from '../components/Working'
+
+/** Live progress of a running round: its phase and the model's tool calls so far. */
+function Running({ id }: { id: string }) {
+  const w = useSchedule().data?.working.find((x) => x.round_id === id)
+  return (
+    <Card>
+      <div className="flex items-center gap-2 text-sm">
+        <PulseDot on />
+        <span className="font-medium">{w ? w.phase : 'running'}</span>
+        {w?.calls !== undefined && <span className="text-stone-500">· {w.calls} tool call{w.calls === 1 ? '' : 's'}{w.last_tool ? `, last ${w.last_tool} ${ago(w.last_call_at)}` : ''}</span>}
+      </div>
+      <p className="mt-1 text-xs text-stone-500">This page refreshes on its own.</p>
+    </Card>
+  )
+}
 
 export default function Round() {
   const id = useParams().id!
@@ -25,7 +41,7 @@ export default function Round() {
         </div>
       </div>
       {r.error && <Card title="Why it did not complete"><p className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{r.error}</p></Card>}
-      {r.status === 'running' && <Card><p className="text-sm text-stone-500">The session is running. This page refreshes on its own.</p></Card>}
+      {r.status === 'running' && <Running id={r.id} />}
       {r.report && <Card title="Report"><Markdown text={r.report} /></Card>}
     </div>
   )

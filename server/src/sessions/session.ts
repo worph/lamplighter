@@ -66,6 +66,9 @@ export interface Session {
   findings: RecordedFinding[]
   written: Set<string>
   calls: number
+  /** The last workspace tool the model called, and when (ms): the live progress the UI shows. */
+  lastTool?: string
+  lastCallAt?: number
   done: { status: 'finished' | 'cannot'; text: string } | null
 }
 
@@ -98,6 +101,12 @@ export class SessionRegistry {
       return undefined
     }
     return s
+  }
+
+  /** The open session with this id (a session's id is its round's), if any. */
+  byId(id: string): Session | undefined {
+    for (const s of this.byToken.values()) if (s.id === id) return s
+    return undefined
   }
 
   close(s: Session): void {

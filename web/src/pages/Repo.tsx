@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ago, api, AWAITING_KINDS, type ActivityItem, type CheckSettings, type Decision, type Finding, type Lamp, type ProposalRow, type Reason, type RepoDetail, type RoundRow } from '../api'
 import { Item } from './Activity'
+import { WorkingBanner, useBusyMap } from '../components/Working'
 import { AdmissionSelect, Badge, Button, Card, Empty, ErrorNote, LampDot, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export default function Repo() {
@@ -38,6 +39,7 @@ export default function Repo() {
         </div>
       </div>
       <ErrorNote error={fetchNow.error || runAll.error} />
+      <WorkingBanner repo={r.key} />
       {!r.write.ok && (
         <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
           <strong>Fixing is blocked on this repository.</strong> {r.write.why} Lamplighter keeps running rounds and
@@ -76,6 +78,7 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
   const set = useMutation({ mutationFn: (a: { check: string; s: Partial<CheckSettings> | null }) => api.setRepoCheck(r.key, a.check, a.s), onSuccess: refresh })
   const own = r.settings.checks ?? {}
   const patch = (check: string, p: Partial<CheckSettings>) => set.mutate({ check, s: { ...(own[check] ?? {}), ...p } })
+  const busy = useBusyMap()
   return (
     <Card title="Checks" actions={msg && <span className="text-xs text-stone-500">{msg}</span>}>
       <div className="overflow-x-auto -m-4">
@@ -100,7 +103,7 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
               return (
                 <tr key={c.kind} className="border-b last:border-0 border-stone-100 dark:border-stone-800/70">
                   <td className="px-4 py-2">
-                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
+                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} busy={busy.get(r.key)?.get(c.kind)} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
                     {lamp?.reason && lamp.lamp !== 'lit' && <div className="ml-5 mt-0.5"><ReasonLine repo={r.key} check={c.kind} lamp={lamp} refresh={refresh} compact /></div>}
                     <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={() => set.mutate({ check: c.kind, s: null })}>reset to group/global</button></>}</div>
                     {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}
