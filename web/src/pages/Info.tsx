@@ -61,9 +61,10 @@ export default function Info() {
               the base fails it. No CI on the branch is fine; a timeout leaves the decision to you.
             </Step>
             <Step n={7} title="Delivery">
-              Per check: <Badge>report</Badge> <Badge>branch</Badge> <Badge>pr</Badge> <Badge>push</Badge>. With{' '}
-              <em>auto-submit</em> and machine evidence (CI green, or sandbox tests ran) it is delivered at once; otherwise it
-              waits in Activity for your approval.
+              Per check: <Badge>report</Badge> <Badge>branch</Badge> <Badge>pr</Badge> <Badge>push</Badge> or{' '}
+              <Badge>auto</Badge>, where the validator judges each fix: a simple one is pushed, one that makes a design
+              decision opens a PR, an overhaul becomes a report. With <em>auto-submit</em> and machine evidence (CI green,
+              or sandbox tests ran) it is delivered at once; otherwise it waits in Activity for your approval.
             </Step>
             <Step n={8} title="Landed">
               The findings become <em>fixed</em> and the lamp lights. Lamplighter ignores its own commits, so a landed fix does
@@ -263,7 +264,7 @@ function FlowDiagram() {
       {/* row 2, right to left */}
       <Node x={col[3]} y={r2} n={5} title="Validation">Sandbox tests on base and fix, scanners, then a fresh confirming round.</Node>
       <Node x={col[2]} y={r2} n={6} title="Repository CI">Its branch is pushed; the forge’s CI must not fail where the base passed.</Node>
-      <Node x={col[1]} y={r2} n={7} title="Delivery">report · branch · pr · push. Auto-submit with machine evidence, else your approval.</Node>
+      <Node x={col[1]} y={r2} n={7} title="Delivery">report · branch · pr · push, or auto: the validator picks. Then auto-submit, or your approval.</Node>
       <Node x={col[0]} y={r2} n={8} title="Landed" tone="end">Findings fixed, lamp lit. Lamplighter skips rounds on its own commits.</Node>
       <Arrow d={`M${col[3]} ${mid2} H${col[2] + BOX_W}`} />
       <text x={col[2] + BOX_W + 25} y={mid2 - 8} textAnchor="middle" className={label}>ready</text>
