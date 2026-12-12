@@ -886,6 +886,7 @@ deleted by delivery itself (§9).
 |---|---|
 | `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `get_quality(repo?, days?)`, `get_usage(repo?, days?)`, `list_checks` | read |
 | `request_round(repo, check, scope?)`, `request_fix(repo, check)` | request: queued, never run inline |
+| `retry_fix(repo, check)` | the Retry button: findings a failed fix blocked are eligible again before their input changes (invariant 7 overridden for that check), then a fix is requested |
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
 | `set_policy(group|repo, id, prose)`, `set_check_settings(global|group|repo, id?, check, settings)` | configure |

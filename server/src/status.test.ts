@@ -205,6 +205,22 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     expect(lastAttempts(app, [getFinding(app.db, a)!])).toEqual({ [a]: 'failed: validation: the Dockerfile comment is now wrong' })
   })
 
+  it('the admin MCP retries a check as the Retry button does, and says who did it', async () => {
+    const { adminTool } = await import('./tools/admin.js')
+    const { app, finding } = setup()
+    const blocked = [finding({ blocked: true }), finding({ blocked: true })]
+    const free = finding()
+    const retry = adminTool('retry_fix')!
+    expect(retry.scope).toBe('both')
+    const out = (await retry.run(app, { repo: 'f~r', check: 'docs' } as never, 'mcp')) as { unblocked: number; result: string }
+    expect(out.unblocked).toBe(2)
+    for (const id of [...blocked, free]) expect(getFinding(app.db, id)!.blocked_input).toBeNull()
+    expect(out.result).toBe('queued')
+    expect(app.db.prepare("SELECT job, foreground FROM queue WHERE repo_key = 'f~r' AND check_kind = 'docs'").all()).toEqual([{ job: 'author', foreground: 1 }])
+    expect((app.db.prepare("SELECT message FROM events WHERE code = 'FINDINGS_RETRIED'").get() as { message: string }).message).toBe('2 blocked docs finding(s) made eligible again by mcp')
+    await expect(retry.run(app, { repo: 'f~r', check: 'nope' } as never, 'mcp')).rejects.toThrow(/no check/)
+  })
+
   it('retry with a note unblocks one finding, and the next author reads both', () => {
     const { app, finding, proposal, repo } = setup()
     const a = finding()

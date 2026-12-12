@@ -4,7 +4,7 @@ import { CHECK_KINDS } from '../checks/index.js'
 import { checkSettingsSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { listEvents, logEvent } from '../events.js'
-import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings } from '../findings/index.js'
+import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings, unblockFindings } from '../findings/index.js'
 import { personDecides, policyChanged, watchAdmission } from '../admission/index.js'
 import { listItems } from '../activity/index.js'
 import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy } from '../repos/registry.js'
@@ -18,7 +18,7 @@ import { usageSummary } from '../usage/index.js'
 /**
  * One registry behind the admin MCP and the chat (Newsdesk/Aube's shape). Tools marked `chat`
  * exist only in the chat and only run after a typed confirmation: the MCP can read, configure,
- * request, dismiss, take and reject what has not left Lamplighter, but it cannot approve, merge, push
+ * request, retry, dismiss, take and reject what has not left Lamplighter, but it cannot approve, merge, push
  * or revert anything, nor touch a forge (invariant 9). A finding the MCP takes is recorded as the
  * MCP's decision, not a person's, so it never becomes a precedent.
  */
@@ -196,6 +196,19 @@ export const ADMIN_TOOLS: AdminTool[] = [
       const def = app.checks.get(check)
       if (!def) throw new Error(`no check ${check}`)
       return { result: maybePropose(app, getRepo(app.db, repo), def, true) }
+    },
+  }),
+  tool({
+    name: 'retry_fix', title: 'Retry a failed fix', scope: 'both',
+    description: 'Make the findings of one check on one repo that a failed fix blocked eligible again before their code changes (the Retry button), and ask for a fix. Use it once the cause of the failure is gone; otherwise the next attempt fails the same way.',
+    schema: z.object({ repo: z.string(), check: kind }),
+    async run(app, { repo, check }, caller) {
+      const def = app.checks.get(check)
+      if (!def) throw new Error(`no check ${check}`)
+      const r = getRepo(app.db, repo)
+      const unblocked = unblockFindings(app.db, r.key, def.kind)
+      logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: r.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${caller}` })
+      return { unblocked, result: maybePropose(app, r, def, true) }
     },
   }),
   tool({
