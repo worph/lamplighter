@@ -25,8 +25,17 @@ const BUNDLE_TIMEOUT_MS = 600_000
 const CLONE_TIMEOUT_MS = 600_000
 /** The most of a setup command's output kept (only its tail is reported on failure). */
 const SETUP_OUTPUT_MAX = 20_000
-/** Never part of a change, even in a repository that does not ignore them. */
-const NEVER_COMMITTED = [':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/__pycache__/**']
+/**
+ * Never part of a change, even in a repository that does not ignore them. `.pnpm-store` is pnpm's
+ * content store: pnpm puts it in the project when it cannot use the configured one, and tens of MB
+ * of it once made every fix on such a repository fail the patch size limit.
+ */
+export const NEVER_COMMITTED = [
+  ':(exclude,glob)**/node_modules/**',
+  ':(exclude,glob)**/.pnpm-store/**',
+  ':(exclude,glob)**/.venv/**',
+  ':(exclude,glob)**/__pycache__/**',
+]
 
 export class SandboxWorkspace implements Workspace {
   constructor(

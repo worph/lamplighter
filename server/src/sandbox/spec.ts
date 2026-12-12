@@ -35,6 +35,8 @@ export function sandboxEnv(): string[] {
     `PATH=/mise/shims:/mise/bin:${TOOLS_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
     'npm_config_cache=/cache/npm',
     'npm_config_update_notifier=false',
+    // pnpm's content store, on the cache volume: left to itself pnpm puts it inside the repository.
+    'npm_config_store_dir=/cache/pnpm-store',
     'PIP_CACHE_DIR=/cache/pip',
     'GOMODCACHE=/cache/go/mod',
     'GOCACHE=/cache/go/build',

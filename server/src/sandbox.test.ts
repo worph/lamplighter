@@ -15,7 +15,7 @@ import type { RepoRow } from './repos/registry.js'
 import { repoEnv } from './sandbox/repo.js'
 import { SandboxRuntime } from './sandbox/runtime.js'
 import { chownSpec, detectorSpec, sessionSpec } from './sandbox/spec.js'
-import { openSandbox, type SandboxWorkspace } from './sandbox/workspace.js'
+import { NEVER_COMMITTED, openSandbox, type SandboxWorkspace } from './sandbox/workspace.js'
 
 const cfg = sandboxSchema.parse({ enabled: true })
 
@@ -58,6 +58,30 @@ describe('sandbox specs (architecture §10.1)', () => {
     expect(s.HostConfig!.PidsLimit).toBe(512)
     const env = (s.Env ?? []).join('\n')
     expect(env).not.toMatch(/TOKEN|BEARER|LAMPLIGHTER_|SECRET/i)
+  })
+
+  it('keep pnpm’s store on the cache volume, out of the repository', () => {
+    expect(all[0]!.Env).toContain('npm_config_store_dir=/cache/pnpm-store')
+  })
+
+  it('leave installed packages and package stores out of a change', () => {
+    const root = tmp()
+    const g = (...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd: root }).toString()
+    g('init', '-q')
+    write(root, { 'a.js': '1\n' })
+    g('add', '-A')
+    g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one')
+    write(root, {
+      'src/new.js': '2\n',
+      '.pnpm-store/v3/files/00/abc': 'blob',
+      'web/.pnpm-store/v3/files/01/def': 'blob',
+      'node_modules/x/i.js': 'junk',
+      'web/node_modules/y/i.js': 'junk',
+      '.venv/bin/python': 'x',
+      'pkg/__pycache__/m.pyc': 'x',
+    })
+    g('add', '-A', '--', '.', ...NEVER_COMMITTED)
+    expect(g('diff', '--cached', '--name-only', 'HEAD').trim().split('\n')).toEqual(['src/new.js'])
   })
 
   it('give a scanner the clone read-only, and the chown helper CHOWN alone without network', () => {
