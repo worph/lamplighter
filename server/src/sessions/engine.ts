@@ -20,7 +20,7 @@ import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWor
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
 import { LineMovedError } from '../repos/push.js'
-import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, type ProposalRow } from '../delivery/index.js'
+import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, type ProposalRow } from '../delivery/index.js'
 import { recordUsage, type UsageKind } from '../usage/index.js'
 
 export interface QueueRow {
@@ -445,7 +445,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
     const patch = await git(['diff', base, head], { cwd: worktree })
     app.db
       .prepare("UPDATE proposals SET state = 'validating', head_sha = ?, summary = ?, patch = ?, updated_at = ? WHERE id = ?")
-      .run(head, summary, patch.slice(0, 400_000), now(), pid)
+      .run(head, summary, patch.slice(0, PATCH_MAX), now(), pid)
     endRound(app, roundId, { status: 'done', summary: `changed ${status.split('\n').length} file(s)`, report: summary, usage: result.usage })
     return false
   })
@@ -515,22 +515,29 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
     }
     const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
     const ws = (r.ws = await openWorkspace(app, { sessionId: roundId, worktree, head: p.head_sha! }))
+    // Delivery auto: the validator, who did not write the change, also judges how it lands (§9.2).
+    const auto = p.delivery === 'auto'
     const session = (r.session = app.sessions.open({
       id: roundId, kind: 'confirm', repo, check: def, worktree, ws, base: p.base_sha, head: p.head_sha!, allowWrite: false,
+      ...(auto ? { landing: {} } : {}),
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
-    const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed }), roundId)
+    const landingArgs = auto ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const) } : undefined
+    const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs }), roundId)
     const remaining = session.findings
     const ok = remaining.length === 0 && session.done?.status !== 'cannot'
     const verdict = session.done?.text ?? result.text
     const validation = { ok, round: roundId, verdict, remaining, mechanical: tests, scan }
     app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(validation), now(), p.id)
+    const judged = session.landing?.verdict
+    const landingReport = auto && ok ? `\n\n## Landing\n\n${judged ? `**${judged.landing}**: ${judged.why}` : 'No verdict: a person reviews it.'}` : ''
     endRound(app, roundId, {
       status: 'done',
       summary: ok ? 'validated' : `${remaining.length} problem(s) remain`,
-      report: `# Validation of ${p.id}\n\n${verdict}\n\n${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}\n\n${testsReport}\n\n${scanReport}`,
+      report: `# Validation of ${p.id}\n\n${verdict}\n\n${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}${landingReport}\n\n${testsReport}\n\n${scanReport}`,
       usage: result.usage,
     })
+    if (ok && auto) resolveLanding(app, p.id, judged)
     if (!ok) {
       const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
       if (remaining.length) {
@@ -604,7 +611,7 @@ async function repairProposal(app: App, p: ProposalRow, objections: string): Pro
     const patch = await git(['diff', p.base_sha, head], { cwd: worktree })
     app.db
       .prepare("UPDATE proposals SET state = 'validating', head_sha = ?, summary = ?, patch = ?, updated_at = ? WHERE id = ?")
-      .run(head, `${p.summary ?? ''}\n\n## After review\n\n${said}`.trim(), patch.slice(0, 400_000), now(), p.id)
+      .run(head, `${p.summary ?? ''}\n\n## After review\n\n${said}`.trim(), patch.slice(0, PATCH_MAX), now(), p.id)
     endRound(app, roundId, { status: 'done', summary: `repaired: changed ${status.split('\n').length} file(s)`, report: said, usage: result.usage })
     return true
   })

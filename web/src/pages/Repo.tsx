@@ -158,7 +158,7 @@ export function NeedsYouCard({ items, cap, title = 'Needs you' }: { items: Activ
         title={`${title} (${waiting.length})`}
         actions={cap !== undefined && <span className={`text-xs ${waiting.length >= cap ? 'text-red-600 font-medium' : 'text-stone-500'}`}>{waiting.length >= cap ? `attention cap reached (${cap}): no new fix starts until some are handled` : `attention cap ${waiting.length}/${cap}`}</span>}
       >
-        {waiting.length === 0 ? <Empty>Nothing waits on you here.</Empty> : <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">{waiting.map((i) => <Item key={i.id} item={i} />)}</ul>}
+        {waiting.length === 0 ? <Empty>Nothing waits on you here.</Empty> : <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-1.5">{waiting.map((i) => <Item key={i.id} item={i} />)}</ul>}
         {rest.length > 0 && (
           <div className="mt-3 border-t border-stone-100 dark:border-stone-800 pt-2">
             <button className="text-xs text-stone-500 underline" onClick={() => setShowRest(!showRest)}>

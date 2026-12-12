@@ -80,7 +80,7 @@ export interface RepoSummary {
 
 export interface CheckSettings {
   enabled: boolean
-  delivery: 'report' | 'branch' | 'pr' | 'push'
+  delivery: 'report' | 'branch' | 'pr' | 'auto' | 'push'
   auto_submit: boolean
   armed: boolean
   cadence_days: number
@@ -163,6 +163,15 @@ export interface CiConfig {
   timeout_min: number
 }
 
+/** Delivery auto: the validator's verdict, the mode it resolved to, and the size cap when it applied. */
+export interface Landing {
+  verdict: 'push' | 'review' | 'report' | 'none'
+  delivery: 'push' | 'pr' | 'branch' | 'report'
+  why: string
+  capped?: string
+  stats: { files: number; lines: number; truncated: boolean }
+}
+
 export interface ProposalRow {
   id: string
   repo_key?: string
@@ -179,6 +188,8 @@ export interface ProposalRow {
   sensitive?: number
   validation?: { ok: boolean; round: string; verdict: string; remaining: { title: string; anchor: string; category: string; body: string }[] } | null
   ci?: CiGate | null
+  /** Delivery auto: how the validator judged it should land (§9.2). */
+  landing?: Landing | null
   findings?: { id: string; title: string; anchor: string; category: string; severity: string; state: string }[]
   write?: WriteAccess
   created_at: string
@@ -210,6 +221,8 @@ export interface ActivityItem {
   resolved_at: string | null
   /** The check the item is about (a proposal's, a round's, a job alert's); null for box-wide alerts. */
   check_kind?: string | null
+  /** What ref_id names: a report is a round's, or a reported overhaul's proposal (delivery auto). */
+  ref_kind?: 'proposal' | 'round' | null
 }
 
 /** Items that wait on a person and count toward a repo's attention cap. */
@@ -440,6 +453,7 @@ export const api = {
   merge: (id: string) => request(`/api/v1/proposals/${id}/merge`, { method: 'POST' }),
   revert: (id: string) => request(`/api/v1/proposals/${id}/revert`, { method: 'POST' }),
   activity: (state?: 'open' | 'resolved') => request<{ items: ActivityItem[]; events: EventRow[] }>(`/api/v1/activity${state ? `?state=${state}` : ''}`),
+  dismissReport: (id: string, reason: string) => request(`/api/v1/proposals/${id}/dismiss`, { method: 'POST', json: { reason } }),
   resolveItem: (id: string, reason?: string) => request(`/api/v1/activity/${id}/resolve`, { method: 'POST', json: { reason } }),
   settings: () => request<SettingsView>('/api/v1/settings'),
   putInference: (b: Partial<SettingsView['config']['inference']>) => request('/api/v1/settings/inference', { method: 'PUT', json: b }),

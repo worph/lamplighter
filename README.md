@@ -56,7 +56,7 @@ Fourteen kinds of check, each a file on the data volume (prompt, detectors, defa
 so they can be tuned without a rebuild, the same way Touchstone's protocols are:
 
 Every check takes every delivery mode. The column below is only the seeded default; the maintainer
-picks `report`, `branch`, `pr` or `push` per check (globally, per group, per repo).
+picks `report`, `branch`, `pr`, `push` or `auto` per check (globally, per group, per repo).
 
 | Check | Found by | Default delivery |
 |---|---|---|
@@ -103,7 +103,9 @@ Where only a model can see it, the model does both, and the result is held to th
    GitHub or Gitea Actions, and fails the proposal if a check is red there and not on the base.
    Auto-submit needs that CI green, or, where the repo has no CI, the sandbox tests.
 5. **Delivery.** Per check, per repo group, per repo, for every check alike: `report` (the round's
-   report lands in Activity, no code), `branch`, `pr` or `push`, each
+   report lands in Activity, no code), `branch`, `pr` or `push`, or `auto`, where the validator
+   judges each fix: a push when it is plain, a PR when it decides something or is unsure, a
+   report in Activity when it is an overhaul. Each comes
    with an *auto-submit* switch saying whether a person approves first. Bare git has no PRs, so
    it is `branch` or `push` only. Each forge holds one credential per account (you, an org, a
    bot), set in Settings → Forges, Touchstone-style (write-only, checked on save). A repo uses

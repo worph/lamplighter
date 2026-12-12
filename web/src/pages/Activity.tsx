@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, type ActivityItem } from '../api'
+import { ago, api, AWAITING_KINDS, type ActivityItem } from '../api'
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from '../components/ui'
 import { ProposalActions } from './Proposal'
 
@@ -15,70 +15,99 @@ const KIND: Record<ActivityItem['kind'], { label: string; tone: 'amber' | 'blue'
   alert: { label: 'alert', tone: 'red' },
 }
 
+/**
+ * One Activity item as a single row on desktop: kind, title, repo, age, then its actions on the
+ * right. The body opens under the row on demand; on narrow screens the row wraps.
+ */
 export function Item({ item }: { item: ActivityItem }) {
   const qc = useQueryClient()
   const isProposal = ['proposal-ready', 'branch-open', 'pr-open', 'pushed', 'held'].includes(item.kind)
   const p = useQuery({ queryKey: ['proposal', item.ref_id], queryFn: () => api.proposal(item.ref_id!), enabled: isProposal && item.state === 'open' && !!item.ref_id })
   const [note, setNote] = useState('')
-  const ack = useMutation({ mutationFn: () => api.resolveItem(item.id, note || undefined), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['activity'] }); void qc.invalidateQueries({ queryKey: ['repo'] }) } })
+  const [open, setOpen] = useState(false)
+  const ack = useMutation({ mutationFn: () => api.resolveItem(item.id, note || undefined), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['activity'] }); void qc.invalidateQueries({ queryKey: ['repo'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) } })
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['activity'] })
     void qc.invalidateQueries({ queryKey: ['overview'] })
     void qc.invalidateQueries({ queryKey: ['repo'] })
     void qc.invalidateQueries({ queryKey: ['proposal', item.ref_id] })
   }
+  // Delivery auto judged a validated fix an overhaul: the report is the proposal, not a round.
+  const overhaul = item.kind === 'report' && item.ref_kind === 'proposal'
+  const dismiss = useMutation({ mutationFn: () => api.dismissReport(item.ref_id!, note), onSuccess: done })
+  const title = (isProposal || overhaul) && item.ref_id
+    ? <Link className="hover:underline" to={`/proposals/${item.ref_id}`}>{item.title}</Link>
+    : item.kind === 'report' && item.ref_id ? <Link className="hover:underline" to={`/rounds/${item.ref_id}`}>{item.title}</Link> : item.title
   return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone={KIND[item.kind].tone}>{KIND[item.kind].label}</Badge>
-        {item.sensitive ? <Badge tone="red">sensitive</Badge> : null}
-        {item.repo_key && <Link className="text-xs text-stone-500 hover:underline" to={`/repos/${encodeURIComponent(item.repo_key)}`}>{item.repo_key}</Link>}
-        <span className="text-xs text-stone-400">{ago(item.created_at)}</span>
-        {item.state === 'resolved' && <Badge>{item.resolution}{item.reason ? `: ${item.reason}` : ''}</Badge>}
+    <li className="py-1.5">
+      <div className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className="shrink-0"><Badge tone={KIND[item.kind].tone}>{KIND[item.kind].label}</Badge></span>
+        {item.sensitive ? <span className="shrink-0"><Badge tone="red">sensitive</Badge></span> : null}
+        <span className="min-w-0 basis-full md:basis-auto md:flex-1 md:truncate font-medium" title={item.body || item.title}>
+          {item.body ? <button className="mr-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" onClick={() => setOpen(!open)} aria-label={open ? 'Hide details' : 'Show details'}>{open ? '▾' : '▸'}</button> : null}
+          {title}
+        </span>
+        {item.url && <a className="shrink-0 text-xs underline" href={item.url} target="_blank" rel="noreferrer">open ↗</a>}
+        {item.repo_key && <Link className="shrink-0 max-w-[16rem] truncate text-xs text-stone-500 hover:underline" to={`/repos/${encodeURIComponent(item.repo_key)}`}>{item.repo_key}</Link>}
+        <span className="shrink-0 text-xs text-stone-400" title={item.created_at}>{ago(item.created_at)}</span>
+        {item.state === 'resolved' && <span className="shrink-0 max-w-[16rem] truncate" title={item.reason ?? undefined}><Badge>{item.resolution}{item.reason ? `: ${item.reason}` : ''}</Badge></span>}
+        {item.state === 'open' && (
+          <div className="shrink-0 flex items-center gap-2 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-xs [&_input]:py-0.5 [&_input]:text-xs">
+            {isProposal && p.data && <ProposalActions p={p.data} onDone={done} />}
+            {(item.kind === 'report' || item.kind === 'alert' || item.kind === 'pushed') && (
+              <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
+                <input className={`${inputCls} !w-36`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+                <Button type="submit" disabled={ack.isPending || dismiss.isPending} title={overhaul ? 'Keep its findings as known work (blocked until their code changes)' : undefined}>{overhaul ? 'Mark seen' : item.kind === 'report' ? 'Mark read' : 'Acknowledge'}</Button>
+                {overhaul && <Button type="button" variant="danger" disabled={ack.isPending || dismiss.isPending} onClick={() => dismiss.mutate()} title="Won't fix: dismiss its findings (the note is the reason) until their code changes">Dismiss</Button>}
+              </form>
+            )}
+            {dismiss.error && <ErrorNote error={dismiss.error} />}
+          </div>
+        )}
       </div>
-      <div className="mt-1 font-medium text-sm">
-        {isProposal && item.ref_id ? <Link className="hover:underline" to={`/proposals/${item.ref_id}`}>{item.title}</Link> : item.kind === 'report' && item.ref_id ? <Link className="hover:underline" to={`/rounds/${item.ref_id}`}>{item.title}</Link> : item.title}
-        {item.url && <a className="ml-2 text-xs underline" href={item.url} target="_blank" rel="noreferrer">open ↗</a>}
-      </div>
-      {item.body && <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5 whitespace-pre-wrap">{item.body}</p>}
-      {item.state === 'open' && (
-        <div className="mt-2 space-y-2">
-          {isProposal && p.data && <ProposalActions p={p.data} onDone={done} />}
-          {(item.kind === 'report' || item.kind === 'alert' || item.kind === 'pushed') && (
-            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
-              <input className={`${inputCls} !w-72 text-xs`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-              <Button type="submit">{item.kind === 'report' ? 'Mark read' : 'Acknowledge'}</Button>
-            </form>
-          )}
-        </div>
-      )}
+      {open && item.body && <p className="mt-1 ml-1 text-xs text-stone-600 dark:text-stone-400 whitespace-pre-wrap">{item.body}</p>}
     </li>
   )
 }
 
+type Tab = 'action' | 'log' | 'resolved'
+
+const TABS: Record<Tab, { label: string; title: string; empty: string }> = {
+  action: { label: 'Action needed', title: 'Waits on you', empty: 'Nothing waits for you.' },
+  log: { label: 'Log', title: 'Records and reports — what already landed or was found; acknowledging is optional', empty: 'No open records.' },
+  resolved: { label: 'Resolved', title: 'Resolved', empty: 'Nothing resolved yet.' },
+}
+
 export default function Activity() {
-  const [tab, setTab] = useState<'open' | 'resolved'>('open')
-  const q = useQuery({ queryKey: ['activity', tab], queryFn: () => api.activity(tab), refetchInterval: 8000 })
+  const [tab, setTab] = useState<Tab>('action')
+  const q = useQuery({ queryKey: ['activity', tab === 'resolved' ? 'resolved' : 'open'], queryFn: () => api.activity(tab === 'resolved' ? 'resolved' : 'open'), refetchInterval: 8000 })
+  const all = q.data?.items ?? []
+  const awaiting = all.filter((i) => AWAITING_KINDS.includes(i.kind))
+  const records = all.filter((i) => !AWAITING_KINDS.includes(i.kind))
+  const items = tab === 'action' ? awaiting : tab === 'log' ? records : all
+  const count = (t: Tab) => (t === 'action' ? awaiting.length : t === 'log' ? records.length : null)
   return (
-    <div className="space-y-4 max-w-5xl">
+    <div className="space-y-4 max-w-6xl">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Activity</h1>
         <div className="flex gap-1 rounded-lg bg-stone-200/60 dark:bg-stone-800 p-0.5 text-sm">
-          {(['open', 'resolved'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`rounded-md px-3 py-1 ${tab === t ? 'bg-white dark:bg-stone-700 shadow-sm font-medium' : 'text-stone-600 dark:text-stone-400'}`}>{t === 'open' ? 'Inbox' : 'Resolved'}</button>
+          {(Object.keys(TABS) as Tab[]).map((t) => (
+            <button key={t} onClick={() => setTab(t)} className={`rounded-md px-3 py-1 ${tab === t ? 'bg-white dark:bg-stone-700 shadow-sm font-medium' : 'text-stone-600 dark:text-stone-400'}`}>
+              {TABS[t].label}{tab !== 'resolved' && q.data && count(t) !== null ? <span className="ml-1 text-xs text-stone-500">{count(t)}</span> : null}
+            </button>
           ))}
         </div>
       </div>
       <ErrorNote error={q.error} />
-      <Card title={tab === 'open' ? 'Awaiting you' : 'Resolved'}>
-        {q.data?.items.length === 0 ? <Empty>{tab === 'open' ? 'Nothing waits for you.' : 'Nothing resolved yet.'}</Empty> : (
-          <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">{q.data?.items.map((i) => <Item key={i.id} item={i} />)}</ul>
+      <Card title={TABS[tab].title}>
+        {q.data && items.length === 0 ? <Empty>{TABS[tab].empty}</Empty> : (
+          <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-1.5">{items.map((i) => <Item key={i.id} item={i} />)}</ul>
         )}
       </Card>
-      <Card title="Log">
-        <ul className="text-xs space-y-1 font-mono">
+      <Card title="System events">
+        <ul className="text-xs space-y-0.5 font-mono">
           {q.data?.events.map((e) => (
-            <li key={e.id} className={e.level === 'error' ? 'text-red-600' : e.level === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-600 dark:text-stone-400'}>
+            <li key={e.id} className={`md:truncate ${e.level === 'error' ? 'text-red-600' : e.level === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-stone-600 dark:text-stone-400'}`} title={e.message}>
               {e.at.slice(5, 19).replace('T', ' ')} <span className="font-semibold">{e.code}</span> {e.repo_key && <Link className="underline" to={`/repos/${encodeURIComponent(e.repo_key)}`}>{e.repo_key}</Link>} — {e.message}
             </li>
           ))}

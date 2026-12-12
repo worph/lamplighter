@@ -53,7 +53,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **dismissal** | a person saying *won't fix*, with a reason: a `dismiss` decision. It holds until the finding's **input** changes (the file(s) it is about, or the check's revision). Touchstone's task memory, applied to findings. |
 | **proposal** | one candidate change to one repo, addressing one or more findings of one check. Lifecycle in §7. A proposal **never judges its own work**. |
 | **validation** | what can make a proposal `ready`: the repo's build/test/lint, plus a **confirming round** (§7.3). |
-| **delivery** | how a ready proposal lands: `report` (none), `branch`, `pr`, `push`. |
+| **delivery** | how a ready proposal lands: `report` (none), `branch`, `pr`, `push`, or `auto`: the validator judges each fix (§9.2). |
 | **activity item** | something that needs a person: a proposal to approve, a PR/branch to review, a report to read, an alert. Activity is also the log of everything that happened. |
 | **policy** | prose, per group and per repo, telling the checks what this codebase considers acceptable, the way Newsdesk's charter is prose. Plus the repo's own `LAMPLIGHTER.md` and `CLAUDE.md`, read as context. |
 | **session** | one model run against one worktree (a review round, a fixing session or a validation session), with its own token and toolset (§10). A **slot** is one concurrent session. |
@@ -232,7 +232,7 @@ Default shape of the fourteen:
 The `batch` column above is the design. See [implementation.md §7](implementation.md#7-next).
 
 The default delivery is only a seed: **every check accepts every mode** (`report`, `branch`, `pr`,
-`push`), chosen by the maintainer per check, group or repo. No check is report-only by nature.
+`auto`, `push`), chosen by the maintainer per check, group or repo. No check is report-only by nature.
 
 `deps` is a registry lookup and nothing else until a bump breaks the build: only then does an
 agent session start, to fix the breakage. That is the part Renovate does not do.
@@ -253,7 +253,7 @@ checks:
 | key | a repository may set it to |
 |---|---|
 | `enabled` | `false` |
-| `delivery` | the operator's mode or a gentler one: `report` < `branch` < `pr` < `push` |
+| `delivery` | the operator's mode or a gentler one: `report` < `branch` < `pr` < `auto` < `push` |
 | `auto_submit`, `armed` | `false` |
 | `admission` | the operator's or a stricter one: `manual` < `arbiter` < `always` |
 | `cadence_days` | the operator's or longer |
@@ -603,6 +603,7 @@ cadence, sets the pace:
 | `branch` | push `lamplighter/…` to origin | same | same |
 | `pr` | branch + PR, label `lamplighter` | branch + PR, label `lamplighter` | **not available**, falls back to `branch` |
 | `push` | fast-forward the line | same | same |
+| `auto` | per fix, as the validator judges it (§9.2): `push`, `pr`, or a report | same | `push`, `branch`, or a report |
 
 - **`push` is fast-forward only**, onto the tracked line, and every push has a **Revert** action in
   Activity (which is itself a proposal, so it is validated too). **v1:** Revert is not a proposal
@@ -644,6 +645,37 @@ sensitive proposal on a public repo whose delivery is `push` goes the usual way 
 auto-submit) under a neutral branch name and `chore: maintenance`, and is fixed on the line within
 minutes; with `pr` or `branch` it is **held**, on every forge, and a person delivers it with one
 click (neutral title and message) or rejects it. See [implementation.md §7](implementation.md#7-next).
+
+### 9.2 Delivery `auto`
+
+*Built 2026-12-12.* The maintainer picks one mode per check, but how a fix should land depends on
+the fix: a stale sentence can be pushed, a fix that picks between two behaviours wants a reviewer,
+and a fix that rewrites a subsystem is not maintenance at all. With `auto`, the proposal is written
+and validated as any other, and the **validation session**, which did not write it (invariant 2),
+also judges how it lands, with `judge_landing` before `finish`:
+
+| verdict | when | lands as |
+|---|---|---|
+| `push` | a simple to medium change with nothing for a person to decide | `push` |
+| `review` | it makes a design decision (an API, a format, a dependency, a behaviour, a trade-off), or the validator is unsure | `pr` (`branch` on bare git) |
+| `report` | a big overhaul: it reshapes modules or changes the architecture | not delivered: a report in Activity |
+
+- The proposal's `delivery` stays `auto` until validation accepts the change; it then becomes the
+  mode the verdict resolved to, and the verdict, its reason and the diff's size are kept on the
+  proposal (`proposals.landing`). From there the fix goes the way of that mode: the sensitive hold,
+  the CI gate, approval or auto-submit (`auto_submit` still decides whether a person approves).
+- **The size cap**: a `push` verdict on a diff over `AUTO_PUSH_MAX_LINES` (300) changed lines or
+  `AUTO_PUSH_MAX_FILES` (15) files, lockfiles not counted, becomes a review. The validator judges
+  "simple to medium"; the cap makes sure a misjudgement never fast-forwards a large change. No
+  verdict counts as a doubt, so a review. The why goes into the Activity item and the PR body.
+- **An overhaul** ends the proposal `reported`: nothing reaches the forge, its findings return to
+  admitted and blocked until their input changes (so the same overhaul is not written again every
+  round), and a `report` item in Activity carries it, linked to the proposal and its diff. A person
+  **marks it seen** (the findings stay known work), **dismisses** it (its findings are dismissed,
+  until their input changes), or **retries** the findings from the repo page to have it written
+  again. A report item does not count toward the attention cap.
+- In the in-repo file (§5.4), `auto` ranks between `pr` and `push`: a repository may narrow the
+  operator's `push` to `auto`, or `auto` to `pr`, never `auto` to `push`.
 
 ---
 

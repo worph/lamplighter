@@ -5,12 +5,12 @@ import type { App } from '../context.js'
 import { now } from '../db/index.js'
 import { listEvents, logEvent } from '../events.js'
 import { lastDecision, listFindings } from '../findings/index.js'
-import { personDecides, policyChanged, watchAdmission } from '../admission/index.js'
+import { dismissReport, personDecides, policyChanged, watchAdmission } from '../admission/index.js'
 import { credentialRow, forgeApi, forgeRow, listCredentials, listForges } from '../forges/index.js'
 import { addCredential, asAnyCredential, assertPinnable, credentialFor, credentialView, forgeView, normalizeToken, patchCredential } from '../forges/auth.js'
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
-import { getItem, listItems, resolveItem } from '../activity/index.js'
+import { AWAITING_KINDS, getItem, listItems, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
 import { getFinding, retryFinding, unblockFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
@@ -112,7 +112,8 @@ export function registerApi(f: FastifyInstance, app: App): void {
       repos: counts('SELECT COUNT(*) AS n FROM repos'),
       open_findings: counts("SELECT COUNT(*) AS n FROM findings WHERE state IN ('open','admitted','proposed')"),
       not_now: counts("SELECT COUNT(*) AS n FROM findings WHERE state IN ('deferred','declined')"),
-      inbox: counts("SELECT COUNT(*) AS n FROM activity WHERE state = 'open'"),
+      // Only what waits on a person: records (pushed) and reports sit in the Activity log, not the badge.
+      inbox: counts(`SELECT COUNT(*) AS n FROM activity WHERE state = 'open' AND kind IN (${AWAITING_KINDS.map((k) => `'${k}'`).join(',')})`),
       schedule: app.schedule(),
       inference: { driver: app.config.current.inference.driver, url: app.config.current.inference.url },
       check_errors: app.checks.errors,
@@ -279,7 +280,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
     if (!p) throw Object.assign(new Error('no such proposal'), { statusCode: 404 })
     const ids = JSON.parse(p.finding_ids) as string[]
     const findings = ids.map((id) => app.db.prepare('SELECT id, title, anchor, category, severity, state FROM findings WHERE id = ?').get(id)).filter(Boolean)
-    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null, findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
+    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null, landing: p.landing ? JSON.parse(p.landing) : null, findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
   })
   f.post('/api/v1/proposals/:id/approve', async (req) => deliver(app, (req.params as { id: string }).id, 'operator'))
   f.post('/api/v1/proposals/:id/reject', async (req) => {
@@ -288,6 +289,11 @@ export function registerApi(f: FastifyInstance, app: App): void {
   })
   f.post('/api/v1/proposals/:id/merge', async (req) => mergeBranch(app, (req.params as { id: string }).id, 'operator'))
   f.post('/api/v1/proposals/:id/revert', async (req) => revertPush(app, (req.params as { id: string }).id, 'operator'))
+  // Delivery auto reported an overhaul: a person dismisses its findings (marking it seen is /activity/:id/resolve).
+  f.post('/api/v1/proposals/:id/dismiss', async (req) => {
+    const { reason } = z.object({ reason: z.string().max(800).default('') }).parse(req.body ?? {})
+    return dismissReport(app, (req.params as { id: string }).id, reason, 'operator')
+  })
 
   // ── activity ──────────────────────────────────────────────────────────────────────────
   f.get('/api/v1/activity', async (req) => {

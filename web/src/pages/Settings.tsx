@@ -440,7 +440,7 @@ function Checks({ s }: { s: SettingsView }) {
                 <td className="px-2 py-2"><input type="checkbox" checked={c.settings.enabled} onChange={(e) => put.mutate({ check: c.kind, p: { enabled: e.target.checked } })} /></td>
                 <td className="px-2 py-2">
                   <select className={`${inputCls} !w-auto !py-1`} value={c.settings.delivery} onChange={(e) => put.mutate({ check: c.kind, p: { delivery: e.target.value as CheckSettings['delivery'] } })}>
-                    {['report', 'branch', 'pr', 'push'].map((d) => <option key={d}>{d}</option>)}
+                    {['report', 'branch', 'pr', 'auto', 'push'].map((d) => <option key={d} title={d === 'auto' ? 'The validator judges each fix: a push when it is plain, a PR when it decides something or is unsure, a report when it is an overhaul' : undefined}>{d}</option>)}
                   </select></td>
                 <td className="px-2 py-2"><input type="checkbox" checked={c.settings.armed} onChange={(e) => put.mutate({ check: c.kind, p: { armed: e.target.checked } })} /></td>
                 <td className="px-2 py-2"><input type="checkbox" checked={c.settings.auto_submit} onChange={(e) => put.mutate({ check: c.kind, p: { auto_submit: e.target.checked } })} /></td>

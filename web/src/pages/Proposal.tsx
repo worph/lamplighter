@@ -124,6 +124,7 @@ export default function Proposal() {
           <Badge tone={stateTone(p.state)}>{p.state}</Badge>
           <Badge>{p.check_kind}</Badge>
           <Badge>delivery: {p.delivery}</Badge>
+          {p.landing && <Badge tone="blue">auto → {p.landing.delivery}</Badge>}
           {p.sensitive ? <Badge tone="red">sensitive</Badge> : null}
           <code>{p.branch}</code>
           <span><Sha sha={p.base_sha} />..<Sha sha={p.head_sha} /></span>
@@ -131,6 +132,13 @@ export default function Proposal() {
         </div>
       </div>
       <Card title="Decision"><ProposalActions p={p} onDone={() => { void qc.invalidateQueries({ queryKey: ['proposal', id] }); void qc.invalidateQueries({ queryKey: ['activity'] }) }} />
+        {p.landing && (
+          <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
+            <strong>Delivery auto → {p.landing.delivery}</strong>{p.landing.verdict === 'none' ? '' : ` (validator: ${p.landing.verdict})`}: {p.landing.why}
+            {p.landing.capped && <> Not pushed: {p.landing.capped}.</>}
+            <span className="text-xs text-stone-500"> · {p.landing.stats.files} file(s), {p.landing.stats.lines} line(s) changed, lockfiles aside</span>
+          </p>
+        )}
         {p.error && <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">{p.error}</p>}
       </Card>
       <div className="grid gap-4 lg:grid-cols-2">

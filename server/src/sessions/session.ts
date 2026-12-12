@@ -26,6 +26,15 @@ export interface ArbiterBrief {
   decisions: ArbiterDecision[]
 }
 
+/** How a fix should land, as the validator of a delivery-`auto` proposal judges it (§9.2). */
+export const LANDINGS = ['push', 'review', 'report'] as const
+export type LandingVerdict = (typeof LANDINGS)[number]
+
+/** A validation session of a delivery-`auto` proposal: it also judges how the fix lands. */
+export interface LandingBrief {
+  verdict?: { landing: LandingVerdict; why: string }
+}
+
 /**
  * One model session against one worktree. Lives in memory only: the token is minted here, handed
  * to the model, and dies with the session (Touchstone's workshop session, services/workshop.ts).
@@ -41,6 +50,8 @@ export interface Session {
   check?: CheckDef
   /** Arbiter sessions only. */
   arbiter?: ArbiterBrief
+  /** Validation sessions of a delivery-`auto` proposal only. */
+  landing?: LandingBrief
   /** The host worktree: commits, fingerprints and repo context are read from it, never by running its code. */
   worktree: string
   /** Where the tools act: the worktree itself, or the session's sandbox. */

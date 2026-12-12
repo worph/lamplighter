@@ -318,4 +318,7 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE usage ADD COLUMN models TEXT;
    UPDATE usage SET kind = (SELECT kind FROM rounds WHERE rounds.id = usage.round_id) WHERE round_id IS NOT NULL;
    CREATE INDEX usage_at ON usage(at);`,
+  // 0.18.0: delivery `auto`. How the validator judged the fix should land (JSON `Landing`); the
+  // proposal's `delivery` then holds the mode it resolved to.
+  `ALTER TABLE proposals ADD COLUMN landing TEXT;`,
 ]

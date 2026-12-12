@@ -230,7 +230,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
   tool({
     name: 'set_check_settings', title: 'Set check settings', scope: 'both',
     description:
-      'Change a check’s switches (enabled, delivery report|branch|pr|push, auto_submit, armed, cadence_days, admission always|arbiter|manual, lean admit|defer) globally, for a group, or for one repo.',
+      'Change a check’s switches (enabled, delivery report|branch|pr|auto|push (auto: the validator picks push, PR or report per fix), auto_submit, armed, cadence_days, admission always|arbiter|manual, lean admit|defer) globally, for a group, or for one repo.',
     schema: z.object({ level: z.enum(['global', 'group', 'repo']), id: z.string().optional(), check: kind, settings: checkSettingsSchema }),
     async run(app, { level, id, check, settings }, caller) {
       const scope = listRepos(app.db).filter((r) => level === 'global' || (level === 'group' ? r.group_id === id : r.key === id))

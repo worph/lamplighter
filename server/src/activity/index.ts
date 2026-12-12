@@ -68,15 +68,22 @@ const CHECK_OF = `COALESCE(
   (SELECT check_kind FROM rounds WHERE id = activity.ref_id),
   CASE WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'job.%' THEN substr(activity.ref_id, 5) END)`
 
-export function listItems(db: Db, f: { state?: 'open' | 'resolved'; repo?: string; check?: string; limit?: number } = {}): (ActivityRow & { check_kind: string | null })[] {
+/** What an item's `ref_id` names: a report is a round's, or (delivery auto, §9.2) a reported proposal's. */
+const REF_KIND = `CASE
+  WHEN EXISTS (SELECT 1 FROM proposals WHERE id = activity.ref_id) THEN 'proposal'
+  WHEN EXISTS (SELECT 1 FROM rounds WHERE id = activity.ref_id) THEN 'round' END`
+
+export type ListedItem = ActivityRow & { check_kind: string | null; ref_kind: 'proposal' | 'round' | null }
+
+export function listItems(db: Db, f: { state?: 'open' | 'resolved'; repo?: string; check?: string; limit?: number } = {}): ListedItem[] {
   const where: string[] = []
   const args: unknown[] = []
   if (f.state) where.push('state = ?'), args.push(f.state)
   if (f.repo) where.push('repo_key = ?'), args.push(f.repo)
   if (f.check) where.push(`${CHECK_OF} = ?`), args.push(f.check)
   return db
-    .prepare(`SELECT activity.*, ${CHECK_OF} AS check_kind FROM activity ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`)
-    .all(...args, Math.min(f.limit ?? 200, 1000)) as (ActivityRow & { check_kind: string | null })[]
+    .prepare(`SELECT activity.*, ${CHECK_OF} AS check_kind, ${REF_KIND} AS ref_kind FROM activity ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`)
+    .all(...args, Math.min(f.limit ?? 200, 1000)) as ListedItem[]
 }
 
 /**

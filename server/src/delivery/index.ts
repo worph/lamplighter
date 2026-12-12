@@ -13,12 +13,132 @@ import { deleteOwnBranch, fastForwardLine, LineMovedError, pushOwnBranch } from 
 import { renderMechanical, type Mechanical } from '../sandbox/validate.js'
 import type { CiCheck } from '../forges/types.js'
 
+/**
+ * `reported`: delivery `auto` judged the validated change an overhaul. Nothing is delivered; a
+ * report item in Activity shows it, and its findings wait (blocked until their input changes) for
+ * a person to read it, dismiss them, or retry.
+ */
 export type ProposalState =
-  | 'drafting' | 'validating' | 'ci' | 'ready' | 'held' | 'submitted' | 'landed' | 'rejected' | 'failed' | 'stale' | 'reverted'
+  | 'drafting' | 'validating' | 'ci' | 'ready' | 'held' | 'submitted' | 'landed' | 'rejected' | 'failed' | 'stale' | 'reverted' | 'reported'
 
 /** States in which a proposal is still in flight for its (repo, check): no second one is started. */
 export const IN_FLIGHT = ['drafting', 'validating', 'ci', 'ready', 'held', 'submitted'] as const
 export const IN_FLIGHT_SQL = IN_FLIGHT.map((s) => `'${s}'`).join(',')
+
+// ── delivery auto (§9.2) ────────────────────────────────────────────────────────────────────
+
+/**
+ * The most a fix may change and still be pushed by `auto`, lockfiles not counted: past either,
+ * a push verdict becomes a review. "Simple to medium" is the validator's judgement; this is the
+ * floor under it, so a model's misjudgement never fast-forwards a large change onto the line.
+ */
+export const AUTO_PUSH_MAX_LINES = 300
+export const AUTO_PUSH_MAX_FILES = 15
+
+/** Generated lockfiles: their churn says nothing about how much a change decides. */
+const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|go\.sum|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|flake\.lock)$/
+
+export interface DiffStats {
+  files: number
+  lines: number
+  /** The stored patch was cut (over 400 000 chars): the counts are a lower bound. */
+  truncated: boolean
+}
+
+/** Files and lines (added + removed) a unified diff changes, lockfiles left out. */
+export function diffStats(patch: string, truncated = false): DiffStats {
+  let files = 0
+  let lines = 0
+  let lock = false
+  for (const l of patch.split('\n')) {
+    if (l.startsWith('diff --git ')) {
+      const path = / b\/(.+)$/.exec(l)?.[1] ?? ''
+      lock = LOCKFILE.test(path)
+      if (!lock) files++
+    } else if (!lock && (l.startsWith('+') || l.startsWith('-')) && !l.startsWith('+++ ') && !l.startsWith('--- ')) lines++
+  }
+  return { files, lines, truncated }
+}
+
+/** How an `auto` proposal was judged to land, kept on the proposal (`landing`). */
+export interface Landing {
+  /** What the validator said; `none` when it gave no verdict. */
+  verdict: 'push' | 'review' | 'report' | 'none'
+  /** The mode it resolved to. */
+  delivery: 'push' | 'pr' | 'branch' | 'report'
+  why: string
+  /** Set when the size cap overrode a push verdict. */
+  capped?: string
+  stats: DiffStats
+}
+
+/**
+ * Resolve `auto` for one validated proposal: the validator's verdict, under the size cap. No
+ * verdict is a doubt, and a doubt goes to review. Review is a PR, or a branch where the forge has
+ * no PRs (bare git).
+ */
+export function judgeLanding(verdict: { landing: 'push' | 'review' | 'report'; why: string } | undefined, stats: DiffStats, forgeKind: string): Landing {
+  const review = forgeKind === 'git' ? 'branch' : 'pr'
+  if (!verdict) return { verdict: 'none', delivery: review, why: 'the validator did not say how it should land, so a person reviews it', stats }
+  if (verdict.landing === 'report') return { verdict: 'report', delivery: 'report', why: verdict.why, stats }
+  if (verdict.landing === 'review') return { verdict: 'review', delivery: review, why: verdict.why, stats }
+  const over = [
+    stats.truncated && 'the diff is too large to store whole',
+    stats.lines > AUTO_PUSH_MAX_LINES && `${stats.lines} lines changed (push takes at most ${AUTO_PUSH_MAX_LINES})`,
+    stats.files > AUTO_PUSH_MAX_FILES && `${stats.files} files changed (push takes at most ${AUTO_PUSH_MAX_FILES})`,
+  ].filter(Boolean) as string[]
+  if (over.length) return { verdict: 'push', delivery: review, why: verdict.why, capped: over.join('; '), stats }
+  return { verdict: 'push', delivery: 'push', why: verdict.why, stats }
+}
+
+export function landingOf(p: ProposalRow): Landing | undefined {
+  return p.landing ? (JSON.parse(p.landing) as Landing) : undefined
+}
+
+/** One line for an Activity item: how `auto` decided, or nothing for a fixed mode. */
+function landingNote(p: ProposalRow): string {
+  const l = landingOf(p)
+  if (!l) return ''
+  return `\nauto → ${l.delivery}: ${l.why}${l.capped ? ` (pushed only below the size cap: ${l.capped})` : ''}`
+}
+
+/**
+ * Apply the judgement to a validated `auto` proposal: its `delivery` becomes the mode it resolved
+ * to, so everything after (sensitive hold, CI gate, approval or auto-submit) treats it as that mode.
+ */
+export function resolveLanding(app: App, id: string, verdict: { landing: 'push' | 'review' | 'report'; why: string } | undefined): Landing {
+  const p = mustGet(app, id)
+  const repo = getRepo(app.db, p.repo_key)
+  const patch = p.patch ?? ''
+  const landing = judgeLanding(verdict, diffStats(patch, patch.length >= PATCH_MAX), forgeRow(app.db, repo.forge_id).kind)
+  app.db.prepare('UPDATE proposals SET delivery = ?, landing = ?, updated_at = ? WHERE id = ?').run(landing.delivery, JSON.stringify(landing), now(), id)
+  logEvent(app.db, {
+    code: 'LANDING_JUDGED', repo: repo.key,
+    message: `${p.check_kind} proposal: auto → ${landing.delivery} (${landing.verdict === 'none' ? 'no verdict' : `validator: ${landing.verdict}`}${landing.capped ? `; capped: ${landing.capped}` : ''})`,
+    detail: { proposal: id },
+  })
+  return landing
+}
+
+/** What the engine keeps of a proposal's patch; a patch this long was cut. */
+export const PATCH_MAX = 400_000
+
+/**
+ * The validator judged an overhaul: deliver nothing. The proposal ends `reported`, its findings go
+ * back admitted and blocked until their input changes (so the same overhaul is not written again
+ * every round), and a report item in Activity carries it: a person marks it seen, dismisses the
+ * findings, or retries them.
+ */
+function reportOverhaul(app: App, p: ProposalRow, repo: RepoRow) {
+  setState(app, p.id, 'reported', { error: `judged an overhaul: ${landingOf(p)?.why ?? 'too large to land as maintenance'}` })
+  releaseFindings(app, p, 'admitted', true)
+  addItem(app.db, {
+    kind: 'report', repo: repo.key, ref: p.id, sensitive: !!p.sensitive,
+    title: `Overhaul, not delivered: ${title(p)}`,
+    body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · validated, then judged too large to land as maintenance.${landingNote(p)}\nMark it seen to keep the findings as known work, or dismiss them. A retry writes the fix again.`,
+  })
+  logEvent(app.db, { code: 'PROPOSAL_REPORTED', repo: repo.key, message: `${p.check_kind} proposal judged an overhaul: reported, not delivered`, detail: { proposal: p.id } })
+}
 
 /**
  * The CI gate's record on a proposal (§7.3 step 4). `success`/`failure`: what the repository's CI
@@ -50,7 +170,10 @@ export interface ProposalRow {
   base_sha: string
   head_sha: string | null
   state: ProposalState
-  delivery: 'branch' | 'pr' | 'push' | 'report'
+  /** `auto` until validation resolves it (§9.2); then the mode it resolved to. */
+  delivery: 'branch' | 'pr' | 'push' | 'report' | 'auto'
+  /** JSON `Landing`, once validation judged an `auto` proposal. */
+  landing: string | null
   sensitive: number
   finding_ids: string
   summary: string | null
@@ -159,8 +282,12 @@ function setCi(app: App, id: string, ci: CiGate) {
  * way, under a neutral branch name and commit message, and is fixed on the line within minutes.
  */
 export async function afterReady(app: App, id: string): Promise<void> {
+  // Validation resolves `auto` before this; one that reaches here unjudged is a doubt: review.
+  if (mustGet(app, id).delivery === 'auto') resolveLanding(app, id, undefined)
   const p = mustGet(app, id)
   const repo = getRepo(app.db, p.repo_key)
+  // An overhaul stays in Lamplighter: nothing reaches the forge, so nothing needs holding either.
+  if (p.delivery === 'report') return reportOverhaul(app, p, repo)
   if (p.sensitive && p.delivery !== 'push' && (await visibility(app, repo)) === 'public') {
     setState(app, id, 'held')
     addItem(app.db, {
@@ -306,7 +433,7 @@ async function offer(app: App, id: string): Promise<void> {
   addItem(app.db, {
     kind: 'proposal-ready', repo: repo.key, ref: id, sensitive: !!p.sensitive,
     title: title(p),
-    body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${ci ? ` · CI: ${ci.state}` : ''}${waiting}`,
+    body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${ci ? ` · CI: ${ci.state}` : ''}${waiting}${landingNote(p)}`,
   })
 }
 
@@ -361,6 +488,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
   const p = mustGet(app, id)
   if (p.state !== 'ready' && p.state !== 'held') throw new Error(`proposal is ${p.state}, not ready`)
   if (!p.head_sha) throw new Error('proposal has no commit')
+  if (p.delivery === 'report' || p.delivery === 'auto') throw new Error(`delivery is ${p.delivery}: nothing to deliver`)
   const repo = getRepo(app.db, p.repo_key)
   const forge = forgeRow(app.db, repo.forge_id)
   assertCanDeliver(app, repo)
@@ -370,7 +498,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
       await fastForwardLine(app.mirrors, repo, p.head_sha)
       await dropCiBranch(app, p, repo)
       markLanded(app, p, 'delivered')
-      addItem(app.db, { kind: 'pushed', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Pushed to ${repo.line}: ${title(p)}`, body: `${p.head_sha.slice(0, 10)} fast-forwarded ${repo.line}. Revert is one click.` })
+      addItem(app.db, { kind: 'pushed', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Pushed to ${repo.line}: ${title(p)}`, body: `${p.head_sha.slice(0, 10)} fast-forwarded ${repo.line}. Revert is one click.${landingNote(p)}` })
     } else if (p.delivery === 'pr' && forge.kind !== 'git') {
       await pushOwnBranch(app.mirrors, repo, branch, p.head_sha)
       const api = apiFor(app.db, repo)
@@ -384,12 +512,12 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
       }
       setState(app, id, 'submitted', { submitted_ref: JSON.stringify(pr) })
       resolveFor(app.db, id, 'delivered')
-      addItem(app.db, { kind: 'pr-open', repo: repo.key, ref: id, url: pr.url, sensitive: !!p.sensitive, title: `PR #${pr.number}: ${title(p)}`, body: `Review it on the forge. Lamplighter follows it and cleans up its branch when it is merged or closed.` })
+      addItem(app.db, { kind: 'pr-open', repo: repo.key, ref: id, url: pr.url, sensitive: !!p.sensitive, title: `PR #${pr.number}: ${title(p)}`, body: `Review it on the forge. Lamplighter follows it and cleans up its branch when it is merged or closed.${landingNote(p)}` })
     } else {
       await pushOwnBranch(app.mirrors, repo, branch, p.head_sha)
       setState(app, id, 'submitted', { submitted_ref: JSON.stringify({ branch }) })
       resolveFor(app.db, id, 'delivered')
-      addItem(app.db, { kind: 'branch-open', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Branch ${branch}: ${title(p)}`, body: `Pushed to ${repo.key}. Merge fast-forwards ${repo.line}; Close deletes the branch.` })
+      addItem(app.db, { kind: 'branch-open', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Branch ${branch}: ${title(p)}`, body: `Pushed to ${repo.key}. Merge fast-forwards ${repo.line}; Close deletes the branch.${landingNote(p)}` })
     }
   } catch (err) {
     if (err instanceof LineMovedError) {
@@ -464,6 +592,8 @@ function prBody(p: ProposalRow): string {
   }
   const proofs = [ciPassed && "the repository's CI", tests?.ran && "the repository's tests in a sandbox"].filter(Boolean)
   const by = [...proofs, 'an independent review session'].join(', ')
+  const l = landingOf(p)
+  if (l) evidence += `\n\n### Why this is a pull request\n\n${l.capped ? `The validator judged it plain enough to push, but it is past the size Lamplighter pushes by itself: ${l.capped}.` : l.why}`
   return `${body}${evidence}\n\n---\n_Prepared by Lamplighter (${p.check_kind}), validated by ${by}. Proposal \`${p.id}\`._`
 }
 

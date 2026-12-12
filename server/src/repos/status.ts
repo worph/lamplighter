@@ -61,11 +61,12 @@ function counts(app: App, repo: string, check: string): Counts {
   return { open: r.open ?? 0, admitted: r.admitted ?? 0, blocked: r.blocked ?? 0 }
 }
 
-function lastFailure(app: App, repo: string, check: string): { at: string; why: string } | undefined {
+/** The last attempt that blocked findings: a failed fix, or an overhaul delivery auto reported (§9.2). */
+function lastFailure(app: App, repo: string, check: string): { at: string; why: string; reported: boolean } | undefined {
   const p = app.db
-    .prepare("SELECT updated_at, error FROM proposals WHERE repo_key = ? AND check_kind = ? AND state = 'failed' ORDER BY updated_at DESC LIMIT 1")
-    .get(repo, check) as { updated_at: string; error: string | null } | undefined
-  return p ? { at: p.updated_at, why: (p.error ?? '').slice(0, 300) } : undefined
+    .prepare("SELECT updated_at, error, state FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN ('failed','reported') ORDER BY updated_at DESC LIMIT 1")
+    .get(repo, check) as { updated_at: string; error: string | null; state: string } | undefined
+  return p ? { at: p.updated_at, why: (p.error ?? '').slice(0, 300), reported: p.state === 'reported' } : undefined
 }
 
 /**
@@ -96,6 +97,9 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
   const eligible = c.admitted - c.blocked
   if (!eligible) {
     if (c.blocked) {
+      if (lastFailure(app, repo.key, def.kind)?.reported) {
+        return { code: 'blocked', text: `${c.blocked} finding(s) need an overhaul: the fix was reported in Activity, not delivered (mark it seen, dismiss them, or retry)`, action: 'retry', ...blockedInfo() }
+      }
       return { code: 'blocked', text: `${c.blocked} finding(s) blocked after a failed attempt: not retried until their code changes`, action: 'retry', ...blockedInfo() }
     }
     if (c.open) return { code: 'judging', text: `${c.open} finding(s) not judged yet: admission (rule or arbiter) decides which become work`, blocked: 0 }

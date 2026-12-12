@@ -2,7 +2,7 @@ import picomatch from 'picomatch'
 import { z } from 'zod/v3'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { ToolSpec } from '../inference/types.js'
-import { SESSION_SLACK_S, type Session } from '../sessions/session.js'
+import { LANDINGS, SESSION_SLACK_S, type Session } from '../sessions/session.js'
 import { ToolInputError } from '../sessions/workspace.js'
 
 /**
@@ -204,11 +204,24 @@ export const WORKSPACE_TOOLS = [
     },
   }),
   def({
+    name: 'judge_landing',
+    description:
+      'Validator of an auto-delivered change only, before finish: how the change should land. push: a simple to medium fix with nothing for a person to decide. review: it makes a design decision, or you are unsure (a pull request). report: a big overhaul, not delivered (a person reads it).',
+    schema: z.object({ landing: z.enum(LANDINGS), why: z.string().min(10).max(800) }),
+    async run(s, { landing, why }) {
+      if (!s.landing) throw new ToolInputError('only the validator of an auto-delivered change judges how it lands')
+      s.landing.verdict = { landing, why }
+      return `landing recorded: ${landing}`
+    },
+  }),
+  def({
     name: 'finish',
     description:
       'End the session. summary: for a review, the report (markdown); for a fix, the change description — first line is the title.',
     schema: z.object({ summary: z.string().min(1).max(20000) }),
     async run(s, { summary }) {
+      // A change the validator accepts needs a landing; one it objects to is repaired or fails anyway.
+      if (s.landing && !s.landing.verdict && !s.findings.length) throw new ToolInputError('call judge_landing first: how this change should land (push, review or report)')
       s.done = { status: 'finished', text: summary }
       return 'session finished — stop now'
     },
@@ -230,6 +243,7 @@ function offered(s: Session, t: (typeof WORKSPACE_TOOLS)[number]): boolean {
   if (t.exec && !s.ws.exec) return false
   if (t.name === 'record_finding') return s.kind === 'round' || s.kind === 'confirm'
   if (t.name === 'decide') return s.kind === 'arbiter'
+  if (t.name === 'judge_landing') return !!s.landing
   if (t.name === 'git_diff') return s.kind !== 'arbiter'
   return true
 }

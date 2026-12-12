@@ -4,6 +4,8 @@ import { logEvent } from '../events.js'
 import { decide, decidedBy, getFinding, type DecisionKind, type FindingRow } from '../findings/index.js'
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { maybePropose } from '../sessions/engine.js'
+import { getProposal } from '../delivery/index.js'
+import { resolveFor } from '../activity/index.js'
 
 /**
  * Admission (§6.4): what a source raised becomes work only once judged. Three tiers, cheapest
@@ -197,4 +199,25 @@ export function personDecides(app: App, id: string, decision: 'take' | 'dismiss'
   if (decision === 'reopen') enqueueArbitration(app, f.repo_key, 'reopen')
   if (decision === 'take' && def) maybePropose(app, getRepo(app.db, f.repo_key), def)
   return f
+}
+
+/**
+ * A person dismisses an overhaul that delivery `auto` reported (§9.2): its findings that still
+ * wait on that attempt are dismissed (won't fix, until their input changes, invariant 7) and the
+ * report item is resolved. Findings that moved on since (fixed elsewhere, retried) are left alone.
+ */
+export function dismissReport(app: App, proposalId: string, reason: string, caller: string): { dismissed: string[] } {
+  const p = getProposal(app.db, proposalId)
+  if (!p) throw Object.assign(new Error(`no proposal ${proposalId}`), { statusCode: 404 })
+  if (p.state !== 'reported') throw Object.assign(new Error(`proposal is ${p.state}, not a reported overhaul`), { statusCode: 409 })
+  const why = reason.trim() || 'Overhaul reported by delivery auto, dismissed.'
+  const dismissed: string[] = []
+  for (const id of JSON.parse(p.finding_ids) as string[]) {
+    const f = getFinding(app.db, id)
+    if (f?.state !== 'admitted' || f.proposal_id || f.failed_by !== p.id) continue
+    personDecides(app, id, 'dismiss', why, caller)
+    dismissed.push(id)
+  }
+  resolveFor(app.db, p.id, 'dismissed', reason.trim() || undefined)
+  return { dismissed }
 }

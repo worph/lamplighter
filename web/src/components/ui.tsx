@@ -46,7 +46,7 @@ export function stateTone(s: string): 'stone' | 'amber' | 'red' | 'green' | 'blu
   if (['open', 'admitted', 'running', 'validating', 'drafting', 'queued', 'ci', 'pending'].includes(s)) return 'amber'
   if (['failed', 'blocked', 'stale', 'failure'].includes(s)) return 'red'
   if (['fixed', 'landed', 'done', 'ready', 'merged', 'success'].includes(s)) return 'green'
-  if (['proposed', 'submitted', 'held'].includes(s)) return 'blue'
+  if (['proposed', 'submitted', 'held', 'reported'].includes(s)) return 'blue'
   if (['dismissed', 'declined', 'rejected', 'reverted'].includes(s)) return 'violet'
   return 'stone'
 }

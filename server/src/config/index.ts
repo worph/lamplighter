@@ -9,7 +9,13 @@ import type { Env } from '../env.js'
  * writes it back into the file with comments kept (Touchstone's controls, 2026-10-27).
  */
 
-export const DELIVERIES = ['report', 'branch', 'pr', 'push'] as const
+/**
+ * Ordered by how much each lets Lamplighter do on its own (a repository may only move down, §5.4).
+ * `auto` lets the validator judge each fix (§9.2): a push for a plain fix, a PR (a branch on bare
+ * git) for one with a decision in it or a doubt, a report for an overhaul. It may push, so it ranks
+ * just below `push`.
+ */
+export const DELIVERIES = ['report', 'branch', 'pr', 'auto', 'push'] as const
 export type Delivery = (typeof DELIVERIES)[number]
 
 /** How a check's findings become work (§6.4): by rule, by the arbiter, or only when a person takes one. */

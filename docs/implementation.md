@@ -89,7 +89,11 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    listed. A rejection the author can act on (review findings, a test regression, a scanner
    finding the change introduced) first gets a repair turn (`repairProposal`, 0.13.0): an author
    session on top of the rejected commit with the objections (`repairPrompt`), a second commit,
-   and validation again; `proposals.repairs` counts them against `schedule.repair_turns`. If validation still records anything once the repair turns are spent (or a repair makes no change), the proposal fails, and its findings return to admitted with
+   and validation again; `proposals.repairs` counts them against `schedule.repair_turns`. With
+   delivery `auto` (architecture §9.2) the validation session is also offered `judge_landing`
+   (`finish` refuses an accepted change without it), and `resolveLanding` turns the verdict, under
+   the size cap of `judgeLanding`, into the proposal's real `delivery`; `report` ends it `reported`
+   with a report item (`dismissReport` in `admission/` dismisses its findings). If validation still records anything once the repair turns are spent (or a repair makes no change), the proposal fails, and its findings return to admitted with
    `blocked_input` set, so the same input is not tried again. Since 0.11.0 only what the attempt
    showed is blocked (a re-scan that still reports some findings blocks only those; a moved line
    blocks nothing), and a person may retry a check's blocked findings (architecture invariant 7).

@@ -217,6 +217,23 @@ export interface ConfirmPromptArgs {
   base: string
   head: string
   addressed: FindingRow[]
+  /** Delivery `auto`: the validator also judges how the change lands (§9.2). */
+  landing?: { line: string; review: 'a pull request' | 'a branch' }
+}
+
+/** Delivery `auto`: what the validator weighs when it judges how a correct change lands. */
+function landingBlock(l: NonNullable<ConfirmPromptArgs['landing']>): string {
+  return [
+    '## How it lands',
+    '',
+    `This check delivers automatically: if the change is correct, you also judge how it lands. Call judge_landing before finish, with one of:`,
+    '',
+    `- **push**: a simple to medium change with nothing for a person to decide. It follows from the findings, there is one obvious way to do it, and it changes no behaviour anyone relies on. It is fast-forwarded onto ${l.line}.`,
+    `- **review**: the change makes a design decision (a public API or file format, a new dependency, a behaviour change, a trade-off between ways to fix it, a judgement about the project's intent), or you are not sure it is plain. It goes to ${l.review} for a person to review.`,
+    '- **report**: a big overhaul. It reshapes modules, rewrites much of a subsystem or changes the architecture: too much to land as maintenance. It is not delivered; a person reads it in Activity and decides.',
+    '',
+    'Between two, pick the more careful one. Size alone does not make an overhaul (a rename across many files can be plain), but Lamplighter never pushes a large diff whatever you judge. `why` is one or two sentences a maintainer reads beside the change.',
+  ].join('\n')
 }
 
 export function confirmPrompt(a: ConfirmPromptArgs): string {
@@ -237,7 +254,10 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
     '1. Call git_diff, then read the changed files and whatever they interact with.',
     '2. For each finding above that is NOT fully fixed, record_finding with its id as existing_id and say what remains.',
     `3. For any NEW problem the change introduces that this check is about (it broke something, removed something still used, documented something false), record_finding without an id. category must be one of: ${a.check.categories.join(', ')}.`,
-    '4. Record nothing when the change is correct. Then call finish with a short verdict.',
+    a.landing
+      ? '4. Record nothing when the change is correct; then call judge_landing (below). Then call finish with a short verdict.'
+      : '4. Record nothing when the change is correct. Then call finish with a short verdict.',
+    ...(a.landing ? ['', landingBlock(a.landing)] : []),
   ].join('\n')
 }
 
