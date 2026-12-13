@@ -15,7 +15,7 @@ import type { RepoRow } from './repos/registry.js'
 import { repoEnv } from './sandbox/repo.js'
 import { SandboxRuntime } from './sandbox/runtime.js'
 import { chownSpec, detectorSpec, sessionSpec } from './sandbox/spec.js'
-import { NEVER_COMMITTED, openSandbox, type SandboxWorkspace } from './sandbox/workspace.js'
+import { largestParts, NEVER_COMMITTED, openSandbox, type SandboxWorkspace } from './sandbox/workspace.js'
 
 const cfg = sandboxSchema.parse({ enabled: true })
 
@@ -82,6 +82,12 @@ describe('sandbox specs (architecture §10.1)', () => {
     })
     g('add', '-A', '--', '.', ...NEVER_COMMITTED)
     expect(g('diff', '--cached', '--name-only', 'HEAD').trim().split('\n')).toEqual(['src/new.js'])
+  })
+
+  it('name where the bulk of a change too large to keep is, largest first', () => {
+    const stat = ['30000000 .yarn/cache/a.zip', '14000000 .yarn/cache/b.zip', '1200000 dist/app.js', '900 README.md', '12 src/x.ts', 'garbage'].join('\n')
+    expect(largestParts(stat)).toBe('.yarn/ (44.0 MB in 2 files), dist/ (1.2 MB in 1 file), README.md (0.0 MB)')
+    expect(largestParts('')).toBe('')
   })
 
   it('give a scanner the clone read-only, and the chown helper CHOWN alone without network', () => {

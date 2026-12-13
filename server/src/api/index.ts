@@ -12,13 +12,13 @@ import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentia
 import { driverFor } from '../inference/index.js'
 import { AWAITING_KINDS, getItem, listItems, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
-import { getFinding, retryFinding, unblockFindings } from '../findings/index.js'
+import { getFinding, retryFinding } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
 import { probeSandbox } from '../sandbox/index.js'
 import { enqueueRound } from '../scheduler/index.js'
-import { maybePropose } from '../sessions/engine.js'
+import { maybePropose, retryFix } from '../sessions/engine.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { SETTING, getSetting, masked, setSetting } from '../settings.js'
 import { randomBytes } from 'node:crypto'
@@ -225,10 +225,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
     const { key, check } = req.params as { key: string; check: string }
     const def = app.checks.get(check)
     if (!def) throw new Error(`no check ${check}`)
-    const repo = getRepo(app.db, key)
-    const unblocked = unblockFindings(app.db, repo.key, def.kind)
-    logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by a person` })
-    return { unblocked, result: maybePropose(app, repo, def, true) }
+    return retryFix(app, getRepo(app.db, key), def, 'a person')
   })
 
   // A person retries one finding, optionally with a note the next author follows.
@@ -303,8 +300,11 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.post('/api/v1/activity/:id/resolve', async (req) => {
     const id = (req.params as { id: string }).id
     const { reason } = z.object({ reason: z.string().optional() }).parse(req.body ?? {})
-    if (!getItem(app.db, id)) throw Object.assign(new Error('no such item'), { statusCode: 404 })
-    resolveItem(app.db, id, 'acknowledged', reason)
+    const item = getItem(app.db, id)
+    if (!item) throw Object.assign(new Error('no such item'), { statusCode: 404 })
+    // A round's report is read; anything else (an alert, a push, an overhaul report) is seen.
+    const roundReport = item.kind === 'report' && !!app.db.prepare('SELECT 1 FROM rounds WHERE id = ?').get(item.ref_id)
+    resolveItem(app.db, id, roundReport ? 'read' : 'seen', reason)
     return { ok: true }
   })
 

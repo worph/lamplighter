@@ -2,7 +2,7 @@ import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { lastDecision, markProposed, reconcile, type FindingRow } from '../findings/index.js'
+import { lastDecision, markProposed, reconcile, unblockFindings, type FindingRow } from '../findings/index.js'
 import { applyRules, enqueueArbitration, pendingCount } from '../admission/index.js'
 import { forgeRow } from '../forges/index.js'
 import { commitIdentity, writeAccess } from '../repos/access.js'
@@ -10,7 +10,7 @@ import { git } from '../forges/gitcli.js'
 import { ownBranch, TRAILER_CHECK, TRAILER_ROUND } from '../forges/refs.js'
 import { driverFor } from '../inference/index.js'
 import { InferenceError } from '../inference/types.js'
-import { addItem, openAlert, openCount } from '../activity/index.js'
+import { addItem, openAlert, openCount, resolveAlerts } from '../activity/index.js'
 import { getGroup, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { authorPrompt, confirmPrompt, repairPrompt, roundPrompt } from './prompt.js'
 import type { Session } from './session.js'
@@ -83,6 +83,8 @@ export async function drive(app: App, s: Session, prompt: string, roundId: strin
   if (s.calls === 0) {
     throw new InferenceError(`the model made no workspace call (is public_url ${cfg.public_url} reachable from the backend?). It said: ${result.text.slice(0, 300)}`, 'missing')
   }
+  // The backend answered and worked: an outage alert from before is over.
+  resolveAlerts(app.db, ['inference.missing', 'inference.auth'], 'recovered', 'the inference backend answered again')
   return result
 }
 
@@ -300,6 +302,18 @@ export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground 
     .run(newId('q'), repo.key, def.kind, foreground ? 1 : 0, foreground ? 'request' : 'round', now())
   app.kick()
   return 'queued'
+}
+
+/**
+ * A person retries a check (the Retry button, `retry_fix`): the findings a failed attempt blocked
+ * become eligible again before their code changes (invariant 7 overridden for this check), a fix is
+ * asked for, and the alert that reported the failed fix is closed: retrying is its answer.
+ */
+export function retryFix(app: App, repo: RepoRow, def: CheckDef, by: string): { unblocked: number; result: string } {
+  const unblocked = unblockFindings(app.db, repo.key, def.kind)
+  logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${by}` })
+  resolveAlerts(app.db, [`job.${def.kind}`], 'retried', `retried by ${by}`, repo.key)
+  return { unblocked, result: maybePropose(app, repo, def, true) }
 }
 
 /**

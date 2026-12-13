@@ -4,12 +4,12 @@ import { CHECK_KINDS } from '../checks/index.js'
 import { checkSettingsSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { listEvents, logEvent } from '../events.js'
-import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings, unblockFindings } from '../findings/index.js'
+import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings } from '../findings/index.js'
 import { personDecides, policyChanged, watchAdmission } from '../admission/index.js'
 import { listItems } from '../activity/index.js'
 import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy } from '../repos/registry.js'
 import { enqueueRound } from '../scheduler/index.js'
-import { maybePropose } from '../sessions/engine.js'
+import { maybePropose, retryFix } from '../sessions/engine.js'
 import { checkForge, writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { qualityReport } from '../quality/index.js'
@@ -205,10 +205,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
     async run(app, { repo, check }, caller) {
       const def = app.checks.get(check)
       if (!def) throw new Error(`no check ${check}`)
-      const r = getRepo(app.db, repo)
-      const unblocked = unblockFindings(app.db, r.key, def.kind)
-      logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: r.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${caller}` })
-      return { unblocked, result: maybePropose(app, r, def, true) }
+      return retryFix(app, getRepo(app.db, repo), def, caller)
     },
   }),
   tool({

@@ -5,7 +5,7 @@ import { listRepos, getRepo, settingsFor, type RepoRow } from '../repos/registry
 import { runAuthor, runRound, sweepFixes, type QueueRow } from '../sessions/engine.js'
 import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js'
 import { checkAllForges } from '../repos/access.js'
-import { openAlert } from '../activity/index.js'
+import { openAlert, recoverJobAlerts } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
 import { returnToAdmitted } from '../findings/index.js'
 
@@ -209,6 +209,9 @@ export class Scheduler {
       }
       // Best effort: retryAutoSubmits logs each failed delivery itself; the next tick tries again.
       await retryAutoSubmits(this.app).catch(() => undefined)
+      // A failed job's alert closes once the same job has since ended well, freeing the attention cap.
+      const recovered = recoverJobAlerts(this.app.db)
+      if (recovered) logEvent(this.app.db, { code: 'ALERTS_RECOVERED', message: `${recovered} job alert(s) closed: a later job on the same check succeeded` })
       // Fixes a round's end did not start because something held them then (the attention cap,
       // a fix in flight, the check not armed): start the ones whose gate has since opened.
       const swept = sweepFixes(this.app)

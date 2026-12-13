@@ -59,6 +59,37 @@ export function openAlert(db: Db, code: string, title: string, body: string, rep
   if (!hasOpenAlert(db, code, repo)) addItem(db, { kind: 'alert', ref: code, title, body, repo })
 }
 
+/** Close the open alerts with these codes (box-wide ones when `repo` is not given): their cause is gone. */
+export function resolveAlerts(db: Db, codes: string[], resolution: string, reason: string, repo?: string): number {
+  if (!codes.length) return 0
+  return db
+    .prepare(`UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_at = ? WHERE kind = 'alert' AND state = 'open' AND repo_key IS ? AND ref_id IN (${codes.map(() => '?').join(',')})`)
+    .run(resolution, reason, now(), repo ?? null, ...codes).changes
+}
+
+/** The job a `job.<check>` alert's title names ("A author job failed"). */
+const JOB_OF_TITLE = /^A (round|author|arbitrate) job failed$/
+
+/**
+ * A `job.<check>` alert reports one failed job; it is over once a job of the same kind on the same
+ * repo and check has since ended well. Closing it frees the repo's attention cap, which an alert
+ * nobody reads would otherwise hold forever. Returns how many were closed.
+ */
+export function recoverJobAlerts(db: Db): number {
+  const open = db
+    .prepare("SELECT id, title, repo_key, substr(ref_id, 5) AS check_kind, created_at FROM activity WHERE kind = 'alert' AND state = 'open' AND ref_id LIKE 'job.%' AND repo_key IS NOT NULL")
+    .all() as { id: string; title: string; repo_key: string; check_kind: string; created_at: string }[]
+  const later = db.prepare("SELECT 1 FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = ? AND status = 'done' AND started_at > ? LIMIT 1")
+  let n = 0
+  for (const a of open) {
+    const job = JOB_OF_TITLE.exec(a.title)?.[1]
+    if (!job || !later.get(a.repo_key, a.check_kind, job, a.created_at)) continue
+    resolveItem(db, a.id, 'recovered', `a later ${job} job on this check succeeded`)
+    n++
+  }
+  return n
+}
+
 /**
  * The check an item is about, derived rather than stored: a proposal's or a round's check, or the
  * check a `job.<check>` alert names. Null for box-wide alerts (inference, sandbox, a forge).

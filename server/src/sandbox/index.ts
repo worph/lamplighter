@@ -1,3 +1,4 @@
+import { resolveAlerts } from '../activity/index.js'
 import type { App } from '../context.js'
 import { LocalWorkspace, type Workspace } from '../sessions/workspace.js'
 import { ensureInfra, reapOrphans, trimCaches } from './infra.js'
@@ -27,7 +28,11 @@ export type SessionWorkspace = Workspace & { dispose?(): Promise<void> }
 export async function openWorkspace(app: App, o: { sessionId: string; worktree: string; head: string }): Promise<SessionWorkspace> {
   const rt = sandboxRuntime(app)
   if (!rt) return new LocalWorkspace(o.worktree)
-  return openSandbox(rt, app.config.current.sandbox, o)
+  const ws = await openSandbox(rt, app.config.current.sandbox, o)
+  // Docker answered and a container started: an outage alert from before is over. An image alert
+  // is about one image, so it stays until a person reads it.
+  resolveAlerts(app.db, ['sandbox.unreachable', 'sandbox.container'], 'recovered', 'a sandbox opened again')
+  return ws
 }
 
 export function isSandbox(ws: Workspace): ws is SandboxWorkspace {

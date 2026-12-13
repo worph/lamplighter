@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { addItem, listItems, openAlert, openCount, resolveItem } from './activity/index.js'
+import { addItem, listItems, openAlert, openCount, recoverJobAlerts, resolveAlerts, resolveItem } from './activity/index.js'
 import { lamps } from './api/index.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
@@ -73,6 +73,38 @@ describe('the attention cap', () => {
     expect(items[0]!.check_kind).toBe('docs')
     expect(openCount(db, 'f~r')).toBe(1)
     expect(listItems(db, { state: 'open', check: 'docs' }).map((i) => i.title)).toEqual(['A author job failed'])
+  })
+
+  it("a failed job's alert closes once the same job on the same check has since ended well", () => {
+    const { db } = setup()
+    const round = (id: string, check: string, kind: string, status: string, at: string) =>
+      db.prepare("INSERT INTO rounds (id, repo_key, check_kind, check_revision, kind, scope, head_sha, trigger, status, started_at) VALUES (?, 'f~r', ?, 1, ?, 'full', 'abc', 'round', ?, ?)").run(id, check, kind, status, at)
+    openAlert(db, 'job.docs', 'A author job failed', 'too big', 'f~r')
+    openAlert(db, 'job.cve', 'A author job failed', 'too big', 'f~r')
+    const at = listItems(db, { state: 'open' })[0]!.created_at
+    const later = new Date(Date.parse(at) + 1000).toISOString()
+    // A review round, another check's author, or a failed author does not end a docs author alert.
+    round('ra', 'docs', 'round', 'done', later)
+    round('rb', 'quality', 'author', 'done', later)
+    round('rc', 'docs', 'author', 'failed', later)
+    round('rd', 'cve', 'author', 'done', '2000-01-01')
+    expect(recoverJobAlerts(db)).toBe(0)
+    expect(openCount(db, 'f~r')).toBe(2)
+    round('re', 'docs', 'author', 'done', later)
+    expect(recoverJobAlerts(db)).toBe(1)
+    const [cve] = listItems(db, { state: 'open', repo: 'f~r' })
+    expect(cve!.check_kind).toBe('cve')
+    expect(listItems(db, { state: 'resolved' })[0]).toMatchObject({ check_kind: 'docs', resolution: 'recovered' })
+  })
+
+  it('box-wide alerts close by code, and a repo alert with the same code is left alone', () => {
+    const { db } = setup()
+    openAlert(db, 'inference.missing', 'Inference backend unreachable', 'x')
+    openAlert(db, 'job.docs', 'A author job failed', 'x', 'f~r')
+    expect(resolveAlerts(db, ['inference.missing', 'inference.auth'], 'recovered', 'answered')).toBe(1)
+    expect(resolveAlerts(db, ['job.docs'], 'retried', 'by me')).toBe(0)
+    expect(resolveAlerts(db, ['job.docs'], 'retried', 'by me', 'f~r')).toBe(1)
+    expect(listItems(db, { state: 'open' })).toEqual([])
   })
 })
 
@@ -210,6 +242,7 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     const { app, finding } = setup()
     const blocked = [finding({ blocked: true }), finding({ blocked: true })]
     const free = finding()
+    openAlert(app.db, 'job.docs', 'A author job failed', 'too big', 'f~r')
     const retry = adminTool('retry_fix')!
     expect(retry.scope).toBe('both')
     const out = (await retry.run(app, { repo: 'f~r', check: 'docs' } as never, 'mcp')) as { unblocked: number; result: string }
@@ -218,6 +251,8 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     expect(out.result).toBe('queued')
     expect(app.db.prepare("SELECT job, foreground FROM queue WHERE repo_key = 'f~r' AND check_kind = 'docs'").all()).toEqual([{ job: 'author', foreground: 1 }])
     expect((app.db.prepare("SELECT message FROM events WHERE code = 'FINDINGS_RETRIED'").get() as { message: string }).message).toBe('2 blocked docs finding(s) made eligible again by mcp')
+    // Retrying answers the alert that reported the failed fix.
+    expect(listItems(app.db, { state: 'resolved' })).toMatchObject([{ resolution: 'retried', reason: 'retried by mcp' }])
     await expect(retry.run(app, { repo: 'f~r', check: 'nope' } as never, 'mcp')).rejects.toThrow(/no check/)
   })
 

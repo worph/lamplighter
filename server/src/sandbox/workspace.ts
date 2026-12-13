@@ -37,6 +37,29 @@ export const NEVER_COMMITTED = [
   ':(exclude,glob)**/__pycache__/**',
 ]
 
+/**
+ * The biggest top-level parts of a change, from `stat -c '%s %n'` lines (size, then path): each
+ * top-level directory or file with its size and file count, largest first, at most three.
+ */
+export function largestParts(statOutput: string, max = 3): string {
+  const parts = new Map<string, { bytes: number; files: number; dir: boolean }>()
+  for (const line of statOutput.split('\n')) {
+    const m = /^(\d+) (.+)$/.exec(line.trim())
+    if (!m) continue
+    const [top, ...rest] = m[2].split('/')
+    const p = parts.get(top) ?? { bytes: 0, files: 0, dir: rest.length > 0 }
+    p.bytes += Number(m[1])
+    p.files++
+    parts.set(top, p)
+  }
+  const mb = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`
+  return [...parts.entries()]
+    .sort((a, b) => b[1].bytes - a[1].bytes)
+    .slice(0, max)
+    .map(([name, p]) => (p.dir ? `${name}/ (${mb(p.bytes)} in ${p.files} file${p.files === 1 ? '' : 's'})` : `${name} (${mb(p.bytes)})`))
+    .join(', ')
+}
+
 export class SandboxWorkspace implements Workspace {
   constructor(
     private readonly rt: SandboxRuntime,
@@ -90,7 +113,12 @@ export class SandboxWorkspace implements Workspace {
   async exportPatch(): Promise<string> {
     await this.git(['add', '-A', '--', '.', ...NEVER_COMMITTED])
     const patch = await this.git(['diff', '--cached', '--binary', 'HEAD'])
-    if (patch.length > PATCH_MAX) throw new Error(`the change is ${patch.length} bytes, over the ${PATCH_MAX} limit`)
+    if (patch.length > PATCH_MAX) {
+      // Say where the bulk is, so the alert names the cause (once, a package store in the clone).
+      const sizes = await this.exec("git diff --cached --name-only -z --diff-filter=d HEAD | xargs -0 -r stat -c '%s %n' --", { timeoutMs: GIT_TIMEOUT_MS, maxBytes: GIT_MAX }).catch(() => undefined)
+      const where = sizes?.code === 0 ? largestParts(sizes.stdout) : ''
+      throw new Error(`the change is ${patch.length} bytes, over the ${PATCH_MAX} limit${where ? `; most of it is ${where}` : ''}`)
+    }
     return patch
   }
 
