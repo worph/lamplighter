@@ -52,7 +52,7 @@ public and private, across GitHub, Gitea and plain git remotes.
 
 ## The checks
 
-Fourteen kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
+Thirteen kinds of check, each a file on the data volume (prompt, detectors, defaults) rather than code,
 so they can be tuned without a rebuild, the same way Touchstone's protocols are:
 
 Every check takes every delivery mode. The column below is only the seeded default; the maintainer
@@ -72,7 +72,6 @@ picks `report`, `branch`, `pr`, `push` or `auto` per check (globally, per group,
 | `supply-chain`: license conflicts, deprecated or abandoned packages, missing lockfile, unpinned specs | lockfile + npm registry | **report** |
 | `build`: CI that ignores failures or is missing, Dockerfile issues, suppressed warnings, unreproducible builds | hadolint + LLM | **pr** |
 | `contracts`: breaking API, schema or migration changes, undocumented breaks (diff rounds only) | LLM | **report** |
-| `architecture`: structure, boundaries, drift | LLM only | **report** (a fix is a small structural step) |
 | `security`: design-level and code-level review, secrets and personal data in logs | LLM | **branch**, private (see below) |
 
 Where a deterministic tool can detect something, the tool detects it and the LLM judges and fixes.
@@ -82,13 +81,13 @@ Where only a model can see it, the model does both, and the result is held to th
 
 1. **Rounds.** The scheduler keeps one queue. Pushes arrive by webhook (GitHub, Gitea) or by
    polling (bare git) and get the cheap, **diff-scoped** checks. Full-repo passes of the expensive
-   checks (architecture, security, refactor, dead code) rotate across the fleet, stalest first, on
+   checks (security, refactor, dead code) rotate across the fleet, stalest first, on
    a budget. With 200 repos the budget decides what runs, not the clock.
 2. **Findings.** A round produces findings. Each has a stable fingerprint, and the next round
    recognises "the same thing as last week" semantically, not by line number. A finding that a
    person **dismissed with a reason** stays dismissed until what it was about changes.
 3. **Admission.** Raising a finding does not make it work. Each check's rule admits (`cve`, and
-   `security` at critical or major) or holds for a person (`architecture`); the rest go to an
+   `security` at critical or major) or, set to `manual`, holds for a person; the rest go to an
    **arbiter**: one session per repo, across checks, that weighs the policy, the backlog and past
    decisions (a person's first) and admits, defers (*not now*) or declines each finding with a
    rationale. Not-now findings stay visible and are judged again when the code, the policy or a
@@ -195,4 +194,5 @@ points at the box's Beacon and claude-code out of the box. Details in
 | **0.16** ✅ | a quality report per check (Quality page, `get_quality`): what findings became and how many a person dismissed, what fixes became (landed first pass or after repair, rejected, reverted, failed for infra, validation, CI or the author), landed fixes a person touched again within 7 days, and tokens per landed fix |
 | **0.17** ✅ | token usage per day (top of the Quality page, `get_usage`): tokens in and out as two charts stacked by kind of work (review, fix, validation, admission, chat), the cache-read share, list-price cost and the costliest repos and checks; chat answers are recorded too (outside the hourly budget), and a call with no counts is counted apart rather than as zero (except `openai`/`text` agent sessions, where a backend that sends no `usage` is recorded as zero; 0.17.1: pnpm’s store stays out of the sandbox clone, so a fix on a pnpm repository no longer fails the patch size limit) |
 | **0.18** ✅ | delivery `auto`: the validator, which did not write the fix, judges how it lands: a push when it is a simple to medium change with nothing to decide, a PR (a branch on bare git) when it makes a design decision or the validator is unsure, a report in Activity (mark seen, or dismiss its findings) when it is an overhaul; a push past 300 changed lines or 15 files becomes a PR. Activity splits into Action needed, Log and Resolved, one row per item (0.18.1: a How it works page with a diagram of the flow of a fix; 0.18.2: `retry_fix` on the admin MCP, the Retry button for findings a failed fix blocked; 0.18.3: what Lamplighter is working on now, live: a Now panel in the sidebar, a banner on a repo or check, pulsing lamps, and the step and tool calls of a running round) |
+| **0.19** ✅ | the `architecture` check is removed, thirteen in all: a structural review is beyond maintenance. At boot its unedited check file is deleted (an edited one is kept as `architecture.md.retired`), its queued work is dropped and its open findings become `gone` |
 | **next** | sandbox hardening (egress allowlist, gVisor); GitHub private advisories; batching of cleanup PRs; web push; policy-from-overrides review; onboarding the ~200-repo fleet in waves |

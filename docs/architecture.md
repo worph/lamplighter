@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5). Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -42,7 +42,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **forge** | where a repo lives and how to talk to it: `github`, `gitea`, `git` (a bare remote URL, SSH or HTTPS). One configured forge = one host, holding one **credential** per account Lamplighter speaks as there (you, an org's token, a bot). |
 | **repo** | one monitored repository on one forge, with a tracked **line** (the branch Lamplighter keeps well: usually the default branch). Identity: `<forge>~<owner>/<name>`, e.g. `github~worph/Touchstone`. `~` for the same reason as Touchstone: it survives `encodeURIComponent`. |
 | **group** | a set of repos that share policy and defaults: typically an org (`yundera`, `nsl`, `worph`). A repo belongs to exactly one group. Settings inherit **default → group → repo**. |
-| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `architecture`, `security`, and (future) `request`, the home of a change someone asked for that fits no other check (§6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
+| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `security`, and (future) `request`, the home of a change someone asked for that fits no other check (§6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
 | **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is shown beside it ("lit · 3 not now"). The Repos page is a grid of lamps. |
 | **round** | one run of one check against one repo **at one commit**, with a **scope**: `diff` (the commits since the last round) or `full`. A round writes a report and produces findings. It never changes code. |
 | **finding** | one issue raised by a **source** (a round, a forge issue, user feedback), with a **fingerprint** (§6) that survives line moves and re-wording. Lifecycle in §6.2. |
@@ -162,7 +162,9 @@ one that may push there, and never handed to the model (invariant 1).
 lesson from Touchstone's rubric: a copy in the image drifts from every box). Seeded from the
 image on first boot. At each boot, a file still byte-identical to a seed some release shipped
 (`seed/checks/history.json`) is replaced by this release's seed; a file someone edited is theirs
-and stays (since 0.7.1).
+and stays (since 0.7.1). A check a release removes is retired the same way: an unedited file is
+deleted, an edited one renamed `<kind>.md.retired` (`architecture`, removed in 0.19.0 as beyond
+maintenance: its open findings became `gone`).
 
 ```markdown
 ---
@@ -208,7 +210,7 @@ You are triaging vulnerability reports for one repository…
 - **Revision** works like Touchstone's *standard in force*: a finding raised under an older revision
   carries an `older check` chip, and the check moving makes its repos eligible for a full round.
 
-Default shape of the fourteen:
+Default shape of the thirteen:
 
 | Check | `agent` | scopes | default delivery | batch | admission |
 |---|---|---|---|---|---|
@@ -224,7 +226,6 @@ Default shape of the fourteen:
 | supply-chain | none | full | report | per-finding | arbiter, lean defer |
 | build | review | diff, full | pr | per-finding | arbiter, lean defer |
 | contracts | review | diff | report | per-finding | arbiter, lean defer |
-| architecture | review | full | report | n/a | manual |
 | security | review | diff, full | branch, sensitive: always | per-finding | always when critical or major; else arbiter, lean admit |
 | request (future) | none (intake) | n/a | pr | per-finding | always from a person in the UI; else arbiter, lean admit |
 
@@ -245,7 +246,7 @@ operator's) → the repository's **`.lamplighter/config.yaml`**, which may only 
 ```yaml
 # .lamplighter/config.yaml, on the line Lamplighter maintains
 checks:
-  architecture: { enabled: false }           # off: always allowed
+  refactor: { enabled: false }               # off: always allowed
   security: { delivery: pr, auto_submit: false }  # gentler than the operator's push: allowed
   docs: { cadence_days: 30, lean: defer }
 ```
@@ -560,7 +561,7 @@ budget tight, a check's backlog drains instead of growing with every push.
 
 ### 8.3 Budget
 
-At 200 repos × 14 checks, a weekly full pass alone is 2,800 rounds a week. The budget, not the
+At 200 repos × 13 checks, a weekly full pass alone is 2,600 rounds a week. The budget, not the
 cadence, sets the pace:
 
 - **model tokens per hour** (rolling, `schedule.tokens_per_hour`, default 5,000,000, since 0.14.0;

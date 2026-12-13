@@ -8,10 +8,10 @@ import { SETTING, getSetting } from '../settings.js'
 import { ADMIN_TOOLS, asText } from '../tools/admin.js'
 import { execTool, WORKSPACE_TOOLS } from '../tools/workspace.js'
 
-export const VERSION = '0.18.3'
+export const VERSION = '0.19.0'
 
 const ADMIN_INSTRUCTIONS = `Lamplighter keeps a fleet of git repositories maintained: it runs checks (docs, cve, deps,
-dead-code, refactor, quality, patterns, bugs, tests, supply-chain, build, contracts, architecture, security) as rounds, records findings, and prepares
+dead-code, refactor, quality, patterns, bugs, tests, supply-chain, build, contracts, security) as rounds, records findings, and prepares
 validated fixes that a person approves in Lamplighter's Activity page.
 
 This surface reads the fleet, configures it, requests rounds or fixes, dismisses findings with a

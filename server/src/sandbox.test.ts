@@ -232,6 +232,29 @@ describe('seed upgrades', () => {
     expect(new Checks(dir, ownSeed).upgraded).toEqual([]) // once upgraded, nothing more to do
   })
 
+  it('take a retired check off the volume: delete an unedited seed, keep an edited one aside', async () => {
+    const { createHash } = await import('node:crypto')
+    const shipped = '---\nkind: architecture\ntitle: Architecture review\n---\nReview it.\n'
+    const ownSeed = tmp()
+    cpSync(seed, ownSeed, { recursive: true })
+    const history = JSON.parse(readFileSync(join(seed, 'checks', 'history.json'), 'utf8')) as Record<string, string[]>
+    history['architecture.md'] = [createHash('sha256').update(shipped).digest('hex')]
+    writeFileSync(join(ownSeed, 'checks', 'history.json'), JSON.stringify(history))
+
+    const unedited = write(tmp(), { 'architecture.md': shipped })
+    const a = new Checks(unedited, ownSeed)
+    expect(a.retired).toEqual(['architecture.md'])
+    expect(readdirSync(unedited).filter((f) => f.startsWith('architecture'))).toEqual([])
+    expect(a.errors).toEqual([])
+
+    const edited = write(tmp(), { 'architecture.md': `${shipped}Our own rule.\n` })
+    const b = new Checks(edited, ownSeed)
+    expect(b.retired).toEqual(['architecture.md (edited, kept as architecture.md.retired)'])
+    expect(readFileSync(join(edited, 'architecture.md.retired'), 'utf8')).toMatch(/Our own rule/)
+    expect(b.errors).toEqual([])
+    expect(new Checks(edited, ownSeed).retired).toEqual([]) // once retired, nothing more to do
+  })
+
   it('list every shipped seed in history.json (a release that changes one adds its hash)', async () => {
     const { createHash } = await import('node:crypto')
     const history = JSON.parse(readFileSync(join(seed, 'checks', 'history.json'), 'utf8')) as Record<string, string[]>

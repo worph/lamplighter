@@ -67,6 +67,7 @@ async function main() {
   await f.listen({ port: env.port, host: env.host })
   logEvent(db, { code: 'STARTED', message: `Lamplighter ${VERSION} started; inference ${config.current.inference.driver} at ${config.current.inference.url}` })
   if (checks.upgraded.length) logEvent(db, { code: 'CHECKS_UPGRADED', message: `check files updated to this release's seeds (they were unedited): ${checks.upgraded.join(', ')}` })
+  if (checks.retired.length) logEvent(db, { code: 'CHECKS_RETIRED', message: `check files of checks this release removed were taken off the volume: ${checks.retired.join(', ')}` })
   scheduler.start()
 
   const housekeeping = async (what: 'reap' | 'trim') => {

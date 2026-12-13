@@ -321,4 +321,9 @@ export const MIGRATIONS: string[] = [
   // 0.18.0: delivery `auto`. How the validator judged the fix should land (JSON `Landing`); the
   // proposal's `delivery` then holds the mode it resolved to.
   `ALTER TABLE proposals ADD COLUMN landing TEXT;`,
+  // 0.19.0: the architecture check is removed (out of Lamplighter's scope). Its queued work is
+  // dropped and its live findings are gone; rounds and decisions stay as history.
+  `DELETE FROM queue WHERE check_kind = 'architecture';
+   UPDATE findings SET state = 'gone', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE check_kind = 'architecture' AND state IN ('open', 'admitted', 'deferred');`,
 ]

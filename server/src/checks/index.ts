@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import matter from 'gray-matter'
 import { z } from 'zod/v3'
@@ -12,9 +12,16 @@ import { ADMISSIONS, DELIVERIES, LEANS, type CheckSettings, type Config } from '
  */
 
 export const CHECK_KINDS = [
-  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'supply-chain', 'build', 'contracts', 'architecture', 'security',
+  'docs', 'cve', 'deps', 'dead-code', 'refactor', 'quality', 'patterns', 'bugs', 'tests', 'supply-chain', 'build', 'contracts', 'security',
 ] as const
 export type CheckKind = (typeof CHECK_KINDS)[number]
+
+/**
+ * Checks a release removed. Their volume file is retired at boot: an unedited seed is deleted,
+ * an edited one is renamed `<kind>.md.retired`, so it no longer loads but the operator keeps it.
+ * history.json keeps their hashes, to tell the two apart.
+ */
+export const RETIRED_CHECKS = ['architecture'] as const
 
 export const BUILTIN_DETECTORS = ['osv', 'npm-outdated', 'npm-lockfile', 'npm-licenses', 'npm-maintained'] as const
 export type BuiltinDetector = (typeof BUILTIN_DETECTORS)[number]
@@ -90,11 +97,26 @@ export class Checks {
   /** Check files replaced at boot by a newer seed, because they were an untouched older seed. */
   upgraded: string[] = []
 
+  /** Check files of retired checks taken off the volume at boot (deleted, or renamed `.retired`). */
+  retired: string[] = []
+
   constructor(private readonly dir: string, seedDir: string) {
     mkdirSync(dir, { recursive: true })
     const seed = join(seedDir, 'checks')
     if (existsSync(seed)) {
       const history = seedHistory(seed)
+      for (const kind of RETIRED_CHECKS) {
+        const f = `${kind}.md`
+        const dest = join(dir, f)
+        if (!existsSync(dest)) continue
+        if (history[f]?.includes(sha256(readFileSync(dest)))) {
+          rmSync(dest)
+          this.retired.push(f)
+        } else {
+          renameSync(dest, `${dest}.retired`)
+          this.retired.push(`${f} (edited, kept as ${f}.retired)`)
+        }
+      }
       for (const f of readdirSync(seed)) {
         if (!f.endsWith('.md')) continue
         const dest = join(dir, f)

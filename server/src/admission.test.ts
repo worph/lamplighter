@@ -59,29 +59,29 @@ function setup(config: Record<string, unknown> = {}) {
 
 describe('admission rules', () => {
   it('admit always, defer manual, and leave the rest for the arbiter', () => {
-    const { app, finding, state, repo } = setup()
+    const { app, finding, state, repo } = setup({ checks: { refactor: { admission: 'manual' } } })
     const cve = finding({ check_kind: 'cve' })
-    const arch = finding({ check_kind: 'architecture' })
+    const manual = finding({ check_kind: 'refactor' })
     const docs = finding({ check_kind: 'docs' })
     const secMajor = finding({ check_kind: 'security', severity: 'major', sensitive: 1 })
     const secMinor = finding({ check_kind: 'security', severity: 'minor', sensitive: 1 })
-    expect(applyRules(app, repo(), [cve, arch, docs, secMajor, secMinor])).toBe(2)
-    expect([state(cve), state(arch), state(docs), state(secMajor), state(secMinor)]).toEqual(['admitted', 'deferred', 'open', 'admitted', 'open'])
+    expect(applyRules(app, repo(), [cve, manual, docs, secMajor, secMinor])).toBe(2)
+    expect([state(cve), state(manual), state(docs), state(secMajor), state(secMinor)]).toEqual(['admitted', 'deferred', 'open', 'admitted', 'open'])
   })
 
   it('follow a repo override, and re-judge when the effective setting moves', () => {
-    const { app, db, finding, state, repo, queued } = setup()
-    const arch = finding({ check_kind: 'architecture' })
-    applyRules(app, repo(), [arch])
-    expect(state(arch)).toBe('deferred')
-    watchAdmission(app, 'architecture', [repo()], () =>
-      db.prepare('UPDATE repos SET settings_json = ? WHERE key = ?').run(JSON.stringify({ checks: { architecture: { admission: 'always' } } }), 'f~r'),
+    const { app, db, finding, state, repo, queued } = setup({ checks: { refactor: { admission: 'manual' } } })
+    const manual = finding({ check_kind: 'refactor' })
+    applyRules(app, repo(), [manual])
+    expect(state(manual)).toBe('deferred')
+    watchAdmission(app, 'refactor', [repo()], () =>
+      db.prepare('UPDATE repos SET settings_json = ? WHERE key = ?').run(JSON.stringify({ checks: { refactor: { admission: 'always' } } }), 'f~r'),
     )
-    expect(state(arch)).toBe('admitted')
+    expect(state(manual)).toBe('admitted')
     // Same effective setting written again: nothing is judged anew.
-    const before = decisionsOf(db, arch).length
-    watchAdmission(app, 'architecture', [repo()], () => undefined)
-    expect(decisionsOf(db, arch).length).toBe(before)
+    const before = decisionsOf(db, manual).length
+    watchAdmission(app, 'refactor', [repo()], () => undefined)
+    expect(decisionsOf(db, manual).length).toBe(before)
     expect(queued('arbitrate')).toHaveLength(0)
   })
 })
@@ -101,7 +101,7 @@ describe('decisions', () => {
     const a = finding({ check_kind: 'refactor', category: 'duplication' })
     const b = finding({ check_kind: 'refactor', category: 'duplication' })
     const other = finding({ check_kind: 'refactor', category: 'naming' })
-    const ruled = finding({ check_kind: 'architecture', category: 'duplication' })
+    const ruled = finding({ check_kind: 'quality', category: 'duplication' })
     for (const id of [a, b, other]) decide(db, { id, decision: 'defer', by: 'arbiter', actor: 'arbiter', rationale: 'too large for now' })
     decide(db, { id: ruled, decision: 'defer', by: 'rule', actor: 'lamplighter', rationale: 'manual' })
     personDecides(app, a, 'take', 'worth it', 'operator')

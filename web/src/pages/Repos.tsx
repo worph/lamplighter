@@ -6,7 +6,7 @@ import { Badge, Button, Card, Empty, ErrorNote, Field, LampDot, inputCls } from 
 import { PulseDot, useBusyMap } from '../components/Working'
 
 const SHORT: Record<string, string> = {
-  docs: 'docs', cve: 'cve', deps: 'deps', 'dead-code': 'dead', refactor: 'refac', quality: 'qual', patterns: 'patt', bugs: 'bugs', tests: 'tests', 'supply-chain': 'supply', build: 'build', contracts: 'contr', architecture: 'arch', security: 'sec',
+  docs: 'docs', cve: 'cve', deps: 'deps', 'dead-code': 'dead', refactor: 'refac', quality: 'qual', patterns: 'patt', bugs: 'bugs', tests: 'tests', 'supply-chain': 'supply', build: 'build', contracts: 'contr', security: 'sec',
 }
 
 export default function Repos() {
