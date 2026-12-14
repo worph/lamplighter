@@ -7,7 +7,8 @@ import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js
 import { checkAllForges } from '../repos/access.js'
 import { openAlert, recoverJobAlerts } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
-import { returnToAdmitted } from '../findings/index.js'
+import { sweepUntil } from '../admission/until.js'
+import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
 
 /**
  * One queue, served in order (Touchstone's model): foreground (what a person asked for, first in
@@ -29,15 +30,18 @@ const PR_POLL_MS = 5 * 60_000
 const CI_POLL_MS = 60_000
 /** The most repos fetched in one tick, so a large fleet does not stall the tick. */
 const MAX_POLLS_PER_TICK = 20
+/** How often deferrals are checked for what they wait for (§6.6). */
+const UNTIL_SWEEP_MS = 5 * 60_000
 
 export function enqueueRound(
   app: App,
-  j: { repo: string; check: string; scope: 'diff' | 'full'; base?: string | null; head?: string | null; foreground?: boolean; tier?: number; trigger: string },
+  j: { repo: string; check: string; scope: 'diff' | 'full'; base?: string | null; head?: string | null; foreground?: boolean; tier?: number; trigger: string; probe?: Probe },
 ): { id: string; coalesced: boolean } {
+  if (j.probe) return enqueueProbe(app, { ...j, probe: j.probe })
   // A queued (not started) job for the same repo, check and scope absorbs the new one: a burst of
   // pushes becomes one diff round over the whole range.
   const existing = app.db
-    .prepare("SELECT * FROM queue WHERE job = 'round' AND repo_key = ? AND check_kind = ? AND scope = ? AND state = 'queued'")
+    .prepare("SELECT * FROM queue WHERE job = 'round' AND repo_key = ? AND check_kind = ? AND scope = ? AND probe IS NULL AND state = 'queued'")
     .get(j.repo, j.check, j.scope) as QueueRow | undefined
   if (existing) {
     app.db
@@ -51,6 +55,26 @@ export function enqueueRound(
       'INSERT INTO queue (id, job, repo_key, check_kind, scope, base_sha, head_sha, foreground, tier, trigger, created_at) VALUES (?, \'round\', ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(id, j.repo, j.check, j.scope, j.base ?? null, j.head ?? null, j.foreground ? 1 : 0, j.tier ?? 5, j.trigger, now())
+  app.kick()
+  return { id, coalesced: false }
+}
+
+/**
+ * A probe (§6.6) is its own job: it never absorbs a round nor is absorbed by one, and the same
+ * lead (parent and claim) is queued once.
+ */
+function enqueueProbe(app: App, j: { repo: string; check: string; foreground?: boolean; tier?: number; trigger: string; probe: Probe }): { id: string; coalesced: boolean } {
+  const same = (app.db
+    .prepare("SELECT id, probe FROM queue WHERE job = 'round' AND repo_key = ? AND check_kind = ? AND probe IS NOT NULL AND state = 'queued'")
+    .all(j.repo, j.check) as { id: string; probe: string }[]).find((q) => {
+    const p = parseJson<Probe>(q.probe)
+    return p?.parent === j.probe.parent && p.brief === j.probe.brief
+  })
+  if (same) return { id: same.id, coalesced: true }
+  const id = newId('q')
+  app.db
+    .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at, probe) VALUES (?, 'round', ?, ?, 'diff', ?, ?, ?, ?, ?)")
+    .run(id, j.repo, j.check, j.foreground ? 1 : 0, j.tier ?? 0, j.trigger, now(), JSON.stringify(j.probe))
   app.kick()
   return { id, coalesced: false }
 }
@@ -138,6 +162,7 @@ export class Scheduler {
   private ticking = false
   private running = new Map<string, Promise<void>>()
   private lastPrPoll = 0
+  private lastUntilSweep = 0
   private lastCiPoll = 0
   private lastAuthCheck = 0
   /** The credential re-check in flight, if any: it runs beside the tick, never inside it. */
@@ -214,6 +239,11 @@ export class Scheduler {
       if (recovered) logEvent(this.app.db, { code: 'ALERTS_RECOVERED', message: `${recovered} job alert(s) closed: a later job on the same check succeeded` })
       // Fixes a round's end did not start because something held them then (the attention cap,
       // a fix in flight, the check not armed): start the ones whose gate has since opened.
+      // Deferrals whose condition was met go back to the arbiter; duplicates follow their twins (§6.6).
+      if (Date.now() - this.lastUntilSweep > UNTIL_SWEEP_MS) {
+        this.lastUntilSweep = Date.now()
+        sweepUntil(this.app)
+      }
       const swept = sweepFixes(this.app)
       if (swept.length) logEvent(this.app.db, { code: 'FIXES_SWEPT', message: `fix queued for ${swept.join(', ')}` })
       this.dispatch()

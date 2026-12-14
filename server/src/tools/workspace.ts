@@ -2,7 +2,8 @@ import picomatch from 'picomatch'
 import { z } from 'zod/v3'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { ToolSpec } from '../inference/types.js'
-import { LANDINGS, SESSION_SLACK_S, type Session } from '../sessions/session.js'
+import type { Until } from '../findings/index.js'
+import { LANDINGS, SESSION_SLACK_S, type ArbiterBrief, type ArbiterDecision, type Session } from '../sessions/session.js'
 import { ToolInputError } from '../sessions/workspace.js'
 
 /**
@@ -33,6 +34,25 @@ interface ToolDef<S extends z.ZodTypeAny> {
 
 function def<S extends z.ZodTypeAny>(d: ToolDef<S>): ToolDef<S> {
   return d
+}
+
+/** A deferral's `until` must name exactly one condition the backend can check (§6.6). */
+function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Until {
+  const named = u ? (['lands', 'capacity', 'person', 'date'] as const).filter((k) => u[k] !== undefined) : []
+  if (named.length !== 1) {
+    throw new ToolInputError(
+      'a defer gives until with exactly one of: lands (finding ids whose fix this waits for), capacity (wanted once the backlog clears), person (a choice only a person makes: question and options) or date (YYYY-MM-DD)',
+    )
+  }
+  if (u!.lands) {
+    const bad = u!.lands.filter((id) => id === self || !brief.finding?.(id))
+    if (bad.length) throw new ToolInputError(`until.lands must be other findings of this repository: ${bad.join(', ')}`)
+  }
+  if (u!.date) {
+    const t = Date.parse(`${u!.date}T00:00:00Z`)
+    if (!(t > Date.now()) || t - Date.now() > 90 * 86_400_000) throw new ToolInputError('until.date must be a future date at most 90 days ahead')
+  }
+  return u!
 }
 
 export const WORKSPACE_TOOLS = [
@@ -143,12 +163,22 @@ export const WORKSPACE_TOOLS = [
   def({
     name: 'decide',
     description:
-      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, visible, judged again when something changes) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on.',
+      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, and judged again when its `until` is met) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on. A defer must give `until`: exactly one of lands (finding ids whose fix it waits for), capacity (wanted, once the backlog clears), person (a choice between behaviours only a person makes: question + 2-4 options) or date (YYYY-MM-DD, at most 90 days ahead). A decline that is the same problem as another finding gives duplicate_of. A defer or decline may give a lead: a separate problem you saw inside this finding that no finding covers yet, for that check to look into.',
     schema: z.object({
       finding_id: z.string(),
       decision: z.enum(['admit', 'defer', 'decline']),
       rationale: z.string().min(10).max(800),
       precedents: z.array(z.string()).max(10).default([]),
+      until: z
+        .object({
+          lands: z.array(z.string()).min(1).max(10).optional(),
+          capacity: z.literal(true).optional(),
+          person: z.object({ question: z.string().min(10).max(300), options: z.array(z.string().min(2).max(300)).min(2).max(4) }).optional(),
+          date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        })
+        .optional(),
+      duplicate_of: z.string().optional(),
+      lead: z.object({ check: z.string(), category: z.string(), anchor: z.string().min(1), claim: z.string().min(10).max(200) }).optional(),
     }),
     async run(s, d) {
       const brief = s.arbiter
@@ -159,7 +189,26 @@ export const WORKSPACE_TOOLS = [
       if (d.decision === 'decline' && c.sensitive) throw new ToolInputError('a sensitive finding is not declined: defer it, so a person sees it')
       const unknown = d.precedents.filter((p) => !brief.precedents.has(p))
       if (unknown.length) throw new ToolInputError(`not precedents you were shown: ${unknown.join(', ')}`)
-      brief.decisions.push(d)
+      const out: ArbiterDecision = { finding_id: d.finding_id, decision: d.decision, rationale: d.rationale, precedents: d.precedents }
+      if (d.decision === 'defer') out.until = checkUntil(brief, d.finding_id, d.until)
+      else if (d.until) throw new ToolInputError('only a defer gives until')
+      if (d.duplicate_of) {
+        if (d.decision !== 'decline') throw new ToolInputError('only a decline names duplicate_of: a duplicate is declined, and follows its twin')
+        const twin = d.duplicate_of === d.finding_id ? undefined : brief.finding?.(d.duplicate_of)
+        if (!twin) throw new ToolInputError(`${d.duplicate_of} is not another finding of this repository`)
+        if (twin.check !== c.check) throw new ToolInputError(`${d.duplicate_of} is a ${twin.check} finding: a duplicate is of the same check`)
+        if (twin.duplicate_of) throw new ToolInputError(`${d.duplicate_of} is itself a duplicate of ${twin.duplicate_of}: name that one`)
+        if (['declined', 'dismissed', 'gone'].includes(twin.state)) throw new ToolInputError(`${d.duplicate_of} is ${twin.state}: nothing carries the work, so judge this one on its own`)
+        out.duplicate_of = d.duplicate_of
+      }
+      if (d.lead) {
+        if (d.decision === 'admit') throw new ToolInputError('a lead goes with a defer or a decline: an admitted finding is fixed whole')
+        const cats = brief.checks?.get(d.lead.check)
+        if (!cats) throw new ToolInputError(`lead.check must be a check enabled here: ${[...(brief.checks?.keys() ?? [])].join(', ')}`)
+        if (!cats.includes(d.lead.category)) throw new ToolInputError(`lead.category must be one of: ${cats.join(', ')}`)
+        out.lead = d.lead
+      }
+      brief.decisions.push(out)
       return `${d.decision} recorded (${brief.decisions.length} of ${brief.candidates.size})`
     },
   }),

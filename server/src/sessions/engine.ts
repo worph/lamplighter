@@ -2,7 +2,7 @@ import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { lastDecision, markProposed, reconcile, unblockFindings, type FindingRow } from '../findings/index.js'
+import { lastDecision, markProposed, parseJson, reconcile, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
 import { applyRules, enqueueArbitration, pendingCount } from '../admission/index.js'
 import { forgeRow } from '../forges/index.js'
 import { commitIdentity, writeAccess } from '../repos/access.js'
@@ -37,6 +37,8 @@ export interface QueueRow {
   state: string
   created_at: string
   started_at: string | null
+  /** JSON `Probe`: a probe round over a lead's files (§6.6). */
+  probe?: string | null
 }
 
 function checkOf(app: App, kind: string): CheckDef {
@@ -162,7 +164,9 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
   const repo = getRepo(app.db, job.repo_key)
   const def = checkOf(app, job.check_kind)
   const head = job.head_sha ?? (await app.mirrors.fetch(repo))
-  const scope: 'diff' | 'full' = job.scope === 'diff' && job.base_sha && def.scopes.includes('diff') ? 'diff' : 'full'
+  const probe = parseJson<Probe>(job.probe)
+  // A probe is diff-sized (its files, no range): never a full round, so it retires nothing (§6.6).
+  const scope: 'diff' | 'full' = probe || (job.scope === 'diff' && job.base_sha && def.scopes.includes('diff')) ? 'diff' : 'full'
   const id = newId('r')
   insertRound(app, { id, repo: repo.key, def, kind: 'round', scope, base: scope === 'diff' ? job.base_sha : null, head, trigger: job.trigger })
   const onError = (err: unknown, infra: boolean) => {
@@ -177,7 +181,8 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
     let usage
     if (def.agent !== 'none' || hasImageDetectors(def)) ws = r.ws = await openWorkspace(app, { sessionId: id, worktree, head })
     // Before the model or anything else touches the clone (§10.1: nothing installed yet).
-    const det = def.detectors.length ? await detect(def, worktree, ws, sandboxOf(app)) : undefined
+    // A probe checks one claim: the detectors' whole-repo hints are not what it asked.
+    const det = def.detectors.length && !probe ? await detect(def, worktree, ws, sandboxOf(app)) : undefined
     if (def.agent === 'none') {
       recorded = det!.findings
       narrative = det!.notes.map((n) => `- ${n}`).join('\n')
@@ -185,10 +190,10 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       const group = getGroup(app.db, repo.group_id)
       ws ??= r.ws = await openWorkspace(app, { sessionId: id, worktree, head })
       const session = (r.session = app.sessions.open({
-        id, kind: 'round', repo, check: def, worktree, ws, head, base: scope === 'diff' ? job.base_sha! : undefined, allowWrite: false,
+        id, kind: 'round', repo, check: def, worktree, ws, head, base: scope === 'diff' && !probe ? job.base_sha! : undefined, allowWrite: false,
         timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
       }))
-      const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind) })
+      const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind), probe })
       const result = await drive(app, session, prompt, id)
       usage = result.usage
       recorded = session.findings
@@ -201,13 +206,14 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       // A review weighs the detectors as hints and records what it judged; only a detector-only
       // check's findings stand or fall with what the detectors could look at.
       unchecked: def.agent === 'none' ? det?.unchecked : undefined,
+      source: probe ? { kind: 'lead', ref: probe.parent } : undefined,
     })
     applyRules(app, repo, rec.ids)
     const touched = rec.ids.length
       ? (app.db.prepare(`SELECT * FROM findings WHERE id IN (${rec.ids.map(() => '?').join(',')})`).all(...rec.ids) as FindingRow[])
       : []
     const summary = `${recorded.length} raised · ${rec.created} new · ${rec.reopened} reopened · ${rec.stillDismissed} still dismissed · ${rec.held} still not now · ${rec.gone} gone`
-    const report = `# ${def.title} — ${scope} round\n\n${repo.key} @ \`${head.slice(0, 10)}\`${scope === 'diff' ? ` (since \`${job.base_sha!.slice(0, 10)}\`)` : ''}\n\n${narrative}\n\n## Findings this round\n\n${renderFindings(touched)}\n\n_${summary}_`
+    const report = `# ${def.title} — ${scope} round\n\n${repo.key} @ \`${head.slice(0, 10)}\`${probe ? ` (probe for ${probe.parent})` : scope === 'diff' ? ` (since \`${job.base_sha!.slice(0, 10)}\`)` : ''}\n\n${narrative}\n\n## Findings this round\n\n${renderFindings(touched)}\n\n_${summary}_`
     endRound(app, id, { status: 'done', summary, report, usage })
     logEvent(app.db, { code: 'ROUND_DONE', repo: repo.key, message: `${def.kind} ${scope} round: ${summary}`, detail: { round: id } })
     maybeReport(app, repo, def, { id, scope, summary, fresh: rec.created + rec.reopened })

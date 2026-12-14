@@ -50,6 +50,56 @@ export interface DecisionRow {
   check_revision: number
   session_id: string | null
   at: string
+  /** JSON `Until`: what a deferral waits for (§6.6). Null for every other decision. */
+  until: string | null
+  /** JSON `Lead`: a suspected finding the arbiter named, for a probe round (§6.6). */
+  lead: string | null
+}
+
+/**
+ * What a deferral waits for (§6.6, D13). At most one of `lands`, `capacity` and `person` names
+ * the condition; `date` is the backstop every arbiter deferral carries (and alone, the condition).
+ */
+export interface Until {
+  /** Judged again once every one of these findings is fixed, gone or dismissed, or its fix was rejected. */
+  lands?: string[]
+  /** Judged again once the repo's backlog is clear and it is under its attention cap. */
+  capacity?: true
+  /** A choice between behaviours that only a person makes: the question and its options. */
+  person?: { question?: string; options?: string[] }
+  /** Judged again once this passes (ISO date). */
+  date?: string
+}
+
+export type UntilKind = 'lands' | 'capacity' | 'person' | 'date'
+
+export function untilKind(u: Until): UntilKind {
+  return u.lands?.length ? 'lands' : u.capacity ? 'capacity' : u.person ? 'person' : 'date'
+}
+
+/** A suspected finding the arbiter saw inside another one: it never records it, a probe round may (invariant 11). */
+export interface Lead {
+  check: string
+  category: string
+  anchor: string
+  claim: string
+}
+
+/** A probe round (§6.6): one check over a lead's files, with its claim as the brief. */
+export interface Probe {
+  files: string[]
+  brief: string
+  /** The finding whose arbitration named the lead. */
+  parent: string
+}
+
+export function parseJson<T>(s: string | null | undefined): T | undefined {
+  if (!s) return undefined
+  try {
+    return JSON.parse(s) as T
+  } catch {
+    return undefined
+  }
 }
 
 export interface FindingRow {
@@ -75,6 +125,8 @@ export interface FindingRow {
   guidance: string | null
   source: string
   source_ref: string | null
+  /** Declined as the same as this finding: it follows its twin (§6.6). */
+  duplicate_of: string | null
   created_at: string
   updated_at: string
 }
@@ -149,6 +201,8 @@ export async function reconcile(
   args: {
     repo: string; check: string; revision: number; cadenceDays: number; roundId: string; scope: 'diff' | 'full'; sensitive: boolean
     worktree: string; commit: string; recorded: RecordedFinding[]
+    /** Who raises what this round creates: `round` by default; `lead` for a probe, with its parent finding (§6.6). */
+    source?: { kind: string; ref: string | null }
     /** Anchors the round's detectors could not check: a full round leaves their findings as they are. */
     unchecked?: string[]
   },
@@ -169,9 +223,12 @@ export async function reconcile(
     if (!existing) {
       const id = newId('f')
       db.prepare(
-        `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, input_hash, state, first_round, last_round, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
-      ).run(id, args.repo, args.check, fp, f.category, f.anchor, f.title, f.body, f.severity, args.sensitive ? 1 : 0, hash, args.roundId, args.roundId, t, t)
+        `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, input_hash, state, first_round, last_round, source, source_ref, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id, args.repo, args.check, fp, f.category, f.anchor, f.title, f.body, f.severity, args.sensitive ? 1 : 0, hash, args.roundId, args.roundId,
+        args.source?.kind ?? 'round', args.source?.ref ?? null, t, t,
+      )
       r.ids.push(id)
       r.created++
       continue
@@ -200,6 +257,8 @@ export async function reconcile(
         continue
       }
       refresh('open')
+      // Raised again on new facts, a duplicate is a finding of its own again (invariant 7, §6.6).
+      db.prepare('UPDATE findings SET duplicate_of = NULL WHERE id = ?').run(existing.id)
       insertDecision(db, { id: existing.id, decision: 'reopen', by: 'rule', actor: 'lamplighter', rationale: `Raised again: ${why}.`, inputHash: hash, checkRevision: args.revision })
       r.reopened++
       continue
@@ -225,14 +284,31 @@ export async function reconcile(
   return r
 }
 
-function insertDecision(
-  db: Db,
-  d: { id: string; decision: DecisionKind; by: DecidedBy; actor: string; rationale: string; inputHash: string; checkRevision: number; precedents?: string[]; session?: string },
-): void {
+export interface DecisionInput {
+  id: string
+  decision: DecisionKind
+  by: DecidedBy
+  actor: string
+  rationale: string
+  checkRevision?: number
+  precedents?: string[]
+  session?: string
+  /** What a deferral waits for (§6.6); ignored on other decisions. */
+  until?: Until
+  /** On a defer or decline: a suspected finding for a probe round (§6.6). */
+  lead?: Lead
+  /** On a decline: the finding this one is the same as; it follows that twin (§6.6). */
+  duplicateOf?: string
+}
+
+function insertDecision(db: Db, d: Omit<DecisionInput, 'checkRevision' | 'duplicateOf'> & { inputHash: string; checkRevision: number }): void {
   db.prepare(
-    `INSERT INTO decisions (id, finding_id, decision, by, actor, rationale, precedents, input_hash, check_revision, session_id, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(newId('d'), d.id, d.decision, d.by, d.actor, d.rationale, JSON.stringify(d.precedents ?? []), d.inputHash, d.checkRevision, d.session ?? null, now())
+    `INSERT INTO decisions (id, finding_id, decision, by, actor, rationale, precedents, input_hash, check_revision, session_id, at, until, lead)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    newId('d'), d.id, d.decision, d.by, d.actor, d.rationale, JSON.stringify(d.precedents ?? []), d.inputHash, d.checkRevision, d.session ?? null, now(),
+    d.until ? JSON.stringify(d.until) : null, d.lead ? JSON.stringify(d.lead) : null,
+  )
 }
 
 export class DecisionError extends Error {}
@@ -242,19 +318,20 @@ export class DecisionError extends Error {}
  * may dismiss, take back or reopen; rules and the arbiter only judge what is open, and nobody but a
  * person puts a sensitive finding aside for good (§6.4).
  */
-export function decide(
-  db: Db,
-  d: { id: string; decision: DecisionKind; by: DecidedBy; actor: string; rationale: string; checkRevision?: number; precedents?: string[]; session?: string },
-): FindingRow {
+export function decide(db: Db, d: DecisionInput): FindingRow {
   const f = getFinding(db, d.id)
   if (!f) throw new DecisionError(`no finding ${d.id}`)
   if (!FROM[d.decision].includes(f.state)) throw new DecisionError(`a ${f.state} finding cannot be given "${d.decision}"`)
   if ((d.decision === 'dismiss' || d.by === 'arbiter') && !d.rationale.trim()) throw new DecisionError(`a ${d.decision} needs a reason`)
   if (d.decision === 'decline' && f.sensitive && d.by !== 'user') throw new DecisionError('a sensitive finding is not declined: defer it, so a person sees it')
+  if (d.duplicateOf && d.decision !== 'decline') throw new DecisionError('only a decline names a duplicate')
+  const until = d.decision === 'defer' ? d.until : undefined
+  const lead = d.decision === 'defer' || d.decision === 'decline' ? d.lead : undefined
   db.transaction(() => {
-    insertDecision(db, { ...d, rationale: d.rationale.trim(), inputHash: f.input_hash, checkRevision: d.checkRevision ?? 0 })
-    db.prepare('UPDATE findings SET state = ?, proposal_id = CASE WHEN ? THEN NULL ELSE proposal_id END, updated_at = ? WHERE id = ?').run(
-      AFTER[d.decision], d.decision === 'reopen' ? 1 : 0, now(), d.id,
+    insertDecision(db, { ...d, until, lead, rationale: d.rationale.trim(), inputHash: f.input_hash, checkRevision: d.checkRevision ?? 0 })
+    // A finding judged anew is nobody's duplicate any more, unless this decision says it is.
+    db.prepare('UPDATE findings SET state = ?, proposal_id = CASE WHEN ? THEN NULL ELSE proposal_id END, duplicate_of = ?, updated_at = ? WHERE id = ?').run(
+      AFTER[d.decision], d.decision === 'reopen' ? 1 : 0, d.duplicateOf ?? null, now(), d.id,
     )
   })()
   return getFinding(db, d.id)!

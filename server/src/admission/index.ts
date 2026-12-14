@@ -37,7 +37,7 @@ export function applyRules(app: App, repo: RepoRow, ids: string[]): number {
     } else if (s.admission === 'always') {
       decide(app.db, { ...rule, id, decision: 'admit', rationale: `Admitted by rule: ${def.kind} findings always become work.` })
     } else if (s.admission === 'manual') {
-      decide(app.db, { ...rule, id, decision: 'defer', rationale: `Not now by rule: ${def.kind} findings wait until a person takes one.` })
+      decide(app.db, { ...rule, id, decision: 'defer', rationale: `Not now by rule: ${def.kind} findings wait until a person takes one.`, until: { person: {} } })
     } else pending++
   }
   return pending
@@ -115,7 +115,7 @@ export function precedents(app: App, repo: RepoRow, candidates: FindingRow[]): P
 }
 
 /** Put deferred and declined findings back to be judged again, and queue their repos' arbitration (invariant 12). */
-function reopenHeld(app: App, rows: FindingRow[], why: string, trigger: string): number {
+export function reopenHeld(app: App, rows: FindingRow[], why: string, trigger: string): number {
   const repos = new Set<string>()
   for (const f of rows) {
     decide(app.db, { id: f.id, decision: 'reopen', by: 'rule', actor: 'lamplighter', rationale: why, checkRevision: app.checks.get(f.check_kind)?.revision })
@@ -180,7 +180,8 @@ export function admissionChanged(app: App, repo: RepoRow, check: string): void {
 
 /**
  * A person (or the MCP, which is not one) takes, dismisses or reopens a finding. A person's take or
- * dismissal is a new precedent: the similar findings put aside in that repo are judged again.
+ * dismissal is a new precedent: the similar findings the arbiter put aside across the repo's group
+ * are judged again, since a person's judgement on a category is rarely about one repo (§6.6).
  */
 export function personDecides(app: App, id: string, decision: 'take' | 'dismiss' | 'reopen', reason: string, caller: string): FindingRow {
   const before = getFinding(app.db, id)
@@ -192,7 +193,11 @@ export function personDecides(app: App, id: string, decision: 'take' | 'dismiss'
   logEvent(app.db, { code: decision.toUpperCase(), repo: f.repo_key, message: `${f.title} — ${decision} by ${caller}${reason.trim() ? `: ${reason.trim()}` : ''}`, detail: { finding: id } })
   if (by === 'user' && decision !== 'reopen') {
     const siblings = app.db
-      .prepare(`SELECT * FROM findings f WHERE repo_key = ? AND check_kind = ? AND category = ? AND id != ? AND state IN ('deferred','declined') AND ${BY_ARBITER}`)
+      .prepare(
+        `SELECT f.* FROM findings f JOIN repos r ON r.key = f.repo_key
+          WHERE r.group_id = (SELECT group_id FROM repos WHERE key = ?) AND f.check_kind = ? AND f.category = ? AND f.id != ?
+            AND f.state IN ('deferred','declined') AND f.duplicate_of IS NULL AND ${BY_ARBITER}`,
+      )
       .all(f.repo_key, f.check_kind, f.category, id) as FindingRow[]
     reopenHeld(app, siblings, `A person ${decision === 'take' ? 'took' : 'dismissed'} a similar finding (${id}).`, 'precedent')
   }

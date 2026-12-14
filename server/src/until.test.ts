@@ -1,0 +1,168 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { personDecides } from './admission/index.js'
+import { backfillUntil, metNotJudged, sweepUntil } from './admission/until.js'
+import { Checks } from './checks/index.js'
+import { configSchema } from './config/index.js'
+import type { App } from './context.js'
+import { openDb } from './db/index.js'
+import { decide, decisionsOf, getFinding, type FindingRow, type Until } from './findings/index.js'
+import { Mirrors } from './repos/mirror.js'
+import { SessionRegistry } from './sessions/session.js'
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'll-until-'))
+const seed = fileURLToPath(new URL('../../seed', import.meta.url))
+const later = (ms = 1000) => new Date(Date.now() + ms).toISOString()
+
+/** Two repos in one group and a third in another; findings inserted open, judged with `put`. */
+function setup() {
+  const data = tmp()
+  const db = openDb(join(data, 'db.sqlite'))
+  db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+  db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+  db.prepare("INSERT INTO groups (id, name, policy) VALUES ('other','Other','')").run()
+  for (const [key, group] of [['f~r', 'default'], ['f~s', 'default'], ['f~t', 'other']]) {
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES (?,'f',?,'',?,'x','main','now')").run(key, group, key.slice(2))
+  }
+  const app = {
+    db, config: { current: configSchema.parse({}) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data),
+    sessions: new SessionRegistry(), kick: () => undefined,
+  } as unknown as App
+  let n = 0
+  const finding = (f: Partial<FindingRow> = {}) => {
+    const id = f.id ?? `f_${++n}`
+    db.prepare(
+      `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, state, input_hash, first_round, last_round, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'README.md', ?, '', 'minor', 0, ?, 'h', 'r0', 'r0', 'now', '2026-01-01T00:00:00.000Z')`,
+    ).run(id, f.repo_key ?? 'f~r', f.check_kind ?? 'docs', `fp_${id}`, f.category ?? 'c', `finding ${id}`, f.state ?? 'open')
+    return id
+  }
+  const put = (id: string, until?: Until, extra: { rationale?: string; precedents?: string[]; decision?: 'defer' | 'decline'; duplicateOf?: string; by?: 'arbiter' | 'rule' } = {}) =>
+    decide(db, { id, decision: extra.decision ?? 'defer', by: extra.by ?? 'arbiter', actor: 'arbiter', rationale: extra.rationale ?? 'Not now, for a reason.', until, precedents: extra.precedents, duplicateOf: extra.duplicateOf })
+  const set = (id: string, state: string, more: Record<string, unknown> = {}) => {
+    const cols = Object.keys(more).map((k) => `, ${k} = ?`).join('')
+    db.prepare(`UPDATE findings SET state = ?, updated_at = ?${cols} WHERE id = ?`).run(state, later(), ...Object.values(more), id)
+  }
+  const state = (id: string) => getFinding(db, id)!.state
+  const arbitrations = () => (db.prepare("SELECT repo_key FROM queue WHERE job = 'arbitrate' AND state = 'queued'").all() as { repo_key: string }[]).map((r) => r.repo_key)
+  return { app, db, finding, put, set, state, arbitrations }
+}
+
+describe('not now, until (§6.6)', () => {
+  it('lands: judged again once every finding it waits for has ended, and not before', () => {
+    const { app, finding, put, set, state, arbitrations, db } = setup()
+    const a = finding({ state: 'admitted' })
+    const b = finding({ state: 'admitted' })
+    const c = finding()
+    put(c, { lands: [a, b], date: '2099-01-01' })
+    expect(sweepUntil(app)).toBe(0)
+    set(a, 'fixed')
+    expect(sweepUntil(app)).toBe(0)
+    // Its fix turned down since the deferral: what it waited for is over too.
+    set(b, 'admitted', { failed_by: 'p1' })
+    expect(sweepUntil(app)).toBe(1)
+    expect(state(c)).toBe('open')
+    expect(decisionsOf(db, c)[0]).toMatchObject({ decision: 'reopen', by: 'rule' })
+    expect(decisionsOf(db, c)[0]!.rationale).toContain(a)
+    expect(arbitrations()).toEqual(['f~r'])
+    // Judged again once: the reopen is newer than what it waited for.
+    expect(sweepUntil(app)).toBe(0)
+  })
+
+  it('date: judged again once it passes', () => {
+    const { app, finding, put, state } = setup()
+    const past = finding()
+    const future = finding()
+    put(past, { date: '2020-01-01' })
+    put(future, { date: '2099-01-01' })
+    expect(sweepUntil(app)).toBe(1)
+    expect([state(past), state(future)]).toEqual(['open', 'deferred'])
+  })
+
+  it('capacity: judged again once the backlog clears, looked at once a day per repo', () => {
+    const { app, finding, put, set, state } = setup()
+    const busy = finding({ repo_key: 'f~s', state: 'admitted' })
+    const wait = finding({ repo_key: 'f~s' })
+    put(wait, { capacity: true })
+    const t0 = Date.now() + 400 * 86_400_000
+    expect(sweepUntil(app, t0)).toBe(0)
+    set(busy, 'fixed')
+    expect(sweepUntil(app, t0 + 3600_000)).toBe(0)
+    expect(sweepUntil(app, t0 + 86_400_000 + 1)).toBe(1)
+    expect(state(wait)).toBe('open')
+  })
+
+  it('a finding the decision cites, settled since, revives it; settled before, does not', () => {
+    const { app, finding, put, set, state, db } = setup()
+    const auth = finding({ state: 'admitted' })
+    const old = finding({ state: 'fixed' })
+    const xss = finding()
+    const other = finding()
+    put(xss, { date: '2099-01-01' }, { rationale: `The API is unauthenticated anyway (${auth}).` })
+    put(other, { date: '2099-01-01' }, { rationale: `Same call as ${old}, which is done.` })
+    expect(sweepUntil(app)).toBe(0)
+    set(auth, 'fixed')
+    expect(sweepUntil(app)).toBe(1)
+    expect([state(xss), state(other)]).toEqual(['open', 'deferred'])
+    expect(decisionsOf(db, xss)[0]!.rationale).toContain(`cited is fixed since (${auth})`)
+  })
+
+  it('a rule deferral waits for a person, whatever the clock', () => {
+    const { app, finding, put, state } = setup()
+    const f = finding()
+    put(f, { person: {}, date: '2020-01-01' }, { by: 'rule' })
+    expect(sweepUntil(app)).toBe(0)
+    expect(state(f)).toBe('deferred')
+  })
+
+  it('a duplicate follows its twin, and stays declined while the twin still carries the work', () => {
+    const { app, finding, put, set, state, db } = setup()
+    const twins = ['fixed', 'gone', 'dismissed', 'admitted'].map((s) => {
+      const twin = finding({ state: 'admitted' })
+      const dup = finding()
+      put(dup, undefined, { decision: 'decline', duplicateOf: twin })
+      return { s, twin, dup }
+    })
+    for (const { s, twin } of twins) {
+      if (s === 'fixed') set(twin, 'fixed', { proposal_id: 'p9' })
+      else if (s === 'dismissed') decide(db, { id: twin, decision: 'dismiss', by: 'user', actor: 'me', rationale: 'Not for this repo.' })
+      else if (s === 'gone') set(twin, 'gone')
+      else set(twin, 'admitted', { failed_by: 'p8' })
+    }
+    expect(metNotJudged(app)).toBe(3)
+    sweepUntil(app)
+    expect(twins.map(({ dup }) => state(dup))).toEqual(['fixed', 'gone', 'dismissed', 'declined'])
+    expect(getFinding(db, twins[0]!.dup)!.proposal_id).toBe('p9')
+    expect(decisionsOf(db, twins[2]!.dup)[0]).toMatchObject({ decision: 'dismiss', by: 'rule' })
+    expect(metNotJudged(app)).toBe(0)
+  })
+
+  it('back-fills deferrals from before 0.20.0 once', () => {
+    const { app, finding, put, db } = setup()
+    const a = finding()
+    const r = finding()
+    put(a)
+    put(r, undefined, { by: 'rule' })
+    expect(backfillUntil(app)).toBe(2)
+    expect(backfillUntil(app)).toBe(0)
+    const until = (id: string) => JSON.parse(decisionsOf(db, id)[0]!.until!) as Until
+    expect(until(r)).toEqual({ person: {} })
+    // docs' cadence, capped at 30 days, from the decision.
+    expect(Date.parse(until(a).date!) - Date.now()).toBeGreaterThan(0)
+    expect(Date.parse(until(a).date!) - Date.now()).toBeLessThanOrEqual(30 * 86_400_000)
+  })
+
+  it("a person's take re-judges the arbiter's put-asides of that category across the group", () => {
+    const { app, finding, put, state } = setup()
+    const taken = finding({ category: 'ci' })
+    const sameGroup = finding({ repo_key: 'f~s', category: 'ci' })
+    const otherGroup = finding({ repo_key: 'f~t', category: 'ci' })
+    const otherCategory = finding({ repo_key: 'f~s', category: 'style' })
+    for (const id of [taken, sameGroup, otherGroup, otherCategory]) put(id, { date: '2099-01-01' })
+    personDecides(app, taken, 'take', '', 'me')
+    expect([state(taken), state(sameGroup), state(otherGroup), state(otherCategory)]).toEqual(['admitted', 'open', 'deferred', 'deferred'])
+  })
+})

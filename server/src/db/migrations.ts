@@ -326,4 +326,12 @@ export const MIGRATIONS: string[] = [
   `DELETE FROM queue WHERE check_kind = 'architecture';
    UPDATE findings SET state = 'gone', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     WHERE check_kind = 'architecture' AND state IN ('open', 'admitted', 'deferred');`,
+  // 0.20.0 (§6.6, D13): a deferral names the condition it waits for (JSON `Until`), an arbiter's
+  // defer or decline may name a lead for a probe round (JSON `Lead`), a duplicate follows its twin,
+  // and a queued probe round carries its files, brief and parent (JSON `Probe`). Existing deferrals
+  // get their `until` at boot (`backfillUntil`), since the check's cadence lives in the config.
+  `ALTER TABLE decisions ADD COLUMN until TEXT;
+   ALTER TABLE decisions ADD COLUMN lead TEXT;
+   ALTER TABLE findings ADD COLUMN duplicate_of TEXT;
+   ALTER TABLE queue ADD COLUMN probe TEXT;`,
 ]

@@ -1,7 +1,8 @@
 import type { App } from '../context.js'
 import { newId } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { decide, DecisionError, type FindingRow } from '../findings/index.js'
+import { decide, DecisionError, decisionsOf, getFinding, lastDecision, untilKind, type FindingRow } from '../findings/index.js'
+import { MAX_WAIT_DAYS, queueProbe, withBackstop } from './until.js'
 import { getGroup, getRepo, settingsFor } from '../repos/registry.js'
 import { openCount } from '../activity/index.js'
 import { IN_FLIGHT_SQL } from '../delivery/index.js'
@@ -36,9 +37,14 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
     session = app.sessions.open({
       id, kind: 'arbiter', repo, worktree, ws: new LocalWorkspace(worktree), head, allowWrite: false,
       arbiter: {
-        candidates: new Map(candidates.map((f) => [f.id, { sensitive: !!f.sensitive }])),
+        candidates: new Map(candidates.map((f) => [f.id, { sensitive: !!f.sensitive, check: f.check_kind }])),
         precedents: new Set(shown.map((p) => p.id)),
         decisions: [],
+        finding: (fid) => {
+          const f = getFinding(app.db, fid)
+          return f && f.repo_key === repo.key ? { check: f.check_kind, state: f.state, duplicate_of: f.duplicate_of } : undefined
+        },
+        checks: new Map(app.checks.list().filter((def) => def.agent === 'review' && settingsFor(app, repo, def).enabled).map((def) => [def.kind, def.categories])),
       },
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     })
@@ -51,7 +57,9 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
       repo, worktree, groupPolicy: getGroup(app.db, repo.group_id).policy,
       candidates: candidates.map((finding) => {
         const def = app.checks.get(finding.check_kind)
-        return { finding, lean: def ? settingsFor(app, repo, def).lean : 'admit' }
+        const last = lastDecision(app.db, finding.id)
+        const reopened = last?.decision === 'reopen' && last.by === 'rule' && decisionsOf(app.db, finding.id).some((d) => d.decision === 'defer' || d.decision === 'decline') ? last.rationale : undefined
+        return { finding, lean: def ? settingsFor(app, repo, def).lean : 'admit', reopened }
       }),
       precedents: shown, backlog, inFlight,
       openItems: openCount(app.db, repo.key), openItemsCap: app.config.current.schedule.open_items_per_repo,
@@ -62,17 +70,22 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
     const admitted = new Set<string>()
     for (const d of made) {
       const f = candidates.find((c) => c.id === d.finding_id)!
+      const def = app.checks.get(f.check_kind)
       try {
         decide(app.db, {
           id: d.finding_id, decision: d.decision, by: 'arbiter', actor: 'arbiter', rationale: d.rationale, precedents: d.precedents,
-          session: id, checkRevision: app.checks.get(f.check_kind)?.revision,
+          session: id, checkRevision: def?.revision,
+          until: d.until ? withBackstop(d.until, def ? settingsFor(app, repo, def).cadence_days : MAX_WAIT_DAYS) : undefined,
+          lead: d.lead, duplicateOf: d.duplicate_of,
         })
+        if (d.lead) queueProbe(app, repo, f, d.lead)
       } catch (err) {
         // A person or a newer round moved it meanwhile: theirs stands.
         if (err instanceof DecisionError) continue
         throw err
       }
-      applied.push(`- **${d.decision}** [${f.id}] ${f.title} (${f.check_kind}) — ${d.rationale}`)
+      const extra = [d.until && `until ${untilKind(d.until)}`, d.duplicate_of && `duplicate of ${d.duplicate_of}`, d.lead && `lead: ${d.lead.claim}`].filter(Boolean).join(' · ')
+      applied.push(`- **${d.decision}** [${f.id}] ${f.title} (${f.check_kind}) — ${d.rationale}${extra ? ` _(${extra})_` : ''}`)
       if (d.decision === 'admit') admitted.add(f.check_kind)
     }
     const undecided = candidates.filter((c) => !made.some((d) => d.finding_id === c.id))

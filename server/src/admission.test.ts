@@ -190,14 +190,36 @@ describe('the arbiter session', () => {
     const { app, origin, repo } = setup()
     const s = app.sessions.open({
       id: 'r', kind: 'arbiter', repo: repo(), worktree: origin, ws: new LocalWorkspace(origin), head: 'HEAD', allowWrite: false, timeoutS: 60, runTimeoutS: 10,
-      arbiter: { candidates: new Map([['f1', { sensitive: true }]]), precedents: new Set(['d1']), decisions: [] },
+      arbiter: {
+        candidates: new Map([['f1', { sensitive: true, check: 'docs' }], ['f2', { sensitive: false, check: 'docs' }]]), precedents: new Set(['d1']), decisions: [],
+        finding: (id) => ({ f1: { check: 'docs', state: 'open', duplicate_of: null }, f2: { check: 'docs', state: 'open', duplicate_of: null }, f3: { check: 'quality', state: 'admitted', duplicate_of: null }, f4: { check: 'docs', state: 'declined', duplicate_of: 'f5' } } as Record<string, { check: string; state: string; duplicate_of: string | null }>)[id],
+        checks: new Map([['bugs', ['wrong-logic', 'edge-case']]]),
+      },
     })
     expect(toolSpecs(s).map((t) => t.name).sort()).toEqual(['cannot', 'decide', 'finish', 'git_log', 'grep', 'list_files', 'read_file'])
     await expect(execTool(s, 'record_finding', { category: 'c', anchor: 'a', title: 'abc' })).rejects.toThrow(/not available/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'decline', rationale: 'not worth doing' })).rejects.toThrow(/defer it/)
-    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', precedents: ['d9'] })).rejects.toThrow(/not precedents/)
-    await execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', precedents: ['d1'] })
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', precedents: ['d9'], until: { capacity: true } })).rejects.toThrow(/not precedents/)
+    // §6.6: a defer names exactly one condition the backend can check.
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person' })).rejects.toThrow(/exactly one of/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { capacity: true, date: '2099-01-01' } })).rejects.toThrow(/exactly one of/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'waits for the other', until: { lands: ['f1'] } })).rejects.toThrow(/other findings/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'waits for the other', until: { lands: ['f9'] } })).rejects.toThrow(/other findings/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'later on, surely', until: { date: '2020-01-01' } })).rejects.toThrow(/future date/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { person: { question: 'Which way should it go?', options: ['only one'] } } })).rejects.toThrow()
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'a lead here', until: { capacity: true }, lead: { check: 'quality', category: 'x', anchor: 'a.ts', claim: 'something is off here' } })).rejects.toThrow(/lead.check/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'a lead here', until: { capacity: true }, lead: { check: 'bugs', category: 'x', anchor: 'a.ts', claim: 'something is off here' } })).rejects.toThrow(/lead.category/)
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { lands: ['f2'] }, duplicate_of: 'f2' })).rejects.toThrow(/only a decline/)
+    await execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', precedents: ['d1'], until: { lands: ['f2'] }, lead: { check: 'bugs', category: 'edge-case', anchor: 'a.ts#f', claim: 'empty input crashes f' } })
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'admit', rationale: 'second thoughts' })).rejects.toThrow(/already decided/)
+    // A duplicate names another live finding of the same check, and not a duplicate itself.
+    await expect(execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f3' })).rejects.toThrow(/same check/)
+    await expect(execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f4' })).rejects.toThrow(/itself a duplicate/)
+    await execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f1' })
+    expect(s.arbiter!.decisions.map((d) => [d.finding_id, d.until, d.duplicate_of, d.lead?.check])).toEqual([
+      ['f1', { lands: ['f2'] }, undefined, 'bugs'],
+      ['f2', undefined, 'f1', undefined],
+    ])
   })
 })
 
@@ -216,7 +238,13 @@ describe('arbitration', () => {
         if (turn === 0) prompts.push(msgs.map((m) => m.content ?? '').join('\n'))
         const calls = [
           { name: 'decide', arguments: JSON.stringify({ finding_id: 'fa', decision: 'admit', rationale: 'A small, clear docs fix.' }) },
-          { name: 'decide', arguments: JSON.stringify({ finding_id: 'fb', decision: 'defer', rationale: 'Overlaps the admitted docs fix.' }) },
+          {
+            name: 'decide',
+            arguments: JSON.stringify({
+              finding_id: 'fb', decision: 'defer', rationale: 'Overlaps the admitted docs fix.', until: { lands: ['fa'] },
+              lead: { check: 'bugs', category: 'edge-case', anchor: 'README.md:3', claim: 'The install step fails on an empty directory.' },
+            }),
+          },
           { name: 'finish', arguments: JSON.stringify({ summary: 'Admitted one, deferred one.' }) },
         ]
         const c = calls[Math.min(turn++, calls.length - 1)]!
@@ -236,7 +264,15 @@ describe('arbitration', () => {
     expect(prompts[0]).toContain('[fa] README names a removed command')
     expect(prompts[0]).toContain('this check leans ADMIT')
     expect([state('fa'), state('fb'), state('fc')]).toEqual(['admitted', 'deferred', 'open'])
-    expect(decisionsOf(db, 'fa')[0]).toMatchObject({ by: 'arbiter', decision: 'admit', session_id: roundId })
+    expect(decisionsOf(db, 'fa')[0]).toMatchObject({ by: 'arbiter', decision: 'admit', session_id: roundId, until: null })
+    // §6.6: the deferral keeps what it waits for, with the backstop date its check's cadence gives.
+    const until = JSON.parse(decisionsOf(db, 'fb')[0]!.until!) as { lands: string[]; date: string }
+    expect(until.lands).toEqual(['fa'])
+    expect(Date.parse(until.date) - Date.now()).toBeLessThanOrEqual(30 * 86_400_000)
+    // Its lead is a probe round of bugs over the anchor's file, in the foreground.
+    const probe = queued('round').find((q) => q.probe)!
+    expect(probe).toMatchObject({ check_kind: 'bugs', scope: 'diff', foreground: 1, trigger: 'lead' })
+    expect(JSON.parse(probe.probe!)).toEqual({ files: ['README.md'], brief: 'The install step fails on an empty directory.', parent: 'fb' })
     const round = db.prepare('SELECT kind, status, summary, report FROM rounds WHERE id = ?').get(roundId) as { kind: string; status: string; summary: string; report: string }
     expect(round).toMatchObject({ kind: 'arbitrate', status: 'done', summary: '1 admitted · 1 not now · 0 declined · 1 undecided' })
     expect(round.report).toContain('[fc] left for later')

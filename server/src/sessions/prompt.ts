@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import type { CheckDef } from '../checks/index.js'
 import type { DetectorResult } from '../checks/detectors/index.js'
-import type { FindingRow } from '../findings/index.js'
+import type { FindingRow, Probe } from '../findings/index.js'
 import type { Precedent } from '../admission/index.js'
 import type { RepoRow } from '../repos/registry.js'
 import { checkGuidance } from '../repos/inrepo.js'
@@ -99,11 +99,21 @@ export interface RoundPromptArgs {
   head: string
   groupPolicy: string
   existing: { finding: FindingRow; reason?: string }[]
+  /** A probe round (§6.6): the arbiter's lead, checked over these files only. */
+  probe?: Probe
 }
 
 export function roundPrompt(a: RoundPromptArgs): string {
-  const scope =
-    a.scope === 'diff' && a.base
+  const scope = a.probe
+    ? [
+        `This is a PROBE of ${a.head.slice(0, 10)}: while judging another finding, Lamplighter's arbiter suspected a problem it may not record itself. Its claim:`,
+        '',
+        `> ${a.probe.brief}`,
+        '',
+        `Only these files are in scope: ${a.probe.files.map((f) => `\`${f}\``).join(', ')}. Read what they call only to judge the claim.`,
+        'Check the claim against the code. Record it only if it is real and you can point at it; say in your report why when it is not. Record nothing else.',
+      ].join('\n')
+    : a.scope === 'diff' && a.base
       ? `This is a DIFF review: only the changes in ${a.base.slice(0, 10)}..${a.head.slice(0, 10)} are in scope (call git_diff first). Look at surrounding code only to judge the change.`
       : `This is a FULL review of the repository at ${a.head.slice(0, 10)}.`
   const existing = a.existing.length
@@ -264,6 +274,8 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
 export interface ArbiterCandidate {
   finding: FindingRow
   lean: 'admit' | 'defer'
+  /** Why it is back when it was put aside before: the condition met, the policy changed (§6.6). */
+  reopened?: string
 }
 
 export interface ArbiterPromptArgs {
@@ -306,20 +318,29 @@ export function arbiterPrompt(a: ArbiterPromptArgs): string {
     '',
     '## Candidates',
     '',
-    ...a.candidates.map(({ finding: f, lean }) =>
-      `### [${f.id}] ${f.title}\n${f.check_kind} · ${f.category} @ ${f.anchor} · ${f.severity}${f.sensitive ? ' · SENSITIVE' : ''} · this check leans ${lean.toUpperCase()}\n\n${f.body.slice(0, 1500)}`),
+    ...a.candidates.map(({ finding: f, lean, reopened }) =>
+      `### [${f.id}] ${f.title}\n${f.check_kind} · ${f.category} @ ${f.anchor} · ${f.severity}${f.sensitive ? ' · SENSITIVE' : ''} · this check leans ${lean.toUpperCase()}${f.source === 'lead' && f.source_ref ? ` · raised by a probe of your lead on ${f.source_ref}` : ''}${reopened ? `\nPut aside before; CONDITION MET: ${reopened}` : ''}\n\n${f.body.slice(0, 1500)}`),
     '',
     '## How to decide',
     '',
     '- admit: worth a change now, and the backlog can take it.',
-    '- defer (not now): plausible, but too large, premature, overlapping other admitted work, or past what the backlog can take. It stays visible, and is judged again when the code, the policy or a person\'s decision changes.',
+    '- defer (not now): plausible, but not now. Say what it waits for in `until`, and it comes back to you when that happens:',
+    '  - lands: [ids] — it would conflict with, or depends on, the fix of other findings (admitted or open ones you can name).',
+    '  - capacity: true — wanted, but not on top of the current backlog.',
+    '  - person: {question, options} — the fix must choose between behaviours, and only a maintainer makes that choice. Write the question and 2 to 4 concrete options a maintainer can pick from.',
+    '  - date: YYYY-MM-DD — anything else (premature, waiting on something outside the repository).',
     '- decline: wrong, a matter of taste the policy does not ask for, or against the policy. A sensitive finding is never declined: defer it.',
+    '- The same problem as another finding: decline it with duplicate_of set to that finding. It follows that finding (fixed with it, dismissed with it).',
+    '- A defect shown by the code (a bug, a wrong result, a crash) is in scope: "the fix changes behaviour" is no reason to defer it, since every fix of a defect does. "The fix must choose between two behaviours" is, and that is until: person with the choices written out.',
+    '- A separate problem you notice inside a finding (a bug a refactor would also fix, say) is not yours to record: give a lead {check, category, anchor, claim} on that finding\'s defer or decline, and that check will look into it.',
+    '- "Put aside before; CONDITION MET" means what it waited for happened. Defer it again on the same grounds only if you can say what still stands in the way.',
+    '- build findings on CI not running on pull requests (missing-ci), a container running as root, or unpinned base images and packages (unreproducible-build) are a maintainer\'s choice across the fleet: defer them with until: person and the question "Run CI on pull requests?", "Run the image as a non-root user?" or "Pin base images and packages?" word for word.',
     "- Start from the check's lean and the precedents; depart from them only for a reason you can state.",
     '- Read the code (list_files, read_file, grep, git_log) when you need to judge how large a change would be.',
     '',
     '## How to work',
     '',
-    '1. Call decide once for every candidate: finding_id, decision, a rationale of one or two sentences, and the precedent ids you relied on.',
+    '1. Call decide once for every candidate: finding_id, decision, a rationale of one or two sentences, the precedent ids you relied on, and until for a defer.',
     '2. Then call finish with a short summary of what you admitted and what you put aside, and why.',
   ]
     .filter((s) => s !== '')

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { CheckDef } from '../checks/index.js'
-import type { RecordedFinding } from '../findings/index.js'
+import type { Lead, RecordedFinding, Until } from '../findings/index.js'
 import type { RepoRow } from '../repos/registry.js'
 import type { Workspace } from './workspace.js'
 
@@ -17,13 +17,23 @@ export interface ArbiterDecision {
   decision: 'admit' | 'defer' | 'decline'
   rationale: string
   precedents: string[]
+  /** On a defer: what it waits for (§6.6). The backend adds the backstop date. */
+  until?: Until
+  /** On a defer or decline: a suspected finding for a probe round (§6.6). */
+  lead?: Lead
+  /** On a decline: the finding this one is the same as (§6.6). */
+  duplicate_of?: string
 }
 
 /** What an arbiter session may judge, and the precedents it was shown and may cite. */
 export interface ArbiterBrief {
-  candidates: Map<string, { sensitive: boolean }>
+  candidates: Map<string, { sensitive: boolean; check: string }>
   precedents: Set<string>
   decisions: ArbiterDecision[]
+  /** A finding of this repo, by id, as far as the arbiter may cite it (in `until.lands`, `duplicate_of`). */
+  finding?: (id: string) => { check: string; state: string; duplicate_of: string | null } | undefined
+  /** The checks enabled on this repo, with their categories: what a lead may name. */
+  checks?: Map<string, string[]>
 }
 
 /** How a fix should land, as the validator of a delivery-`auto` proposal judges it (§9.2). */
