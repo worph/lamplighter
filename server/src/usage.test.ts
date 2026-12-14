@@ -5,7 +5,10 @@ import { describe, expect, it } from 'vitest'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { usageOf } from './inference/claude-code.js'
-import { addCompletion } from './inference/types.js'
+import type { postJson } from './inference/http.js'
+import { createOpenAiDriver } from './inference/openai.js'
+import { createTextDriver } from './inference/text.js'
+import { addCompletion, type CompletionUsage, type Driver } from './inference/types.js'
 import { sessionsThisHour, tokensThisHour, UNREPORTED_SESSION_TOKENS } from './scheduler/index.js'
 import { recordUsage, summarizeUsage, TOP, usageSummary, type UsageRow } from './usage/index.js'
 
@@ -33,6 +36,70 @@ describe('usage capture', () => {
     addCompletion(u, { model: 'm1', usage: { prompt_tokens: 120, completion_tokens: 7 } })
     expect(u).toEqual({ wall_ms: 0, tokens_in: 220, tokens_out: 12, cache_read: 80, turns: 2, models: ['m1'] })
   })
+})
+
+/**
+ * The tool-calling loops' session usage: the rows the hourly budget reads. Only the transport is
+ * scripted (`fetchImpl`); the drivers' own loops and `addCompletion` run for real.
+ */
+describe('tool-calling session usage', () => {
+  const fence = '`'.repeat(3)
+  // Two turns: the model reads a file, then calls `finish`.
+  const openAiTurns: unknown[] = [
+    { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a"}' } }] },
+    { content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'finish', arguments: '{"summary":"ok"}' } }] },
+  ]
+  const textTurns: unknown[] = [
+    { content: `${fence}tool\n[{"tool": "read_file", "args": {"path": "a"}}]\n${fence}` },
+    { content: `${fence}tool\n[{"tool": "finish", "args": {"summary": "ok"}}]\n${fence}` },
+  ]
+
+  function scripted(turns: unknown[], usage: (CompletionUsage | undefined)[]): typeof postJson {
+    let i = 0
+    return async () => {
+      const n = i++
+      const body: Record<string, unknown> = { model: 'm1', choices: [{ message: { role: 'assistant', ...(turns[n] as object) } }] }
+      if (usage[n]) body.usage = usage[n]
+      return { status: 200, text: JSON.stringify(body) }
+    }
+  }
+
+  async function run(driver: Driver) {
+    let done = false
+    const r = await driver.runSession({
+      sessionId: 's', prompt: 'review', timeoutS: 60, tools: [], callback: { url: 'http://x', token: 't' },
+      isDone: () => done,
+      exec: async (name) => {
+        if (name === 'finish') done = true
+        return 'ok'
+      },
+    })
+    return r.usage
+  }
+
+  const reported: CompletionUsage[] = [
+    { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 80 } },
+    { prompt_tokens: 120, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 90 } },
+  ]
+  const drivers: [string, (f: typeof postJson) => Driver, unknown[]][] = [
+    ['openai', (fetchImpl) => createOpenAiDriver({ url: 'http://x', model: 'm1', maxRounds: 5, fetchImpl }), openAiTurns],
+    ['text', (fetchImpl) => createTextDriver({ url: 'http://x', model: 'm1', maxRounds: 5, fetchImpl }), textTurns],
+  ]
+
+  for (const [name, make, turns] of drivers) {
+    it(`${name}: sums the turns' reported tokens and cache reads`, async () => {
+      const u = await run(make(scripted(turns, reported)))
+      expect(u).toMatchObject({ tokens_in: 220, tokens_out: 12, cache_read: 170, turns: 2, models: ['m1'] })
+    })
+
+    it(`${name}: leaves the counts absent when the backend reports no usage, so the budget charges it`, async () => {
+      const u = await run(make(scripted(turns, [undefined, undefined])))
+      expect(u.turns).toBe(2)
+      expect(u.tokens_in).toBeUndefined()
+      expect(u.tokens_out).toBeUndefined()
+      expect(u.cache_read).toBeUndefined()
+    })
+  }
 })
 
 describe('summarizeUsage', () => {
