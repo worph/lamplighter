@@ -68,9 +68,9 @@ picks `report`, `branch`, `pr`, `push` or `auto` per check (globally, per group,
 |---|---|---|
 | `docs`: README/CLAUDE.md/docs drift from the code, README steps that fail when followed in the sandbox | diff since last doc touch + LLM | **push** |
 | `cve`: known vulnerabilities in dependencies | OSV over the lockfile | **report** (a fix bumps the manifest; `npm install` refreshes the lockfile) |
-| `deps`: outdated dependencies | npm registry lookup | **report** (same) |
+| `deps`: dependencies past the standard (minors followed, a major once more than `major_lag` behind), runtimes near their end of life | npm registry + endoflife.date | **report** (same) |
 | `dead-code`: unused exports, files, deps, stale feature flags | LLM, proving each one with grep | **pr** |
-| `refactor`: duplication, oversized units | LLM | **pr** |
+| `refactor`: functions over the complexity standard, duplicated blocks | lizard + jscpd, LLM confirms and fixes; only what they measured | **pr** |
 | `quality`: cleaning, consistency, lint debt | LLM | **pr** |
 | `patterns`: known bad patterns, anti-idioms, missing timeouts, unbounded retries and growth | LLM | **pr** |
 | `bugs`: logic bugs, edge cases, boundaries | LLM, proving each one with a test that fails first | **pr** |
@@ -82,6 +82,13 @@ picks `report`, `branch`, `pr`, `push` or `auto` per check (globally, per group,
 
 Where a deterministic tool can detect something, the tool detects it and the LLM judges and fixes.
 Where only a model can see it, the model does both, and the result is held to the same validation.
+
+**Standards.** "Up to standard" is a setting, not a feeling: a complexity limit, a duplication
+size, how many majors a dependency may lag, how early a runtime moves before its end of life,
+whether CI and tests are required. They are set for the fleet in Settings and overridden per group
+or repo; a repository's own `.lamplighter/config.yaml` may only relax them. Every one is finite,
+so a repository that meets them has nothing left to do
+([architecture §5.5](docs/architecture.md#55-standards-invariant-14)).
 
 ## How it works, in one paragraph per step
 

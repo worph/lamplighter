@@ -36,7 +36,7 @@ server/src/
   config/             ConfigStore — config.yaml read, validated, written back
   db/                 openDb + migrations
   checks/             check files, settings resolution (default → config → group → repo)
-  checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest);
+  checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest, under the standard's major lag), runtime-eol (runtimes → endoflife.date); formats.ts reads SARIF, osv JSON, lizard CSV, jscpd JSON;
                       supply.ts: npm-lockfile, npm-licenses, npm-maintained
   forges/             gitcli, refs (OwnBranch brand, trailers), github, gitea, git, http, auth (credential resolution)
   repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)

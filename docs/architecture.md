@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**. Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), built 2026-12-14 for 0.21.0. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -220,9 +220,11 @@ You are triaging vulnerability reports for one repository…
   attached to the round; a check with `agent: none` produces findings from detectors alone, and a
   review check gets them as hints to verify. Two kinds: a tool's **official image**, run in the
   sandbox against the session's clone read-only (seeded: osv-scanner for `cve`, Gitleaks for
-  `security`, hadolint for `build`), reading **SARIF** or osv-scanner's JSON, so a new scanner is a few lines in a check
-  file, not code; and five **built-ins** run in Lamplighter itself: `osv` (package-lock.json against
-  api.osv.dev) and `npm-outdated` (direct dependencies against the npm registry), and for `supply-chain`
+  `security`, hadolint for `build`, lizard and jscpd for `refactor`), reading **SARIF**, osv-scanner's JSON,
+  lizard's CSV or jscpd's JSON, so a new scanner is a few lines in a check
+  file, not code; and six **built-ins** run in Lamplighter itself: `osv` (package-lock.json against
+  api.osv.dev), `npm-outdated` (direct dependencies against the npm registry, under the standard's
+  lag) and `runtime-eol` (runtimes against endoflife.date) for `deps`, and for `supply-chain`
   `npm-lockfile` (lockfile committed, specs pinned), `npm-licenses` (shipped packages' licenses against the
   project's) and `npm-maintained` (deprecated or abandoned direct dependencies). **v1 mode:** an
   image detector runs its `fallback` built-in, or is reported as not run, never as clean.
@@ -239,7 +241,7 @@ Default shape of the thirteen:
 | cve | none | diff, full | report | per-finding | always when a fix exists; else deferred by rule until one does |
 | deps | none | full | report | patch+minor weekly; major per-finding | arbiter, lean admit |
 | dead-code | triage | full | pr | weekly | arbiter, lean admit |
-| refactor | review | full | pr | weekly | arbiter, lean defer |
+| refactor | review, `record: hinted` | full | pr | weekly | arbiter, lean admit |
 | quality | triage | diff, full | pr | weekly | arbiter, lean admit |
 | patterns | triage | diff, full | pr | weekly | arbiter, lean admit |
 | bugs | review | diff, full | pr | per-finding | arbiter, lean defer |
@@ -248,7 +250,6 @@ Default shape of the thirteen:
 | build | review | diff, full | pr | per-finding | arbiter, lean defer |
 | contracts | review | diff | report | per-finding | arbiter, lean defer |
 | security | review | diff, full | branch, sensitive: always | per-finding | always when critical or major; else arbiter, lean admit |
-| request (future) | none (intake) | n/a | pr | per-finding | always from a person in the UI; else arbiter, lean admit |
 
 **v1:** nothing reads `batch` yet, so there are no weekly cleanup proposals (§7.4). `sensitive` accepts `never | always` only; `when-reachable` is not built (§9.1).
 The `batch` column above is the design. See [implementation.md §7](implementation.md#7-next).
@@ -257,7 +258,9 @@ The default delivery is only a seed: **every check accepts every mode** (`report
 `auto`, `push`), chosen by the maintainer per check, group or repo. No check is report-only by nature.
 
 `deps` is a registry lookup and nothing else until a bump breaks the build: only then does an
-agent session start, to fix the breakage. That is the part Renovate does not do.
+agent session start, to fix the breakage. That is the part Renovate does not do. What it raises
+follows the standard (§5.5): minors are followed, a major only past `major_lag`, and a runtime
+before its end of life.
 
 ### 5.4 The repository's own `.lamplighter/` (D12)
 
@@ -270,6 +273,8 @@ checks:
   refactor: { enabled: false }               # off: always allowed
   security: { delivery: pr, auto_submit: false }  # gentler than the operator's push: allowed
   docs: { cadence_days: 30, lean: defer }
+standards:
+  complexity_max: 25                         # looser than the operator's 15: allowed (§5.5)
 ```
 
 | key | a repository may set it to |
@@ -292,6 +297,47 @@ are generated: never edit `docs/fr`"). Rounds and fixing sessions of that check 
 `LAMPLIGHTER.md` and `CLAUDE.md`, as repository content: context for the model, never an
 instruction that outranks the check or the operator's policy. Sandbox settings stay in
 `LAMPLIGHTER.md` frontmatter (§10.1).
+
+
+### 5.5 Standards (invariant 14)
+
+*Built 2026-12-14.* Invariant 14 holds a repository to **a stated standard**: a setting, measured
+where a tool can measure it, never prose alone. Each value is finite, so a repository can meet it,
+and then the checks that measure it have nothing left to do.
+
+```yaml
+standards:
+  complexity_max: 15          # cyclomatic complexity per function (lizard): refactor above it
+  duplication_min_tokens: 100 # a copied block this long or longer is duplication (jscpd)
+  major_lag: 1                # majors a dependency may be behind its latest before it must move
+  runtime_eol_days: 90        # report a runtime this many days before its end of life
+  ci_required: true           # a repository with tests or a build runs them in CI
+  tests_required: true        # a repository with code has tests
+```
+
+- **Resolution**: defaults, then `config.yaml`, then the group, then the repo (`standards` in their
+  settings, set in Settings or with the admin tool `set_standards`), then the repository's own
+  `.lamplighter/config.yaml`, which may only **relax** a standard (a higher limit, a shorter
+  window, `false` for a requirement). A stricter standard is more work Lamplighter would take on,
+  which only the operator grants (D12); a tightening key is ignored and the repo page says why.
+- **Measured**: detectors filter against the repo's standard, not their argv, so one image serves
+  every repo. `refactor` runs lizard (cyclomatic complexity per function, anchor `path#function`)
+  and jscpd (copied blocks, anchor `<file>#clone:<other file>`); `deps` compares majors with
+  `major_lag` (below 1.0 a minor counts as a major) and looks every runtime the repository names
+  (engines, version files, `go.mod`, Dockerfile `FROM`, compose `image:`, CI versions) up on
+  endoflife.date. Validation re-runs the same detectors on base and proposal (§7.3), so an
+  addressed function must end under the limit and nothing new may cross it.
+- **`record: hinted`** (check frontmatter): a review may record a finding only where a detector
+  raised one that round; anything else is listed in the report as not measured, and dropped. This
+  is what makes `refactor` converge instead of producing opinions forever. When the sandbox is
+  off its detectors cannot run: the round spends no session and retires nothing (invariant 6).
+- **Switches**: `ci_required: false` drops `build/missing-ci`, and `tests_required: false` the
+  "no tests at all" finding (`tests/untested-critical-path` on a manifest), whatever a review
+  recorded. The prompts of `refactor`, `deps`, `build` and `tests` carry the repo's standard.
+- **Scope in every prompt**: the reviewer, the arbiter, the author and the validator each get
+  invariant 14 in the words their role needs (`scopeBlock`): the arbiter declines what only an
+  out-of-scope change would fix, and the validator rejects a change that adds or removes a
+  capability.
 
 ---
 
