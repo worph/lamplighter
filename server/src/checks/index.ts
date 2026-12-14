@@ -23,7 +23,7 @@ export type CheckKind = (typeof CHECK_KINDS)[number]
  */
 export const RETIRED_CHECKS = ['architecture'] as const
 
-export const BUILTIN_DETECTORS = ['osv', 'npm-outdated', 'npm-lockfile', 'npm-licenses', 'npm-maintained'] as const
+export const BUILTIN_DETECTORS = ['osv', 'npm-outdated', 'npm-lockfile', 'npm-licenses', 'npm-maintained', 'runtime-eol'] as const
 export type BuiltinDetector = (typeof BUILTIN_DETECTORS)[number]
 
 /**

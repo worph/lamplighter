@@ -214,7 +214,7 @@ describe('registry failures', () => {
   it('npm-outdated names what it could not compare, so a full deps round keeps its findings', async () => {
     const dir = repo({ 'package.json': { dependencies: { old: '^1.0.0', down: '^1.0.0', gone: '^1.0.0', flaky: '^1.0.0' } } })
     const flaky = (async () => { throw new TypeError('fetch failed') }) as unknown as typeof fetch
-    const reg = registry({ 'old/latest': { version: '2.0.0' }, 'down/latest': new Response('busy', { status: 503 }) })
+    const reg = registry({ 'old/latest': { version: '3.0.0' }, 'down/latest': new Response('busy', { status: 503 }) })
     const r = await npmOutdated(dir, (async (u: string | URL | Request) => (String(u).includes('/flaky/') ? flaky(u) : reg(u))) as typeof fetch)
     expect(r.findings.map((f) => f.anchor)).toEqual(['npm:old'])
     expect([...r.unchecked!].sort()).toEqual(['npm:down', 'npm:flaky'])
@@ -225,7 +225,7 @@ describe('registry failures', () => {
 describe('in-range bumps (§6.6)', () => {
   it('npm-outdated does not raise a version the declared range already takes', async () => {
     const dir = repo({ 'package.json': { dependencies: { caret: '^1.2.0', tilde: '~1.2.0', zero: '^0.3.0', exact: '1.2.0', major: '^1.0.0' } } })
-    const reg = registry({ 'caret/latest': { version: '1.9.0' }, 'tilde/latest': { version: '1.9.0' }, 'zero/latest': { version: '0.4.0' }, 'exact/latest': { version: '1.9.0' }, 'major/latest': { version: '2.0.0' } })
+    const reg = registry({ 'caret/latest': { version: '1.9.0' }, 'tilde/latest': { version: '1.9.0' }, 'zero/latest': { version: '0.5.0' }, 'exact/latest': { version: '1.9.0' }, 'major/latest': { version: '3.0.0' } })
     const r = await npmOutdated(dir, reg)
     expect(r.findings.map((f) => f.anchor)).toEqual(['npm:exact', 'npm:major', 'npm:tilde', 'npm:zero'])
     expect([rangeAllows('^1.2.0', '1.9.0'), rangeAllows('~1.2.0', '1.2.9'), rangeAllows('^0.3.0', '0.3.9'), rangeAllows('^0.3.0', '0.4.0'), rangeAllows('1.2.0', '1.2.0')]).toEqual([true, true, true, false, false])

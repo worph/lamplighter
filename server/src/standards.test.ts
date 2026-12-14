@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Checks, type CheckDef } from './checks/index.js'
 import { csvFields, fromJscpdJson, fromLizardCsv } from './checks/detectors/formats.js'
+import { lag, npmOutdated } from './checks/detectors/index.js'
+import { cycleOf, imageRef, runtimeEol, runtimeRefs, target } from './checks/detectors/runtime.js'
 import { Mirrors } from './repos/mirror.js'
 import { runRound, type QueueRow } from './sessions/engine.js'
 import { SessionRegistry } from './sessions/session.js'
@@ -176,5 +178,86 @@ describe('record: hinted', () => {
     const h = keepHinted([f('src/a.ts#Branchy'), f('src/b.ts#tangled')], [f('src/a.ts#branchy')])
     expect(h.kept.map((x) => x.anchor)).toEqual(['src/a.ts#Branchy'])
     expect(h.dropped.map((x) => x.anchor)).toEqual(['src/b.ts#tangled'])
+  })
+})
+
+describe('deps under the support policy (§5.5)', () => {
+  it('follow minors, and move a major only past the lag', () => {
+    expect(lag('~1.2.0', '1.5.0', 1)).toEqual({ kind: 'minor', behind: 0 })
+    expect(lag('1.2.0', '1.5.0', 1)).toEqual({ kind: 'minor', behind: 0 })
+    expect(lag('^1.2.0', '1.5.0', 1)).toBeNull() // the range takes it: lockfile only
+    expect(lag('^1.2.0', '2.0.0', 1)).toBeNull() // one major behind: within the lag
+    expect(lag('^1.2.0', '3.1.0', 1)).toEqual({ kind: 'major', behind: 2 })
+    expect(lag('^1.2.0', '2.0.0', 0)).toEqual({ kind: 'major', behind: 1 })
+    expect(lag('^0.3.0', '0.4.0', 1)).toBeNull() // below 1.0 a minor is a major
+    expect(lag('^0.3.0', '0.6.0', 1)).toEqual({ kind: 'major', behind: 3 })
+    expect(lag('^2.0.0', '2.0.4', 1)).toBeNull() // patch drift
+  })
+
+  it('count what is within the lag in the notes', async () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { one: '^1.0.0', two: '^1.0.0' } }))
+    const reg = (async (u: string | URL | Request) => new Response(JSON.stringify({ version: String(u).includes('/one/') ? '2.0.0' : '3.0.0' }))) as typeof fetch
+    const r = await npmOutdated(dir, reg, 1)
+    expect(r.findings.map((f) => f.anchor)).toEqual(['npm:two'])
+    expect(r.notes.join(' ')).toMatch(/1 behind by no more than the standard's 1 major/)
+  })
+})
+
+describe('runtime-eol (§5.5)', () => {
+  const node = [
+    { cycle: '26', lts: '2026-10-28', eol: '2029-04-30' },
+    { cycle: '25', lts: false, eol: '2026-06-01' },
+    { cycle: '24', lts: '2025-10-28', eol: '2028-04-30' },
+    { cycle: '22', lts: '2024-10-29', eol: '2027-02-10' },
+    { cycle: '18', lts: '2022-10-25', eol: '2025-04-30' },
+  ]
+  const python = [{ cycle: '3.13', eol: '2029-10-31' }, { cycle: '3.9', eol: '2025-10-31' }]
+  const debian = [{ cycle: '13', codename: 'Trixie', eol: '2030-06-30' }, { cycle: '11', codename: 'Bullseye', eol: '2026-08-31' }]
+  const eol = (fail: string[] = []) =>
+    (async (u: string | URL | Request) => {
+      const p = /api\/([^/]+)\.json/.exec(String(u))![1]!
+      if (fail.includes(p)) return new Response('down', { status: 503 })
+      return new Response(JSON.stringify({ nodejs: node, python, debian, go: [{ cycle: '1.27', eol: false }] }[p] ?? []))
+    }) as typeof fetch
+
+  function fixture() {
+    const dir = tmp()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ engines: { node: '>=22' } }))
+    writeFileSync(join(dir, '.nvmrc'), 'v24.1.0\n')
+    writeFileSync(join(dir, 'Dockerfile'), 'FROM --platform=$BUILDPLATFORM node:18-alpine AS build\nFROM python:3.9-slim@sha256:abc\nFROM debian:bullseye-slim\nFROM scratch\n')
+    writeFileSync(join(dir, 'go.mod'), 'module x\n\ngo 1.27\n')
+    return dir
+  }
+
+  it('find where a runtime is named', () => {
+    const refs = runtimeRefs(fixture()).map((r) => `${r.file}#${r.product}@${r.version}`).sort()
+    expect(refs).toEqual(['.nvmrc#nodejs@24.1', 'Dockerfile#debian@bullseye', 'Dockerfile#nodejs@18', 'Dockerfile#python@3.9', 'go.mod#go@1.27', 'package.json#nodejs@22'])
+    expect(imageRef('ghcr.io/x/node:lts')).toBeUndefined()
+    expect(imageRef('postgres:13.4')).toEqual({ product: 'postgresql', version: '13.4' })
+    expect(cycleOf(node, '18.19')?.cycle).toBe('18')
+  })
+
+  it('report a release past, or within the window of, its end of life, and name where to go', async () => {
+    const r = await runtimeEol(fixture(), { days: 90, today: '2026-12-14', fetchImpl: eol() })
+    expect(r.findings.map((f) => `${f.anchor} ${f.severity}`)).toEqual(['Dockerfile#debian major', 'Dockerfile#nodejs major', 'Dockerfile#python major', 'package.json#nodejs minor'])
+    const n = r.findings.find((f) => f.anchor === 'Dockerfile#nodejs')!
+    expect(n.title).toBe('nodejs 18 in Dockerfile reached its end of life on 2025-04-30')
+    expect(n.body).toMatch(/newest supported release with long-term support is 26/)
+    // 22 ends 2027-02-10, inside 90 days; 24 does not.
+    expect(r.findings.find((f) => f.anchor === 'package.json#nodejs')!.title).toMatch(/reaches its end of life on 2027-02-10/)
+    expect((await runtimeEol(fixture(), { days: 30, today: '2026-12-14', fetchImpl: eol() })).findings.map((f) => f.anchor)).not.toContain('package.json#nodejs')
+  })
+
+  it('leave what it could not look up unchecked, never clean', async () => {
+    const r = await runtimeEol(fixture(), { days: 90, today: '2026-12-14', fetchImpl: eol(['nodejs']) })
+    expect(r.findings.map((f) => f.anchor)).not.toContain('Dockerfile#nodejs')
+    expect(r.unchecked).toEqual(expect.arrayContaining(['Dockerfile#nodejs', 'package.json#nodejs', '.nvmrc#nodejs']))
+    expect(r.notes.join(' ')).toMatch(/endoflife.date failed: nodejs/)
+  })
+
+  it('pick the newest supported release past the window, an LTS one where there is LTS', () => {
+    expect(target(node, '2027-03-14')?.cycle).toBe('26')
+    expect(target([{ cycle: '27', lts: false, eol: '2027-06-01' }, ...node], '2027-03-14')?.cycle).toBe('26')
   })
 })

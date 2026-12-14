@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { RecordedFinding } from '../../findings/index.js'
 import { npmLicenses, npmLockfile, npmMaintained } from './supply.js'
 import { standardsSchema, type Standards } from '../../config/index.js'
+import { runtimeEol } from './runtime.js'
 
 /**
  * Deterministic detectors, run by Lamplighter itself on the worktree. No model, no session, no
@@ -135,13 +136,29 @@ export function rangeAllows(range: string, version: string): boolean {
   return true
 }
 
-export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): Promise<DetectorResult> {
+/**
+ * The support policy (§5.5): a minor beyond what the range takes is followed; a major only once the
+ * dependency is more than `majorLag` majors behind its latest. Below 1.0 a minor is a major, as
+ * semver treats it. Returns what to report, and how many majors behind it is.
+ */
+export function lag(range: string, latest: string, majorLag: number): { kind: 'major' | 'minor'; behind: number } | null {
+  const d = drift(range, latest)
+  if (!d || rangeAllows(range, latest)) return null
+  const cur = /(\d+)\.(\d+)/.exec(range)!
+  const lat = /(\d+)\.(\d+)/.exec(latest)!
+  if (d === 'minor' && Number(cur[1]) > 0) return { kind: 'minor', behind: 0 }
+  const behind = d === 'minor' ? Number(lat[2]) - Number(cur[2]) : Number(lat[1]) - Number(cur[1])
+  return behind > majorLag ? { kind: 'major', behind } : null
+}
+
+export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch, majorLag = DEFAULT_STANDARDS.major_lag): Promise<DetectorResult> {
   const pkgFile = join(worktree, 'package.json')
   if (!existsSync(pkgFile)) return { findings: [], notes: ['no package.json'] }
   const pkg = JSON.parse(readFileSync(pkgFile, 'utf8')) as Record<string, Record<string, string> | undefined>
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
   const findings: RecordedFinding[] = []
   const unchecked: string[] = []
+  let withinLag = 0
   const names = Object.keys(deps).filter((n) => /^\^|~|\d/.test(deps[n]!))
   await Promise.all(
     names.map(async (name) => {
@@ -153,14 +170,20 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
           return
         }
         const latest = ((await r.json()) as { version: string }).version
-        const d = drift(deps[name]!, latest)
-        if (!d || rangeAllows(deps[name]!, latest)) return
+        const l = lag(deps[name]!, latest, majorLag)
+        if (!l) {
+          if (drift(deps[name]!, latest) && !rangeAllows(deps[name]!, latest)) withinLag++
+          return
+        }
         findings.push({
-          category: d === 'major' ? 'outdated-major' : 'outdated-minor',
+          category: l.kind === 'major' ? 'outdated-major' : 'outdated-minor',
           anchor: `npm:${name}`,
           title: `${name} ${deps[name]} → ${latest}`,
-          body: `package.json asks for \`${deps[name]}\`; the registry's latest is \`${latest}\` (${d} behind).`,
-          severity: d === 'major' ? 'major' : 'minor',
+          body:
+            l.kind === 'major'
+              ? `package.json asks for \`${deps[name]}\`; the registry's latest is \`${latest}\`: ${l.behind} majors behind, past the standard's ${majorLag}.`
+              : `package.json asks for \`${deps[name]}\`; the registry's latest is \`${latest}\`, a newer minor the range does not take.`,
+          severity: l.kind === 'major' ? 'major' : 'minor',
         })
       } catch {
         // One registry hiccup is not a finding, and no reason to close one either.
@@ -170,6 +193,7 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
   )
   findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
   const notes = [`${names.length} direct dependencies compared with the npm registry`]
+  if (withinLag) notes.push(`${withinLag} behind by no more than the standard's ${majorLag} major(s): not reported`)
   if (unchecked.length) notes.push(`not checked, the registry failed: ${unchecked.map((a) => a.slice(4)).sort().join(', ')}`)
   return { findings, notes, unchecked }
 }
@@ -179,7 +203,8 @@ export const DEFAULT_STANDARDS: Standards = standardsSchema.parse({})
 
 const BUILTINS: Record<string, (worktree: string, standards: Standards) => DetectorResult | Promise<DetectorResult>> = {
   osv: (w) => osv(w),
-  'npm-outdated': (w) => npmOutdated(w),
+  'npm-outdated': (w, s) => npmOutdated(w, fetch, s.major_lag),
+  'runtime-eol': (w, s) => runtimeEol(w, { days: s.runtime_eol_days }),
   'npm-lockfile': npmLockfile,
   'npm-licenses': (w) => npmLicenses(w),
   'npm-maintained': (w) => npmMaintained(w),

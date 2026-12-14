@@ -77,7 +77,7 @@ describe('detector-only round with a registry failure', () => {
     const job = (id: string): QueueRow => ({ id, job: 'round', repo_key: 'f~r', check_kind: 'deps', scope: 'full', base_sha: null, head_sha: head, foreground: 0, tier: 2, trigger: 'test', state: 'running', created_at: 'now', started_at: null })
     const stateOf = () => (db.prepare("SELECT state FROM findings WHERE check_kind = 'deps' AND anchor = 'npm:a'").get() as { state: string } | undefined)?.state
 
-    registry({ a: ['2.0.0'], b: ['1.0.0'] })
+    registry({ a: ['3.0.0'], b: ['1.0.0'] })
     await runRound(app, job('q1'))
     const before = stateOf()
     expect(before).toBeDefined()
