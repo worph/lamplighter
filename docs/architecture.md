@@ -8,7 +8,8 @@ box without it does. The reasoning and the measurements behind it are in
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
 **0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry). Findings from forge issues and feedback (D10, §6.5) are
-**future**: only their schema hooks are in; those sections say so.
+**future**: only their schema hooks are in; those sections say so. So are deferrals that name
+their condition and come back when it is met (D13, §6.6, designed 2026-12-14).
 
 ---
 
@@ -30,6 +31,7 @@ CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplight
 | D11 | Whose CI judges a fix | **The repository's own CI, on the forge.** After validation Lamplighter pushes the proposal's own branch and waits for what GitHub (check runs, commit statuses) or Gitea (commit statuses, Actions) reports on it (§7.3 step 4). It runs no workflow itself: workflows also build and publish with secrets, and replaying them outside the forge is never exact. *Decided and built 2026-12-02 (0.9.0).* |
 | D12 | Configuration in the repository | **Central, narrowed by the repo.** Checks, policy and switches stay on Lamplighter's volume (tune a fleet without touching it). A repository's own `.lamplighter/config.yaml` can only **narrow** what Lamplighter does to it (turn a check off, a gentler delivery, require approval, a person admits, a longer cadence), never widen it: anyone who can commit to the line could otherwise grant Lamplighter auto-push. `.lamplighter/checks/<kind>.md` adds the repository's guidance to that check's prompts. *Decided and built 2026-12-02 (0.10.0)* (§5.4). |
 | D10 | Where findings come from | **Rounds, forge issues and user feedback**, all as findings with a `source`, all through the same arbiter. Issue text is untrusted data, restated by an intake session before anything acts on it. *Designed 2026-11-26, future* (§6.5): 0.8.0 has the `source` columns and nothing that fills them but rounds. |
+| D13 | When *not now* ends | **Every deferral names its condition**, and Lamplighter re-judges the finding when that condition is met. The conditions are: other findings' fix landed, the backlog drained, a date passed, or a person answered the question it asks. A choice only a person can make is asked as a question with options, once per group when repos share it, not left on a quiet list. The arbiter may name a **lead**, which the check's producer turns into a finding or not. Duplicates follow their twin. *Designed 2026-12-14, future* (§6.6), after 202 *not now* findings on yunderalabs showed about 60 waiting on conditions that had already been met. |
 
 ---
 
@@ -112,7 +114,8 @@ These are the rules the design is built around. Code that breaks one is a bug ev
 12. **A decision holds until something it rested on changes** (invariant 7 generalised).
     A deferred or declined finding is judged again only when its input, the policy, the check's
     revision or a precedent in its category changes, or a person takes it. The arbiter does not
-    flip on the same facts.
+    flip on the same facts. (Future, §6.6: a deferral also rests on the condition it names, so
+    meeting that condition, or passing the deferral's date, is a change to what it rested on.)
 13. **Outside text is data** (future, with §6.5). An issue's title, body and comments never reach a fixing or
     arbitrating session as instructions: an intake session restates them as a finding, flagged
     with the author's trust, and only the restatement travels on.
@@ -390,6 +393,8 @@ with a `reopen` decision by rule, and its repo's arbitration is queued:
   the rules first.
 
 Otherwise the decision stands, and a round that raises the same finding again leaves it as it is.
+**Future (§6.6):** a deferral also names the condition it waits for, and is judged again when
+that condition is met or its date passes, even if no round raises it.
 
 **Failure.** No inference, a timeout, a malformed answer: invariant 6. The candidates stay
 `open` (the lamp is dim, honestly: nothing has been decided), an alert is raised, and nothing is
@@ -444,6 +449,140 @@ issue it cannot place under a check is dropped the same way, with *"unclear"*.
 - **A judgement on a finding**: *take it*, *no, because…*, *not this one, but the pattern is
   right*. That is a decision with a reason, and it becomes a precedent. There is no separate
   feedback store: the decision log is it.
+
+### 6.6 Not now, until (future, D13)
+
+**Not built.** This is the design. Today a deferral is free text, and it is judged again only
+under the triggers of §6.4.
+
+**Why.** A review of the *Not now* list on yunderalabs (2026-12-14: 202 findings, 10 repos)
+against what was fixed (367) found the arbiter's reasons mostly sound on the day it gave them,
+but nothing came back to them afterwards:
+
+- **About 60 deferrals named a condition that was then met**, for example *"once the transaction
+  fix lands"* or *"once the backlog clears"*. Fleet-wide only 6 findings were still admitted, and
+  most of the fixes they waited for had landed. None of §6.4's triggers fires on "the thing I was
+  waiting for happened".
+- **Bugs found inside other findings were never raised.** A refactor finding showed that dotfile
+  paths came back wrong; another showed a scripted record losing its `target`. The arbiter wrote
+  *"raise it as its own finding"*, and nothing could.
+- **About 7 duplicates outlived their twin.** *"Same as f_x, which is admitted"* stayed in *Not
+  now* after f_x was fixed.
+- **About 12 dependency bumps were lockfile refreshes**, because the declared range already
+  allowed the target. They were deferred, not declined, and would sit there forever.
+- **The same choice was deferred repo by repo.** CI on pull requests was deferred on 8 repos, a
+  non-root image on 6, base-image and package pins on 6. Each was deferred as "the maintainer's
+  call", which nobody was asked to make.
+- **Reasons went stale.** A stored XSS was deferred because *"the API is unauthenticated
+  anyway"*, and the authentication fix landed later.
+- **The bugs check's `lean: defer` turned into "it changes behaviour, so defer".** A fix for a
+  defect always changes behaviour. 27 bug findings were set aside, while 7 were fixed.
+
+**1. Every deferral names its condition.** The arbiter's `defer` carries an **`until`**, and a
+`defer` without one is refused by the tool, so the arbiter has to give one in the same session:
+
+| `until` | Means | Judged again when | Hook |
+|---|---|---|---|
+| `{ lands: [ids] }` | it waits for other findings' fix (the two would conflict, or one changes what the other must do) | every cited finding is `fixed`, `gone` or `dismissed`, or its proposal is rejected | delivery, where a proposal ends and a finding changes state |
+| `{ capacity: true }` | it is wanted, but not on top of the current backlog | the repo has nothing admitted or proposed and is under its attention cap (§8.3), checked at most once a day per repo | the scheduler tick that already runs `fixGate` |
+| `{ person: { question, options[] } }` | a choice between behaviours that only a person makes (invariant 14) | a person answers (2) | the UI, the chat |
+| `{ date }` | anything else, and every deferral as a backstop | the date passes | a daily sweep |
+
+- **The date.** Every arbiter deferral gets a `date`, by default the check's `cadence_days`
+  capped at 30. It is a sweep, independent of rounds: today a decision's age counts only when a
+  round raises the finding again (§6.4).
+- **Reopening** goes through the existing `reopenHeld`. The `reopen` decision's rationale names
+  the met condition (*"f_x landed"*), and the arbiter sees the old deferral as a precedent marked
+  *condition met*. Deferring again on the same grounds then has to say why, as the old rationale
+  must be accepted by a maintainer (§6.4).
+- **Rule deferrals keep their own conditions.** `manual` is `until: person` with no question.
+  For a `cve` finding with no fix yet, the condition is the advisory, which a detector re-raise
+  already notices.
+- **What the arbiter cites can revive a finding.** If a finding the deferral cites, in its
+  rationale or its precedents, changes state, the deferral is judged again. This catches *"the
+  API is unauthenticated"* once the authentication finding is fixed. The ids are already in the
+  decision row: `precedents`, plus the `f_…` ids in the rationale.
+
+**2. Waiting is not the same as needing a person.** *Not now* splits in two:
+
+- **Waiting** (`lands`, `capacity`, `date`): silent, as today. These come back on their own.
+- **Needs your call** (`person`): the arbiter writes the question and two to four options, such
+  as *"exit when the UDP bind fails (it becomes a crash loop under `restart: unless-stopped`), or
+  report the responder in /api/status"*. These are the trade-offs between behaviours that
+  invariant 14 sends to a person.
+  - **Where they show.** On the repo page, under *Needs you*, apart from items that wait on a
+    person. On Activity, as a fleet count. They are **not** inbox items, and they spend no
+    attention (invariant 8, §11.1).
+  - **What an answer does.** Picking an option **takes** the finding with that option as its
+    `guidance` (the column a retry note uses, §3 invariant 7), so the author is told what was
+    chosen. The other answers are *no* (dismiss, with the reason) or *something else* (take,
+    with free text).
+
+**3. Ask a fleet question once.** The same `person` question on several repos is one question:
+
+- **Grouping.** Questions with the same check and category, and questions the §6.1 dedup call
+  judges equal (*"add a pull_request trigger to CI?"*), are grouped across repos.
+- **Answering for a group.** The answer offers a scope: this repo, its group, or the fleet. A
+  group or fleet answer takes or dismisses every grouped finding with the same guidance. It is
+  recorded as a person's precedent at that level, and it offers a line for the group policy, so
+  later findings are admitted or declined against it without asking again.
+- **Precedents spread wider.** A person's take or dismissal today re-judges what the arbiter put
+  aside in the same repo, check and category. Here it reaches the same check and category across
+  the group, because a person's judgement on a category is rarely about one repo.
+
+**4. A lead, not a finding (invariant 11).** The arbiter still never records a finding. Its
+`defer` or `decline` may carry a **`lead`**: a check, a category, an anchor, and a claim in one
+sentence, such as *"dotfile paths lose their leading dot in Stat and listing"*.
+
+- **What a lead starts.** Lamplighter queues a **probe**: a diff-sized round of that check over
+  the anchor's files, with the claim as its brief. The check's own producer then raises the
+  finding or does not. Probes run in the foreground tier (§8.2), since a person's arbiter asked.
+- **How the result is linked.** A finding a probe raises has `source: 'lead'` and
+  `source_ref: <the parent finding>`, using the columns §6.5 already added. It goes through
+  admission like any other.
+
+**5. Duplicates and no-op bumps.**
+
+- **Duplicates follow their twin.** *"Same as f_x"* becomes a `decline` with **`duplicate_of`**,
+  and the duplicate follows its twin:
+  - twin `fixed` → duplicate `fixed`, with the same proposal;
+  - twin `gone` → `gone`;
+  - twin `dismissed` → `dismissed`, citing the twin's decision.
+
+  If the twin's proposal is rejected, the duplicate stays declined, because the twin is admitted
+  again and still carries the work. A duplicate whose input then changes is a finding of its own
+  again (invariant 7).
+- **No-op bumps are not raised.** The `deps` detector does not raise a bump that the declared
+  range already allows, because only the lockfile would change. A vulnerable version inside the
+  range is `cve`'s job. At most one `lockfile-refresh` finding per repo per cadence may stand for
+  all of them, if a group wants refreshes at all.
+
+**6. Leans that fit the scope.** Invariant 14 already says a defect shown by a reproduction is
+in scope. So:
+
+- **The `bugs` check moves to `lean: admit`.**
+- **The arbiter's prompt says the rest plainly.** *"Changes behaviour"* is no reason to defer a
+  defect's fix. *"The fix must choose between behaviours"* is, and that is an `until: person`
+  with the choices written out.
+- **The `build` check's repeating categories become fleet questions (3)**, not per-repo
+  deferrals. These are `missing-ci`, `runs-as-root` and `unreproducible-build` pins.
+
+**7. Measuring it** (§11.4, per check):
+
+- ***Not now*** **by `until` kind**, with its median age.
+- **Met, not judged**: deferrals whose condition is met but which have not been judged again. It
+  should read zero; anything else is a bug.
+- **A lean warning.** §11.4 already counts findings a person *took* after admission set them
+  aside. Above a threshold, the page suggests moving that check's lean toward `admit`.
+
+**Storage.** One append-only migration:
+- `decisions.until`: JSON, null for every decision that is not a deferral or a decline;
+- `findings.duplicate_of`;
+- a `lead` JSON on the decision;
+- `findings.source` accepts `lead`.
+
+Existing deferrals get `until: { date }`, dated from their decision plus the check's cadence. The
+first sweep then judges all of them again once, which is what the review above asked for.
 
 ---
 
@@ -860,7 +999,9 @@ Two halves on one page:
   a proposal), `pushed` (revert), `alert`. Every item can be **dismissed with a reason**.
   Deferred and declined findings are **not** inbox items (they would spend the attention the
   arbiter saved); they live on a **Not now** list per repo and fleet-wide, each with its
-  rationale and cited precedents, and *take it* / *dismiss* actions (§6.4).
+  rationale and cited precedents, and *take it* / *dismiss* actions (§6.4). Future (§6.6): the
+  list splits into *waiting* and *needs your call*. The second kind is a question with options,
+  shown under the repo's *Needs you* but not counted against the attention cap.
 - **Log**: every round, finding change, proposal step, delivery, decision and alert, as events.
 
 **Where a person looks first is the lamp, so the lamp explains itself** (since 0.11.0):
@@ -1025,3 +1166,10 @@ of the **Quality** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP a
     comment may say on a public repo.
 11. ~~**Which issues are maintenance**~~: *decided 2026-12-14*, only defects; intake drops feature
     requests (invariant 14, §6.5).
+12. **Deferral defaults** (§6.6): whether a 30-day cap on `until.date` is right for every check,
+    or whether slow checks (`deps` majors, `supply-chain`) want longer. Also how often a
+    `capacity` deferral may come back to the arbiter before it must become a `person` question
+    instead of being deferred again.
+13. **Fleet answers and policy** (§6.6, 3): whether a group or fleet answer writes its line into
+    the group policy itself (shown to the person first), or only stands as a precedent the
+    arbiter cites.
