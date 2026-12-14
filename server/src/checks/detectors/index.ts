@@ -147,8 +147,9 @@ export function lag(range: string, latest: string, majorLag: number): { kind: 'm
   const cur = /(\d+)\.(\d+)/.exec(range)!
   const lat = /(\d+)\.(\d+)/.exec(latest)!
   if (d === 'minor' && Number(cur[1]) > 0) return { kind: 'minor', behind: 0 }
-  // Leaving 0.x is a step of its own: 0.3 → 1.0 is further behind than 0.3 → 0.4.
-  const behind = d === 'minor' ? Number(lat[2]) - Number(cur[2]) : Number(lat[1]) - Number(cur[1]) + (Number(cur[1]) === 0 ? 1 : 0)
+  // Leaving 0.x is past any lag: below 1.0 every minor counted as a major, so the jump to 1.0 counts as
+  // majorLag + 1 steps, and each major after 1 one more. 0.3 → 1.5 is never left unreported while 0.3 → 0.6 is.
+  const behind = d === 'minor' ? Number(lat[2]) - Number(cur[2]) : Number(cur[1]) === 0 ? majorLag + Number(lat[1]) : Number(lat[1]) - Number(cur[1])
   return behind > majorLag ? { kind: 'major', behind } : null
 }
 
