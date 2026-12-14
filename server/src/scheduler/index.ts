@@ -237,13 +237,13 @@ export class Scheduler {
       // A failed job's alert closes once the same job has since ended well, freeing the attention cap.
       const recovered = recoverJobAlerts(this.app.db)
       if (recovered) logEvent(this.app.db, { code: 'ALERTS_RECOVERED', message: `${recovered} job alert(s) closed: a later job on the same check succeeded` })
-      // Fixes a round's end did not start because something held them then (the attention cap,
-      // a fix in flight, the check not armed): start the ones whose gate has since opened.
       // Deferrals whose condition was met go back to the arbiter; duplicates follow their twins (§6.6).
       if (Date.now() - this.lastUntilSweep > UNTIL_SWEEP_MS) {
         this.lastUntilSweep = Date.now()
         sweepUntil(this.app)
       }
+      // Fixes a round's end did not start because something held them then (the attention cap,
+      // a fix in flight, the check not armed): start the ones whose gate has since opened.
       const swept = sweepFixes(this.app)
       if (swept.length) logEvent(this.app.db, { code: 'FIXES_SWEPT', message: `fix queued for ${swept.join(', ')}` })
       this.dispatch()
