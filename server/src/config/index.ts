@@ -99,6 +99,23 @@ export const ciSchema = z.object({
 })
 export type CiConfig = z.infer<typeof ciSchema>
 
+/**
+ * The standard a repository is held to (invariant 14, §5.5). Finite on purpose: once a repository
+ * meets it, the checks that measure it have nothing left to do. Resolved default → config → group
+ * → repo; the repository's own file may only relax it (repos/inrepo.ts `narrowStandards`).
+ */
+export const standardsSchema = z.object({
+  complexity_max: z.number().int().min(1).max(1000).default(15),
+  duplication_min_tokens: z.number().int().min(10).max(10000).default(100),
+  major_lag: z.number().int().min(0).max(20).default(1),
+  runtime_eol_days: z.number().int().min(0).max(3650).default(90),
+  ci_required: z.boolean().default(true),
+  tests_required: z.boolean().default(true),
+})
+export type Standards = z.infer<typeof standardsSchema>
+export const standardsPatchSchema = z.object(standardsSchema.shape).partial().strict()
+export type StandardsPatch = z.infer<typeof standardsPatchSchema>
+
 export const configSchema = z.object({
   public_url: z.string().default('http://lamplighter-backend:8080'),
   inference: inferenceSchema.default({}),
@@ -106,6 +123,7 @@ export const configSchema = z.object({
   schedule: scheduleSchema.default({}),
   sandbox: sandboxSchema.default({}),
   ci: ciSchema.default({}),
+  standards: standardsSchema.default({}),
   checks: z.record(z.string(), checkSettingsSchema).default({}),
 })
 export type Config = z.infer<typeof configSchema>
@@ -159,6 +177,14 @@ ci:                          # the repository's own CI as the last gate: push th
   enabled: true
   appear_min: 10             # no CI reported on the branch after this long: the repo has none for it, go on without
   timeout_min: 120           # CI still running after this long: stop waiting, a person decides
+
+standards:                   # what "up to standard" means; groups and repos override, a repo's own file may only relax
+  complexity_max: 15         # cyclomatic complexity per function (lizard): above it, refactor
+  duplication_min_tokens: 100 # a copied block this long or longer is duplication (jscpd)
+  major_lag: 1               # majors a dependency may be behind its latest before it must move
+  runtime_eol_days: 90       # report a runtime (Node, Python, Go, a base image) this many days before its end of life
+  ci_required: true          # a repository with tests or a build must run them in CI
+  tests_required: true       # a repository with code must have tests
 
 # Per-check overrides of the defaults in checks/<kind>.md. Group and repo settings override these.
 checks: {}

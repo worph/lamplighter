@@ -1,14 +1,14 @@
 import { z } from 'zod/v3'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import { CHECK_KINDS } from '../checks/index.js'
-import { checkSettingsSchema } from '../config/index.js'
+import { checkSettingsSchema, standardsPatchSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { listEvents, logEvent } from '../events.js'
 import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings, parseJson } from '../findings/index.js'
 import { answer, answerSchema, questions } from '../admission/questions.js'
 import { personDecides, policyChanged, watchAdmission } from '../admission/index.js'
 import { listItems } from '../activity/index.js'
-import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy } from '../repos/registry.js'
+import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy, setStandards, standardsFor } from '../repos/registry.js'
 import { enqueueRound } from '../scheduler/index.js'
 import { maybePropose, retryFix } from '../sessions/engine.js'
 import { checkForge, writeAccess } from '../repos/access.js'
@@ -68,7 +68,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
         .prepare("SELECT id, check_kind, kind, scope, status, summary, started_at FROM rounds WHERE repo_key = ? ORDER BY started_at DESC LIMIT 30")
         .all(repo)
       const proposals = app.db.prepare('SELECT id, check_kind, state, delivery, branch, error, updated_at FROM proposals WHERE repo_key = ? ORDER BY created_at DESC LIMIT 20').all(repo)
-      return { ...r, settings: parseSettings(r.settings_json), settings_json: undefined, rounds, proposals }
+      return { ...r, settings: parseSettings(r.settings_json), settings_json: undefined, standards: standardsFor(app, r), rounds, proposals }
     },
   }),
   tool({
@@ -275,6 +275,27 @@ export const ADMIN_TOOLS: AdminTool[] = [
         }
       })
       return { ok: true }
+    },
+  }),
+  tool({
+    name: 'set_standards', title: 'Set standards', scope: 'both',
+    description:
+      'Change the standard repositories are held to (§5.5), for the fleet, a group or one repo: complexity_max (cyclomatic per function), duplication_min_tokens, major_lag (majors a dependency may be behind), runtime_eol_days (warn this long before a runtime’s end of life), ci_required, tests_required. On a group or repo, a key set to null goes back to the level above.',
+    schema: z.object({
+      level: z.enum(['global', 'group', 'repo']),
+      id: z.string().optional(),
+      standards: z.record(z.string(), z.union([z.number(), z.boolean(), z.null()])),
+    }),
+    async run(app, { level, id, standards }, caller) {
+      if (level === 'global') {
+        const patch = standardsPatchSchema.parse(Object.fromEntries(Object.entries(standards).filter(([, v]) => v !== null)))
+        app.config.update(['standards'], patch)
+        logEvent(app.db, { code: 'SETTINGS_SET', repo: null, message: `standards (global) changed by ${caller}: ${JSON.stringify(patch)}` })
+        return app.config.current.standards
+      }
+      if (!id) throw new Error('id is required for group or repo')
+      setStandards(app.db, level, id, standards, caller)
+      return level === 'repo' ? standardsFor(app, getRepo(app.db, id)) : { ok: true }
     },
   }),
   tool({

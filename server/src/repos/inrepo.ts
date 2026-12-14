@@ -3,7 +3,7 @@ import { parse as parseYaml } from 'yaml'
 import { z } from 'zod/v3'
 import type { Db } from '../db/index.js'
 import { git } from '../forges/gitcli.js'
-import { checkSettingsSchema, DELIVERIES, ADMISSIONS, type CheckSettings } from '../config/index.js'
+import { checkSettingsSchema, DELIVERIES, ADMISSIONS, standardsPatchSchema, type CheckSettings, type Standards, type StandardsPatch } from '../config/index.js'
 import { checkRel } from '../sessions/workspace.js'
 
 /**
@@ -28,19 +28,21 @@ const GUIDANCE_CHARS = 8000
 /** A config.yaml past this is refused rather than parsed. */
 const CONFIG_MAX_BYTES = 64 * 1024
 
-const repoConfigSchema = z.object({ checks: z.record(z.string(), checkSettingsSchema).default({}) }).passthrough()
+const repoConfigSchema = z.object({ checks: z.record(z.string(), checkSettingsSchema).default({}), standards: standardsPatchSchema.optional() }).passthrough()
 
 /** What the repo row caches: the config read at `sha`, or why it could not be. */
 export interface RepoConfig {
   sha: string
   /** Absent file: null. */
   checks: Record<string, CheckSettings> | null
+  /** `standards:` in the file (§5.5): it may only relax the operator's. */
+  standards?: StandardsPatch
   error?: string
   /** Top-level keys this version does not know (shown, never used). */
   unknown?: string[]
 }
 
-export function parseRepoConfig(text: string): Pick<RepoConfig, 'checks' | 'error' | 'unknown'> {
+export function parseRepoConfig(text: string): Pick<RepoConfig, 'checks' | 'standards' | 'error' | 'unknown'> {
   if (Buffer.byteLength(text) > CONFIG_MAX_BYTES) return { checks: null, error: `${REPO_CONFIG_PATH} is over ${CONFIG_MAX_BYTES / 1024} KiB` }
   let raw: unknown
   try {
@@ -53,8 +55,8 @@ export function parseRepoConfig(text: string): Pick<RepoConfig, 'checks' | 'erro
     const i = parsed.error.issues[0]
     return { checks: null, error: `${REPO_CONFIG_PATH}: ${i.path.join('.') || '(root)'}: ${i.message}` }
   }
-  const unknown = Object.keys(parsed.data).filter((k) => k !== 'checks')
-  return { checks: parsed.data.checks, ...(unknown.length ? { unknown } : {}) }
+  const unknown = Object.keys(parsed.data).filter((k) => k !== 'checks' && k !== 'standards')
+  return { checks: parsed.data.checks, ...(parsed.data.standards ? { standards: parsed.data.standards } : {}), ...(unknown.length ? { unknown } : {}) }
 }
 
 /** Read `.lamplighter/config.yaml` at `sha` in a bare mirror. A missing file is no config, not an error. */
@@ -126,6 +128,33 @@ export function narrow<T extends Resolved>(operator: T, repo: CheckSettings | un
   if (repo.cadence_days !== undefined)
     take('cadence_days', repo.cadence_days, repo.cadence_days >= operator.cadence_days, `more often than the operator's ${operator.cadence_days} days`)
   if (repo.lean !== undefined) take('lean', repo.lean, repo.lean === 'defer', "a repository can lean the arbiter to defer, not to admit")
+  return { settings: out, applied, ignored }
+}
+
+/**
+ * The repository's `standards:` over the operator's (§5.5). A repository may relax a standard, never
+ * tighten it: a stricter standard is more work Lamplighter would take on, which is the operator's
+ * to grant, like any widening (D12).
+ */
+export function narrowStandards(operator: Standards, repo: StandardsPatch | undefined): Narrowed<Standards> {
+  const out = { ...operator }
+  const applied: string[] = []
+  const ignored: { key: string; why: string }[] = []
+  if (!repo) return { settings: out, applied, ignored }
+  const take = <K extends keyof Standards>(key: K, value: Standards[K] | undefined, relaxes: (v: Standards[K], o: Standards[K]) => boolean) => {
+    if (value === undefined || value === operator[key]) return
+    if (relaxes(value, operator[key])) {
+      out[key] = value
+      applied.push(key)
+    } else ignored.push({ key, why: `a repository can relax a standard, not tighten it (the operator's is ${String(operator[key])})` })
+  }
+  const higher = (v: number, o: number) => v > o
+  take('complexity_max', repo.complexity_max, higher)
+  take('duplication_min_tokens', repo.duplication_min_tokens, higher)
+  take('major_lag', repo.major_lag, higher)
+  take('runtime_eol_days', repo.runtime_eol_days, (v, o) => v < o)
+  take('ci_required', repo.ci_required, (v) => !v)
+  take('tests_required', repo.tests_required, (v) => !v)
   return { settings: out, applied, ignored }
 }
 

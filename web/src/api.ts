@@ -191,6 +191,16 @@ export interface CiConfig {
   timeout_min: number
 }
 
+/** The standard a repository is held to (§5.5). */
+export interface Standards {
+  complexity_max: number
+  duplication_min_tokens: number
+  major_lag: number
+  runtime_eol_days: number
+  ci_required: boolean
+  tests_required: boolean
+}
+
 /** Delivery auto: the validator's verdict, the mode it resolved to, and the size cap when it applied. */
 export interface Landing {
   verdict: 'push' | 'review' | 'report' | 'none'
@@ -315,6 +325,8 @@ export interface RepoDetail extends RepoSummary {
     /** Keys it set that would have widened the operator's setting: not used. */
     repo_ignored: { key: string; why: string }[]
   }[]
+  /** The standard this repo is held to, and what its own file relaxed or was refused (§5.5). */
+  standards: { settings: Standards; repo_applied: string[]; repo_ignored: { key: string; why: string }[] }
   /** `.lamplighter/config.yaml` as read at the last fetched head; null before the first fetch. */
   repo_config: RepoConfigView | null
   /** Open Activity items for this repo. */
@@ -399,6 +411,7 @@ export interface SettingsView {
     schedule: { enabled: boolean; rotation: boolean; tick_s: number; poll_min: number; debounce_min: number; quiet_min: number; repair_turns: number; slots: number; tokens_per_hour: number; deliveries_per_hour: number; open_items_per_repo: number }
     sandbox: SandboxConfig
     ci: CiConfig
+    standards: Standards
     checks: Record<string, Partial<CheckSettings>>
   }
   inference_bearer: string | null
@@ -529,6 +542,7 @@ export const api = {
   putSchedule: (b: Partial<SettingsView['config']['schedule']>) => request('/api/v1/settings/schedule', { method: 'PUT', json: b }),
   putSandbox: (b: Partial<SandboxConfig>) => request('/api/v1/settings/sandbox', { method: 'PUT', json: b }),
   putCi: (b: Partial<CiConfig>) => request('/api/v1/settings/ci', { method: 'PUT', json: b }),
+  putStandards: (b: Partial<Standards>) => request('/api/v1/settings/standards', { method: 'PUT', json: b }),
   testSandbox: () => request<{ ok: boolean; detail: string }>('/api/v1/settings/sandbox/test', { method: 'POST' }),
   putGeneral: (b: { public_url?: string; identity?: Partial<SettingsView['config']['identity']> }) => request('/api/v1/settings/general', { method: 'PUT', json: b }),
   putCheck: (check: string, s: Partial<CheckSettings>) => request(`/api/v1/settings/checks/${check}`, { method: 'PUT', json: s }),

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod/v3'
-import { checkSettingsSchema, ciSchema, identitySchema, inferenceSchema, sandboxSchema, scheduleSchema } from '../config/index.js'
+import { checkSettingsSchema, ciSchema, identitySchema, inferenceSchema, sandboxSchema, scheduleSchema, standardsPatchSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { now } from '../db/index.js'
 import { listEvents, logEvent } from '../events.js'
@@ -14,7 +14,7 @@ import { driverFor } from '../inference/index.js'
 import { AWAITING_KINDS, getItem, listItems, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
 import { getFinding, retryFinding } from '../findings/index.js'
-import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, settingsFor, settingsDetail } from '../repos/registry.js'
+import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsFor, settingsDetail, standardsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
 import { probeSandbox } from '../sandbox/index.js'
@@ -37,7 +37,7 @@ type Lamp = 'lit' | 'dim' | 'out' | 'unlit' | 'off'
  */
 
 /** One check's effective settings on a repo, and what the repository's own file did to them. */
-function detailView(d: Narrowed<ResolvedSettings>) {
+function detailView<T = ResolvedSettings>(d: Narrowed<T>) {
   return { settings: d.settings, repo_applied: d.applied, repo_ignored: d.ignored }
 }
 
@@ -161,6 +161,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
       credential: credentialOf(app, r),
       credentials: listCredentialsView(app, r.forge_id),
       checks: app.checks.list().map((def) => ({ kind: def.kind, title: def.title, scopes: def.scopes, agent: def.agent, ...detailView(settingsDetail(app, r, def)) })),
+      standards: detailView(standardsDetail(app, r)),
       repo_config: repoConfigView(r.repo_config),
       activity: listItems(app.db, { state: 'open', repo: key, limit: 100 }),
       questions: questions(app, { repo: key }),
@@ -259,6 +260,15 @@ export function registerApi(f: FastifyInstance, app: App): void {
     return { ok: true }
   })
 
+  /** A key set to null goes back to the level above (§5.5). */
+  const standardsBody = z.record(z.string(), z.union([z.number(), z.boolean(), z.null()])).nullable()
+
+  f.put('/api/v1/repos/:key/standards', async (req) => {
+    const r = getRepo(app.db, (req.params as { key: string }).key)
+    setStandards(app.db, 'repo', r.key, standardsBody.parse(req.body), 'operator')
+    return detailView(standardsDetail(app, getRepo(app.db, r.key)))
+  })
+
   // ── findings, rounds, proposals ───────────────────────────────────────────────────────
   f.post('/api/v1/findings/:id/dismiss', async (req) => {
     const { reason } = z.object({ reason: z.string().min(3) }).parse(req.body)
@@ -349,6 +359,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.put('/api/v1/settings/sandbox', async (req) => app.config.update(['sandbox'], sandboxSchema.partial().parse(req.body)).sandbox)
   f.post('/api/v1/settings/sandbox/test', async () => probeSandbox(app))
   f.put('/api/v1/settings/ci', async (req) => app.config.update(['ci'], ciSchema.partial().parse(req.body)).ci)
+  f.put('/api/v1/settings/standards', async (req) => app.config.update(['standards'], standardsPatchSchema.parse(req.body)).standards)
   f.put('/api/v1/settings/general', async (req) => {
     const body = z.object({ public_url: z.string().url().optional(), identity: identitySchema.partial().optional() }).parse(req.body)
     if (body.identity) app.config.update(['identity'], body.identity)
@@ -461,6 +472,12 @@ export function registerApi(f: FastifyInstance, app: App): void {
       logEvent(app.db, { level: 'warn', code: 'GROUP_CREDENTIAL', message: `group ${id}: credential ${b.credential_id ?? 'unpinned'} by operator` })
       for (const forge of listForges(app.db)) forgeAlert(app, forge.id)
     }
+    return getGroup(app.db, id)
+  })
+
+  f.put('/api/v1/groups/:id/standards', async (req) => {
+    const id = (req.params as { id: string }).id
+    setStandards(app.db, 'group', id, standardsBody.parse(req.body), 'operator')
     return getGroup(app.db, id)
   })
 

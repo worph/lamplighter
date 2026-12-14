@@ -437,8 +437,23 @@ function PolicyCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
       <p className="text-xs text-stone-500 mb-2">Prose rules for this repository, given to every check after the group policy. A <code>LAMPLIGHTER.md</code> or <code>CLAUDE.md</code> in the repo is read too.</p>
       <textarea className={`${inputCls} min-h-24 font-mono text-xs`} value={policy} onChange={(e) => setPolicy(e.target.value)} placeholder="e.g. src/legacy is frozen — never propose changes there." />
       {r.group.policy && <p className="text-xs text-stone-500 mt-2">Group “{r.group.name}”: {r.group.policy}</p>}
+      <StandardsNote s={r.standards} />
       <ErrorNote error={save.error} />
     </Card>
+  )
+}
+
+/** The standard this repository is held to (§5.5), read-only: set in Settings or with set_standards. */
+function StandardsNote({ s }: { s: RepoDetail['standards'] }) {
+  const v = s.settings
+  return (
+    <div className="text-xs text-stone-500 mt-3">
+      <div>
+        Standard: complexity ≤ {v.complexity_max} · duplication from {v.duplication_min_tokens} tokens · majors behind ≤ {v.major_lag} · runtimes moved {v.runtime_eol_days} days before end of life · CI {v.ci_required ? 'required' : 'not required'} · tests {v.tests_required ? 'required' : 'not required'}
+      </div>
+      {s.repo_applied.length > 0 && <div>relaxed by .lamplighter: {s.repo_applied.join(', ')}</div>}
+      {s.repo_ignored.length > 0 && <div className="text-amber-700 dark:text-amber-400">ignored from .lamplighter: {s.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}
+    </div>
   )
 }
 

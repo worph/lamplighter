@@ -1,5 +1,6 @@
 import { resolveSettings, type CheckDef, type ResolvedSettings } from '../checks/index.js'
-import { narrow, repoConfigOf, type Narrowed } from './inrepo.js'
+import { narrow, narrowStandards, repoConfigOf, type Narrowed } from './inrepo.js'
+import { standardsPatchSchema, type Standards, type StandardsPatch } from '../config/index.js'
 import type { App } from '../context.js'
 import type { Db } from '../db/index.js'
 import { now } from '../db/index.js'
@@ -125,7 +126,63 @@ export function settingsDetail(app: App, repo: RepoRow, def: CheckDef): Narrowed
   return narrow(operator, repoConfigOf(repo.repo_config)?.checks?.[def.kind])
 }
 
+/** `standards` from a group's or repo's settings; an unreadable entry counts as none set. */
+function standardsOf(settings: Record<string, unknown>): StandardsPatch {
+  const r = standardsPatchSchema.safeParse(settings.standards ?? {})
+  return r.success ? r.data : {}
+}
+
+/**
+ * The standard a repo is held to (§5.5): schema defaults, then config.yaml, then its group, then
+ * itself, then what the repository's own file relaxes.
+ */
+export function standardsFor(app: App, repo: RepoRow): Standards {
+  return standardsDetail(app, repo).settings
+}
+
+/** `standardsFor`, with what the repository's file relaxed and what it was refused. */
+export function standardsDetail(app: App, repo: RepoRow): Narrowed<Standards> {
+  const group = getGroup(app.db, repo.group_id)
+  const defined = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<Standards>
+  const operator: Standards = {
+    ...app.config.current.standards,
+    ...defined(standardsOf(parseSettings(group.settings_json))),
+    ...defined(standardsOf(parseSettings(repo.settings_json))),
+  }
+  return narrowStandards(operator, repoConfigOf(repo.repo_config)?.standards)
+}
+
 // ── writes: one seam for every surface (REST, chat, admin MCP) ───────────────────────────
+
+/**
+ * Set standards on a group or a repo. Keys given are merged in; a key set to `null` is removed
+ * (the level above applies again); `null` for the whole patch removes them all.
+ */
+export function setStandards(
+  db: Db,
+  level: 'group' | 'repo',
+  id: string,
+  patch: Record<string, unknown> | null,
+  by?: string,
+): void {
+  const table = level === 'group' ? 'groups' : 'repos'
+  const col = level === 'group' ? 'id' : 'key'
+  const row = db.prepare(`SELECT settings_json FROM ${table} WHERE ${col} = ?`).get(id) as { settings_json: string } | undefined
+  if (!row) throw new Error(`no ${level} ${id}`)
+  const s = parseSettings(row.settings_json) as { standards?: Record<string, unknown> }
+  if (patch === null) delete s.standards
+  else {
+    const next: Record<string, unknown> = { ...(s.standards ?? {}) }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) delete next[k]
+      else next[k] = v
+    }
+    s.standards = standardsPatchSchema.parse(next)
+    if (!Object.keys(s.standards).length) delete s.standards
+  }
+  db.prepare(`UPDATE ${table} SET settings_json = ? WHERE ${col} = ?`).run(JSON.stringify(s), id)
+  if (by) logEvent(db, { code: 'SETTINGS_SET', repo: level === 'repo' ? id : null, message: `standards (${level} ${id}) changed by ${by}: ${JSON.stringify(patch)}` })
+}
 
 /**
  * Write one check's settings on a group or a repo. `replace` swaps the check's entry for

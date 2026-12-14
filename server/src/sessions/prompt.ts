@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import type { CheckDef } from '../checks/index.js'
+import type { Standards } from '../config/index.js'
 import type { DetectorResult } from '../checks/detectors/index.js'
 import type { FindingRow, Probe } from '../findings/index.js'
 import type { Precedent } from '../admission/index.js'
@@ -101,6 +102,28 @@ export function scopeBlock(role: keyof typeof SCOPE_ROLE): string {
   return `## Scope (what Lamplighter does)\n\n${SCOPE_RULE}\n\n${SCOPE_ROLE[role]}`
 }
 
+/** The lines of the standard (§5.5) each check measures against. */
+const STANDARD_LINES: Record<string, (s: Standards) => string[]> = {
+  refactor: (s) => [
+    `- A function's cyclomatic complexity may be at most ${s.complexity_max} (as lizard counts it).`,
+    `- A copied block of ${s.duplication_min_tokens} tokens or more is duplication (as jscpd counts it).`,
+  ],
+  deps: (s) => [
+    '- Minor and patch releases within a dependency\'s current major are followed.',
+    s.major_lag === 0
+      ? '- A new major is taken as soon as it is published.'
+      : `- A dependency may stay up to ${s.major_lag} major version${s.major_lag === 1 ? '' : 's'} behind its latest; beyond that it moves.`,
+    `- A runtime (Node, Python, Go, a base image) moves to a supported release ${s.runtime_eol_days} days before its end of life at the latest, to the newest LTS where the runtime has LTS releases.`,
+  ],
+  build: (s) => [s.ci_required ? '- CI is required: a repository with tests or a build runs them on every push and pull request.' : '- CI is not required for this repository: do not report missing-ci.'],
+  tests: (s) => [s.tests_required ? '- Tests are required: a repository with code has a test harness and tests of its critical paths.' : '- Tests are not required for this repository: do not report the absence of a test harness.'],
+}
+
+export function standardsBlock(standards: Standards | undefined, kind: string): string {
+  const lines = standards && STANDARD_LINES[kind]?.(standards)
+  return lines?.length ? `## The standard this repository is held to\n\n${lines.join('\n')}` : ''
+}
+
 const PUT_ASIDE: Record<string, string> ={ dismissed: 'DISMISSED', deferred: 'NOT NOW', declined: 'DECLINED' }
 
 function findingLine(f: FindingRow, reason?: string): string {
@@ -121,6 +144,8 @@ export interface RoundPromptArgs {
   existing: { finding: FindingRow; reason?: string }[]
   /** A probe round (§6.6): the arbiter's lead, checked over these files only. */
   probe?: Probe
+  /** The repo's resolved standard (§5.5). */
+  standards?: Standards
 }
 
 export function roundPrompt(a: RoundPromptArgs): string {
@@ -156,6 +181,7 @@ export function roundPrompt(a: RoundPromptArgs): string {
     '',
     scopeBlock('reviewer'),
     '',
+    standardsBlock(a.standards, a.check.kind),
     policyBlock(a.groupPolicy, a.repo.policy),
     repoContext(a.worktree, a.check.kind),
     sandboxBlock(a.sandbox, false),
@@ -184,6 +210,7 @@ export interface AuthorPromptArgs {
   findings: FindingRow[]
   /** Why the last attempt at a finding did not land, by finding id. */
   lastAttempt?: Record<string, string>
+  standards?: Standards
 }
 
 /** What an earlier attempt and a person said about one finding, for the next author. */
@@ -203,6 +230,7 @@ export function authorPrompt(a: AuthorPromptArgs): string {
     '',
     scopeBlock('author'),
     '',
+    standardsBlock(a.standards, a.check.kind),
     policyBlock(a.groupPolicy, a.repo.policy),
     repoContext(a.worktree, a.check.kind),
     sandboxBlock(a.sandbox, true),
@@ -253,6 +281,7 @@ export interface ConfirmPromptArgs {
   addressed: FindingRow[]
   /** Delivery `auto`: the validator also judges how the change lands (§9.2). */
   landing?: { line: string; review: 'a pull request' | 'a branch' }
+  standards?: Standards
 }
 
 /** Delivery `auto`: what the validator weighs when it judges how a correct change lands. */
@@ -283,6 +312,7 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
     '',
     scopeBlock('validator'),
     '',
+    standardsBlock(a.standards, a.check.kind),
     sandboxBlock(a.sandbox, false),
     '',
     '## How to work',

@@ -15,6 +15,7 @@ export default function Settings() {
       <Inference s={s} />
       <Sandbox s={s} />
       <Ci s={s} />
+      <StandardsCard s={s} />
       <General s={s} />
       <Forges s={s} />
       <Checks s={s} />
@@ -176,6 +177,37 @@ function Ci({ s }: { s: SettingsView }) {
       <div className="grid gap-3 md:grid-cols-3">
         {num('appear_min', 'Wait for CI to appear (min)', 'nothing reported by then: the repo has no CI for the branch')}
         {num('timeout_min', 'Give up after (min)', 'still running: a person decides')}
+      </div>
+      <ErrorNote error={save.error} />
+    </Card>
+  )
+}
+
+function StandardsCard({ s }: { s: SettingsView }) {
+  const refresh = useRefresh()
+  const [f, setF] = useState(s.config.standards)
+  useEffect(() => { setF(s.config.standards) }, [s.config.standards])
+  const save = useMutation({ mutationFn: () => api.putStandards(f), onSuccess: refresh })
+  const dirty = JSON.stringify(f) !== JSON.stringify(s.config.standards)
+  const num = (k: 'complexity_max' | 'duplication_min_tokens' | 'major_lag' | 'runtime_eol_days', label: string, hint?: string) => (
+    <Field label={label} hint={hint}><input type="number" className={inputCls} value={f[k]} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) })} /></Field>
+  )
+  return (
+    <Card title="Standards" actions={<Button variant="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Button>}>
+      <p className="text-xs text-stone-500 mb-3">
+        What “up to standard” means across the fleet. Lamplighter keeps every repository up to it without changing what the code does, and once a
+        repository meets it, there is nothing left to do. Groups and repositories can override these (admin MCP <code>set_standards</code>); a
+        repository’s own <code>.lamplighter/config.yaml</code> may only relax them.
+      </p>
+      <div className="grid gap-3 md:grid-cols-4">
+        {num('complexity_max', 'Complexity, at most', 'cyclomatic, per function (lizard): refactor above it')}
+        {num('duplication_min_tokens', 'Duplication from (tokens)', 'a copied block this long is duplication (jscpd)')}
+        {num('major_lag', 'Majors behind, at most', 'deps: minors are followed; a major moves once this many behind')}
+        {num('runtime_eol_days', 'Runtime end of life (days)', 'move Node, Python, Go, base images this long before their end of life')}
+      </div>
+      <div className="flex gap-6 mt-3">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.ci_required} onChange={(e) => setF({ ...f, ci_required: e.target.checked })} /> CI required</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.tests_required} onChange={(e) => setF({ ...f, tests_required: e.target.checked })} /> Tests required</label>
       </div>
       <ErrorNote error={save.error} />
     </Card>

@@ -11,11 +11,12 @@ import { ownBranch, TRAILER_CHECK, TRAILER_ROUND } from '../forges/refs.js'
 import { driverFor } from '../inference/index.js'
 import { InferenceError } from '../inference/types.js'
 import { addItem, openAlert, openCount, resolveAlerts } from '../activity/index.js'
-import { getGroup, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
+import { getGroup, getRepo, settingsFor, standardsFor, type RepoRow } from '../repos/registry.js'
 import { authorPrompt, confirmPrompt, repairPrompt, roundPrompt } from './prompt.js'
 import type { Session } from './session.js'
 import { execTool, toolSpecs } from '../tools/workspace.js'
 import { detect, hasImageDetectors } from '../sandbox/detect.js'
+import { applyStandards } from '../checks/standards.js'
 import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWorkspace } from '../sandbox/index.js'
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
@@ -193,13 +194,17 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
         id, kind: 'round', repo, check: def, worktree, ws, head, base: scope === 'diff' && !probe ? job.base_sha! : undefined, allowWrite: false,
         timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
       }))
-      const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind), probe })
+      const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind), probe, standards: standardsFor(app, repo) })
       const result = await drive(app, session, prompt, id)
       usage = result.usage
       recorded = session.findings
       narrative = session.done?.text ?? (result.text || '_The model ended without a report._')
       if (session.done?.status === 'cannot') narrative = `**The model could not complete the review:** ${session.done.text}`
     }
+    // What the repo's standard does not ask for is not a finding, whatever was recorded (§5.5).
+    const gate = applyStandards(def.kind, recorded, standardsFor(app, repo))
+    recorded = gate.kept
+    if (gate.dropped.length) narrative += `\n\n## Not asked by the standard\n\n${gate.dropped.map((d) => `- ${d.finding.title} (\`${d.finding.anchor}\`): ${d.why}`).join('\n')}`
     const rec = await reconcile(app.db, {
       repo: repo.key, check: def.kind, revision: def.revision, cadenceDays: settingsFor(app, repo, def).cadence_days, roundId: id, scope,
       sensitive: def.sensitive === 'always', worktree, commit: head, recorded,
@@ -439,7 +444,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
     const group = getGroup(app.db, repo.group_id)
-    const result = await drive(app, session, authorPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings) }), roundId)
+    const result = await drive(app, session, authorPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), standards: standardsFor(app, repo) }), roundId)
     // A sandbox's change comes back as a patch and is committed here, by the backend (invariant 1).
     if (isSandbox(ws)) {
       const patch = await ws.exportPatch()
@@ -543,7 +548,7 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
     const landingArgs = auto ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const) } : undefined
-    const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs }), roundId)
+    const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs, standards: standardsFor(app, repo) }), roundId)
     const remaining = session.findings
     const ok = remaining.length === 0 && session.done?.status !== 'cannot'
     const verdict = session.done?.text ?? result.text
@@ -606,7 +611,7 @@ async function repairProposal(app: App, p: ProposalRow, objections: string): Pro
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
     const group = getGroup(app.db, repo.group_id)
-    const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections })
+    const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections, standards: standardsFor(app, repo) })
     const result = await drive(app, session, prompt, roundId)
     if (isSandbox(ws)) {
       const patch = await ws.exportPatch()
