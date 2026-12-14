@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { RecordedFinding } from '../../findings/index.js'
 import type { DetectorResult } from './index.js'
@@ -55,27 +55,34 @@ export function imageRef(image: string): { product: string; version: string } | 
   return { product, version }
 }
 
+/**
+ * The repository's files. Directory symlinks are never followed: a checked-in link such as
+ * `a -> .` would otherwise make the walk loop (it is synchronous and blocks the server). A symlink
+ * to a file is still listed.
+ */
 function walk(root: string): string[] {
   const out: string[] = []
   const go = (dir: string) => {
     if (out.length >= MAX_FILES) return
-    let entries: string[]
+    let entries: Dirent[]
     try {
-      entries = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    for (const e of entries) {
-      const p = join(dir, e)
-      let st
-      try {
-        st = statSync(p)
-      } catch {
-        continue
+    for (const d of entries) {
+      const p = join(dir, d.name)
+      if (d.isDirectory()) {
+        if (!SKIP_DIRS.has(d.name)) go(p)
+      } else if (d.isFile()) {
+        out.push(relative(root, p).replaceAll('\\', '/'))
+      } else if (d.isSymbolicLink()) {
+        try {
+          if (statSync(p).isFile()) out.push(relative(root, p).replaceAll('\\', '/'))
+        } catch {
+          // A dangling link names nothing.
+        }
       }
-      if (st.isDirectory()) {
-        if (!SKIP_DIRS.has(e)) go(p)
-      } else if (st.isFile()) out.push(relative(root, p).replaceAll('\\', '/'))
       if (out.length >= MAX_FILES) return
     }
   }
