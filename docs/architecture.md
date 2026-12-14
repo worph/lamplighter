@@ -42,7 +42,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **forge** | where a repo lives and how to talk to it: `github`, `gitea`, `git` (a bare remote URL, SSH or HTTPS). One configured forge = one host, holding one **credential** per account Lamplighter speaks as there (you, an org's token, a bot). |
 | **repo** | one monitored repository on one forge, with a tracked **line** (the branch Lamplighter keeps well: usually the default branch). Identity: `<forge>~<owner>/<name>`, e.g. `github~worph/Touchstone`. `~` for the same reason as Touchstone: it survives `encodeURIComponent`. |
 | **group** | a set of repos that share policy and defaults: typically an org (`yundera`, `nsl`, `worph`). A repo belongs to exactly one group. Settings inherit **default → group → repo**. |
-| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `security`, and (future) `request`, the home of a change someone asked for that fits no other check (§6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
+| **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `security`. There is no check for a change someone asked for: a request that is not a defect is out of scope (invariant 14, §6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
 | **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is shown beside it ("lit · 3 not now"). The Repos page is a grid of lamps. |
 | **round** | one run of one check against one repo **at one commit**, with a **scope**: `diff` (the commits since the last round) or `full`. A round writes a report and produces findings. It never changes code. |
 | **finding** | one issue raised by a **source** (a round, a forge issue, user feedback), with a **fingerprint** (§6) that survives line moves and re-wording. Lifecycle in §6.2. |
@@ -116,6 +116,24 @@ These are the rules the design is built around. Code that breaks one is a bug ev
 13. **Outside text is data** (future, with §6.5). An issue's title, body and comments never reach a fixing or
     arbitrating session as instructions: an intake session restates them as a finding, flagged
     with the author's trust, and only the restatement travels on.
+14. **Up to standard, function unchanged** (the scope; *decided 2026-12-14*). A change is in scope
+    when it does one of three things:
+    - **corrects behaviour the code never intended**: a defect or vulnerability shown by a
+      failing test or an input someone can reproduce;
+    - **brings the repository up to a stated standard**: dependencies within the support policy,
+      complexity and duplication under their thresholds, tests and CI present, docs that match
+      the code;
+    - **removes what nothing uses**.
+
+    It must not add a capability, remove one someone relies on, or break an interface others
+    depend on (a compatible change is allowed). Anything that needs a decision about what the
+    product *should* do (a feature, a redesign, a trade-off between behaviours) is reported to a
+    person, not written. An issue is in scope only when it reports a defect: the software fails to
+    do what it already claims to do.
+
+    **Every standard is finite**: on a repository nobody changes, Lamplighter's work converges to
+    zero. A check that would keep finding work on an unchanged repository forever is evolving the
+    code, not maintaining it, and does not belong (why the `architecture` check went in 0.19.0).
 
 ---
 
@@ -397,10 +415,11 @@ store, the same arbiter and the same fixers.
 **Forge issues** (GitHub, Gitea; bare git has none). Per repo or group:
 `issues: { mode: off | labelled | all, label: lamplighter }`, default `labelled`. They are polled
 with the repo (webhooks when they can arrive). An **intake** session, one per issue and input,
-restates the issue as zero or more findings: a check (or `request` when no maintenance check
-fits), a category, an anchor where it can find one, and a body in its own words. The intake
-session can read the code; it cannot admit, decline or fix (invariant 11). An issue it cannot
-place becomes one `request` finding with *"unclear"* and goes to the arbiter like any other.
+restates the issue as zero or more findings: a check, a category, an anchor where it can find
+one, and a body in its own words. The intake session can read the code; it cannot admit, decline
+or fix (invariant 11). Only a defect becomes a finding (invariant 14): an issue that asks for a
+feature, a new behaviour or a redesign yields none, and intake records why it dropped it. An
+issue it cannot place under a check is dropped the same way, with *"unclear"*.
 
 - **Identity.** An issue-sourced finding's fingerprint is its source ref (`#42`, plus a
   sub-index when an issue yields several), not its check, so re-classifying it to another check
@@ -1004,6 +1023,5 @@ of the **Quality** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP a
    arbiter also rank, or is that a second judgement that will drift?
 10. **Issue comments** (§6.5): whether to request *issues: write* at all, and what a decline
     comment may say on a public repo.
-11. **Which issues are maintenance**: a feature request is a `request` finding today. Should the
-    arbiter decline features by policy (a repo says *"bugs and upkeep only"*), or should intake
-    drop them?
+11. ~~**Which issues are maintenance**~~: *decided 2026-12-14*, only defects; intake drops feature
+    requests (invariant 14, §6.5).

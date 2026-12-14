@@ -1,9 +1,15 @@
 # Lamplighter
 
-**A self-hosted maintainer for a fleet of repositories.** Lamplighter walks its rounds over every
-repository it is given (on a schedule, or when someone pushes), looks for what has gone dim (stale
-docs, vulnerable or outdated dependencies, dead code, bad patterns, architectural drift, security
-holes) and either fixes it, proposes a fix, or writes up what it found. A person decides what lands.
+**A self-hosted maintainer for a fleet of repositories.** Lamplighter keeps every repository it is
+given up to standard without changing what it does. It corrects what has decayed or was never
+right: stale docs, vulnerable or aging dependencies, dead code, unsafe patterns, complexity over a
+threshold, missing tests and CI, real bugs. It leaves the product as it is: same features, same
+interfaces, same intended behaviour. It never decides what the software should become.
+
+It walks its rounds over every repository (on a schedule, or when someone pushes), looks for what
+has gone dim, and either fixes it, proposes a fix, or writes up what it found. A person decides
+what lands. On a repository nobody changes, its work converges to zero
+([scope](docs/architecture.md#3-invariants), invariant 14).
 
 > A lamplighter walked the same streets every evening, lit what had gone out and trimmed what was
 > guttering. Nobody noticed the work, only when it stopped. That is the job: routine upkeep that
