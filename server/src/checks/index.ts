@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import matter from 'gray-matter'
+import { frontmatter } from '../frontmatter.js'
 import { z } from 'zod/v3'
 import { ADMISSIONS, DELIVERIES, LEANS, type CheckSettings, type Config } from '../config/index.js'
 
@@ -147,7 +147,7 @@ export class Checks {
     for (const f of readdirSync(this.dir)) {
       if (!f.endsWith('.md')) continue
       try {
-        const parsed = matter(readFileSync(join(this.dir, f), 'utf8'))
+        const parsed = frontmatter(readFileSync(join(this.dir, f), 'utf8'))
         const front = frontSchema.parse(parsed.data)
         this.defs.set(front.kind, { ...front, prompt: parsed.content.trim(), file: f })
       } catch (err) {

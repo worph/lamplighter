@@ -20,7 +20,7 @@ The same as the siblings, so code and habits move between them.
 | MCP | `@modelcontextprotocol/sdk`, stateless Streamable HTTP server (admin + workspace) | Newsdesk |
 | Inference HTTP | `undici` dispatcher with no header/body timeout (agent sessions outlive Node's 300 s default) | — |
 | Config | `config.yaml` on the volume, written back with comments kept (`yaml` Document API) | Touchstone |
-| Checks | markdown + frontmatter on the volume (`gray-matter`), seeded from `seed/checks/` | Touchstone protocols |
+| Checks | markdown + frontmatter on the volume (`yaml`), seeded from `seed/checks/` | Touchstone protocols |
 | Git | the `git` CLI, wrapped (`forges/gitcli.ts`): never prompts, redacts credentials | — |
 | Tests | vitest (`server/src/**/*.test.ts`) | both |
 

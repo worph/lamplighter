@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import matter from 'gray-matter'
+import { frontmatter } from '../frontmatter.js'
 import { z } from 'zod/v3'
 
 /**
@@ -112,7 +112,7 @@ export function repoEnv(root: string): RepoEnv {
     const text = read(root, 'LAMPLIGHTER.md')
     if (text === null) return undefined
     try {
-      return lamplighterSchema.safeParse(matter(text).data).data?.sandbox
+      return lamplighterSchema.safeParse(frontmatter(text).data).data?.sandbox
     } catch {
       return undefined
     }
