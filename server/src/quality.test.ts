@@ -72,10 +72,13 @@ describe('the quality report', () => {
     const s = await setup()
     // bugs: three findings, one dismissed by a person; one taken back by a person after admission set it aside.
     const f1 = s.finding('bugs', 'dismissed')
-    s.finding('bugs', 'fixed')
+    const f2 = s.finding('bugs', 'fixed')
     const f3 = s.finding('bugs', 'admitted')
     s.decide(f1, 'dismiss', 'user')
+    s.decide(f3, 'defer', 'arbiter')
     s.decide(f3, 'take', 'user')
+    // A take of a finding admission had not judged is not admission being too cautious.
+    s.decide(f2, 'take', 'user')
     s.decide(s.finding('bugs', 'deferred'), 'defer', 'arbiter') // the arbiter's own: not a person's
     s.finding('bugs', 'open', 40 * DAY) // outside the window
 
@@ -111,6 +114,11 @@ describe('the quality report', () => {
     const bugs = r.checks.find((c) => c.check === 'bugs')!
     expect(bugs.findings).toMatchObject({ raised: 4, dismissed: 1, fixed: 1, admitted: 1, not_now: 1 })
     expect(bugs.person).toEqual({ dismissed: 1, taken: 1 })
+    expect(bugs.set_aside).toBe(2)
+    expect(bugs.lean_warning).toBe(false)
+    // The deferral without an until predates 0.20.0: it waits on nothing the sweep checks.
+    expect(bugs.waiting).toEqual({ none: { n: 1, median_days: 0 } })
+    expect(bugs.met_not_judged).toBe(0)
     expect(bugs.proposals).toEqual({
       total: 11, landed: 2, in_flight: 1, rejected: 1, reverted: 1, stale: 1,
       failed: { infra: 2, validation: 1, ci: 1, author: 1 },

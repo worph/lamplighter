@@ -119,6 +119,21 @@ export function drift(range: string, latest: string): 'major' | 'minor' | null {
   return null
 }
 
+/**
+ * The declared range already takes `version` (`^` within its major, or its minor below 1.0; `~`
+ * within its minor): moving there changes only the lockfile, so it is not a finding (§6.6). A
+ * vulnerable version inside the range is the cve check's.
+ */
+export function rangeAllows(range: string, version: string): boolean {
+  const r = /^\s*([~^])\s*v?(\d+)\.(\d+)/.exec(range)
+  const v = /(\d+)\.(\d+)\.(\d+)/.exec(version)
+  if (!r || !v) return false
+  const [, op, maj, min] = r
+  if (Number(v[1]) !== Number(maj)) return false
+  if (op === '~' || Number(maj) === 0) return Number(v[2]) === Number(min)
+  return true
+}
+
 export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): Promise<DetectorResult> {
   const pkgFile = join(worktree, 'package.json')
   if (!existsSync(pkgFile)) return { findings: [], notes: ['no package.json'] }
@@ -138,7 +153,7 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
         }
         const latest = ((await r.json()) as { version: string }).version
         const d = drift(deps[name]!, latest)
-        if (!d) return
+        if (!d || rangeAllows(deps[name]!, latest)) return
         findings.push({
           category: d === 'major' ? 'outdated-major' : 'outdated-minor',
           anchor: `npm:${name}`,

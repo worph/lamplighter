@@ -5,6 +5,8 @@ import { git, GitError } from '../forges/gitcli.js'
 import { TRAILER_ROUND } from '../forges/refs.js'
 import { IN_FLIGHT, type ProposalState } from '../delivery/index.js'
 import type { RepoRow } from '../repos/registry.js'
+import type { UntilKind } from '../findings/index.js'
+import { hasCapacity, heldFindings, kindOf, metCondition } from '../admission/until.js'
 
 /**
  * How good the work of each check is (architecture §11.4): what its findings became, what its
@@ -16,6 +18,10 @@ import type { RepoRow } from '../repos/registry.js'
 /** A landed fix counts as followed up when a commit that is not Lamplighter's changes or removes a line the fix added within this. */
 export const FOLLOW_UP_DAYS = 7
 const DAY_MS = 86_400_000
+/** A check's lean is flagged once a person took at least this many of what admission set aside, */
+const LEAN_WARN_MIN = 5
+/** and more than this share of it. */
+const LEAN_WARN_SHARE = 0.3
 /** At most this many landed fixes are checked against git per report. */
 const FOLLOW_UP_CHECKS = 500
 /** At most this many follow-ups are listed. */
@@ -47,6 +53,17 @@ export interface CheckQuality {
     /** Findings taken after admission put them aside: admission too cautious. */
     taken: number
   }
+  /** Findings admission (rule or arbiter) put aside in the window. */
+  set_aside: number
+  /**
+   * Taken after being set aside is high (at least LEAN_WARN_MIN, and over LEAN_WARN_SHARE of what
+   * was set aside): the check's lean is likely too cautious, so suggest `admit` (§6.6).
+   */
+  lean_warning: boolean
+  /** Not now right now, by what each deferral waits for (§6.6), with its median age in days. */
+  waiting: Partial<Record<UntilKind | 'declined' | 'none', { n: number; median_days: number }>>
+  /** Deferrals whose condition is met but which are still held: should be zero (§6.6). */
+  met_not_judged: number
   /** Proposals started in the window, by what became of them. */
   proposals: {
     total: number
@@ -125,6 +142,10 @@ function empty(check: string): CheckQuality {
     check,
     findings: { raised: 0, open: 0, admitted: 0, not_now: 0, proposed: 0, fixed: 0, gone: 0, dismissed: 0 },
     person: { dismissed: 0, taken: 0 },
+    set_aside: 0,
+    lean_warning: false,
+    waiting: {},
+    met_not_judged: 0,
     proposals: { total: 0, landed: 0, in_flight: 0, rejected: 0, reverted: 0, stale: 0, failed: { infra: 0, validation: 0, ci: 0, author: 0 } },
     first_pass: 0,
     repaired: { total: 0, landed: 0 },
@@ -223,13 +244,42 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
   }
 
   // ── what a person decided ──
+  // A take counts against admission only when admission had put the finding aside just before
+  // (not a take of a finding not judged yet, nor of one a person dismissed).
+  const before = `(SELECT p.decision FROM decisions p WHERE p.finding_id = d.finding_id AND (p.at < d.at OR (p.at = d.at AND p.rowid < d.rowid)) ORDER BY p.at DESC, p.rowid DESC LIMIT 1)`
   const ds = app.db
     .prepare(
       `SELECT f.check_kind, d.decision, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
-        WHERE d.by IN ('user','mcp') AND d.decision IN ('dismiss','take') AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind, d.decision`,
+        WHERE d.by IN ('user','mcp') AND (d.decision = 'dismiss' OR (d.decision = 'take' AND ${before} IN ('defer','decline')))
+          AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind, d.decision`,
     )
     .all(...args(since)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
   for (const d of ds) row(d.check_kind).person[d.decision === 'dismiss' ? 'dismissed' : 'taken'] += d.n
+  const aside = app.db
+    .prepare(
+      `SELECT f.check_kind, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
+        WHERE d.by IN ('rule','arbiter') AND d.decision IN ('defer','decline') AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind`,
+    )
+    .all(...args(since)) as { check_kind: string; n: number }[]
+  for (const a of aside) row(a.check_kind).set_aside += a.n
+  for (const r of rows.values()) r.lean_warning = r.person.taken >= LEAN_WARN_MIN && r.person.taken > r.set_aside * LEAN_WARN_SHARE
+
+  // ── not now right now, by what it waits for (§6.6) ──
+  const ages = new Map<string, number[]>()
+  const t = at.getTime()
+  for (const h of heldFindings(app, repo ?? undefined)) {
+    const kind = h.f.state === 'declined' ? 'declined' : kindOf(h)
+    const key = `${h.f.check_kind}|${kind}`
+    const list = ages.get(key) ?? []
+    list.push((t - Date.parse(h.at)) / DAY_MS)
+    ages.set(key, list)
+    if (h.f.duplicate_of ? false : metCondition(app, h, { at: t, capacity: (r) => hasCapacity(app, r) })) row(h.f.check_kind).met_not_judged++
+  }
+  for (const [key, list] of ages) {
+    const [check, kind] = key.split('|') as [string, UntilKind | 'declined' | 'none']
+    list.sort((a, b) => a - b)
+    row(check).waiting[kind] = { n: list.length, median_days: Math.round(list[Math.floor(list.length / 2)]!) }
+  }
 
   // ── proposals started in the window ──
   const ps = app.db
@@ -321,7 +371,7 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
 
   for (const r of rows.values()) r.tokens.per_landed = r.proposals.landed ? Math.round(r.tokens.fix / r.proposals.landed) : null
   const checksOut = [...rows.values()]
-    .filter((r) => r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken)
+    .filter((r) => r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken || Object.keys(r.waiting).length)
     .sort((a, b) => b.proposals.total - a.proposals.total || b.findings.raised - a.findings.raised || a.check.localeCompare(b.check))
   return {
     days,

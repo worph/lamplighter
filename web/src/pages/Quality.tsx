@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, tokens, type CheckQuality } from '../api'
+import { ago, api, tokens, WAIT_KINDS, type CheckQuality } from '../api'
 import { Card, Empty, ErrorNote, inputCls, Sha } from '../components/ui'
 import UsageChart from '../components/UsageChart'
 
@@ -22,6 +22,10 @@ function sum(rows: CheckQuality[]): CheckQuality {
     check: 'all checks',
     findings: { raised: 0, open: 0, admitted: 0, not_now: 0, proposed: 0, fixed: 0, gone: 0, dismissed: 0 },
     person: { dismissed: 0, taken: 0 },
+    set_aside: 0,
+    lean_warning: false,
+    waiting: {},
+    met_not_judged: 0,
     proposals: { total: 0, landed: 0, in_flight: 0, rejected: 0, reverted: 0, stale: 0, failed: { infra: 0, validation: 0, ci: 0, author: 0 } },
     first_pass: 0,
     repaired: { total: 0, landed: 0 },
@@ -64,6 +68,50 @@ function Row({ c, strong }: { c: CheckQuality; strong?: boolean }) {
       <td className={cell} title="landed fixes whose added lines a person's commit changed within the follow-up window">{c.followed_up.checked ? `${c.followed_up.touched}/${c.followed_up.checked}` : '–'}</td>
       <td className={cell} title={`review ${tokens(c.tokens.review)} · fix ${tokens(c.tokens.fix)}`}>{c.tokens.per_landed === null ? '–' : tokens(c.tokens.per_landed)}</td>
     </tr>
+  )
+}
+
+/** Not now, by what each deferral waits for (§6.6): it should drain on its own. */
+function NotNowCard({ checks }: { checks: CheckQuality[] }) {
+  const rows = checks.filter((c) => Object.keys(c.waiting).length || c.lean_warning || c.met_not_judged)
+  if (!rows.length) return null
+  const met = rows.reduce((n, c) => n + c.met_not_judged, 0)
+  const cell = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap'
+  return (
+    <Card title="Not now, by what it waits for">
+      <div className="overflow-x-auto -mx-2">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-stone-500">
+            <tr className="text-right">
+              <th className="px-2 py-1 text-left font-medium">Check</th>
+              {WAIT_KINDS.map((k) => <th key={k.kind} className="px-2 py-1 font-medium">{k.label}</th>)}
+              <th className="px-2 py-1 font-medium" title="Its condition is met but it was not judged again: should be zero">Met, not judged</th>
+              <th className="px-2 py-1 font-medium" title="Taken by a person after admission set it aside, of what it set aside in the window">Taken back</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+            {rows.map((c) => (
+              <tr key={c.check}>
+                <td className="px-2 py-1.5">{c.check}</td>
+                {WAIT_KINDS.map((k) => {
+                  const w = c.waiting[k.kind]
+                  return <td key={k.kind} className={cell} title={w ? `median age ${w.median_days} days` : undefined}>{w ? <>{w.n} <span className="text-stone-500 text-xs">{w.median_days}d</span></> : '–'}</td>
+                })}
+                <td className={`${cell} ${c.met_not_judged ? 'text-red-600 font-medium' : ''}`}>{c.met_not_judged || '–'}</td>
+                <td className={`${cell} ${c.lean_warning ? 'text-amber-700 dark:text-amber-400 font-medium' : ''}`}>
+                  {c.set_aside ? `${c.person.taken}/${c.set_aside}` : '–'}
+                  {c.lean_warning && <div className="text-[11px] font-normal">a person keeps taking these: consider lean admit</div>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-stone-500">
+        Each deferral comes back to the arbiter when what it waits for happens, or its date passes. The numbers beside counts are median ages.
+        {met > 0 && <span className="text-red-600"> {met} deferral(s) are past their condition and were not judged again yet; the next sweep (every 5 minutes) should take them.</span>}
+      </p>
+    </Card>
   )
 }
 
@@ -127,6 +175,7 @@ export default function Quality() {
           </p>
         )}
       </Card>
+      {d && <NotNowCard checks={d.checks} />}
       <Card title={`Followed up within ${d?.follow_up_days ?? 7} days`}>
         {d && !d.follow_ups.length ? <Empty>No landed fix was touched again by a person.</Empty> : (
           <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">

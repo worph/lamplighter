@@ -5,7 +5,7 @@ revision: 1
 scopes: [diff, full]
 agent: review
 categories: [wrong-logic, edge-case, boundary, time-and-locale, encoding, partial-failure]
-defaults: { enabled: true, delivery: pr, auto_submit: false, armed: false, cadence_days: 30, admission: arbiter, lean: defer }
+defaults: { enabled: true, delivery: pr, auto_submit: false, armed: false, cadence_days: 30, admission: arbiter, lean: admit }
 ---
 Find code that gives a wrong result for an input it can actually receive: wrong logic,
 unhandled edge cases (null, missing, empty, zero, negative, very large), off-by-one at a

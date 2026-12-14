@@ -419,10 +419,28 @@ export interface ChatMessage {
   at: string
 }
 
+export type WaitKind = 'lands' | 'capacity' | 'person' | 'date' | 'declined' | 'none'
+export const WAIT_KINDS: { kind: WaitKind; label: string }[] = [
+  { kind: 'lands', label: 'waits for a fix' },
+  { kind: 'capacity', label: 'after the backlog' },
+  { kind: 'person', label: 'a person' },
+  { kind: 'date', label: 'a date' },
+  { kind: 'declined', label: 'declined' },
+  { kind: 'none', label: 'before 0.20' },
+]
+
 export interface CheckQuality {
   check: string
   findings: { raised: number; open: number; admitted: number; not_now: number; proposed: number; fixed: number; gone: number; dismissed: number }
   person: { dismissed: number; taken: number }
+  /** Findings admission put aside in the window. */
+  set_aside: number
+  /** A person took many of what admission set aside: suggest leaning admit. */
+  lean_warning: boolean
+  /** Not now right now, by what it waits for, with median age in days (§6.6). */
+  waiting: Partial<Record<WaitKind, { n: number; median_days: number }>>
+  /** Deferrals whose condition is met but still held: should be zero. */
+  met_not_judged: number
   proposals: {
     total: number; landed: number; in_flight: number; rejected: number; reverted: number; stale: number
     failed: { infra: number; validation: number; ci: number; author: number }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUILTIN_DETECTORS, Checks } from './checks/index.js'
 import { licenseVerdict, npmLicenses, npmLockfile, npmMaintained, unpinned } from './checks/detectors/supply.js'
-import { npmOutdated, runDetectors } from './checks/detectors/index.js'
+import { npmOutdated, rangeAllows, runDetectors } from './checks/detectors/index.js'
 
 const repo = (files: Record<string, unknown>) => {
   const dir = mkdtempSync(join(tmpdir(), 'll-supply-'))
@@ -219,6 +219,16 @@ describe('registry failures', () => {
     expect(r.findings.map((f) => f.anchor)).toEqual(['npm:old'])
     expect([...r.unchecked!].sort()).toEqual(['npm:down', 'npm:flaky'])
     expect(r.notes.join(' ')).toMatch(/not checked, the registry failed: down, flaky/)
+  })
+})
+
+describe('in-range bumps (§6.6)', () => {
+  it('npm-outdated does not raise a version the declared range already takes', async () => {
+    const dir = repo({ 'package.json': { dependencies: { caret: '^1.2.0', tilde: '~1.2.0', zero: '^0.3.0', exact: '1.2.0', major: '^1.0.0' } } })
+    const reg = registry({ 'caret/latest': { version: '1.9.0' }, 'tilde/latest': { version: '1.9.0' }, 'zero/latest': { version: '0.4.0' }, 'exact/latest': { version: '1.9.0' }, 'major/latest': { version: '2.0.0' } })
+    const r = await npmOutdated(dir, reg)
+    expect(r.findings.map((f) => f.anchor)).toEqual(['npm:exact', 'npm:major', 'npm:tilde', 'npm:zero'])
+    expect([rangeAllows('^1.2.0', '1.9.0'), rangeAllows('~1.2.0', '1.2.9'), rangeAllows('^0.3.0', '0.3.9'), rangeAllows('^0.3.0', '0.4.0'), rangeAllows('1.2.0', '1.2.0')]).toEqual([true, true, true, false, false])
   })
 })
 
