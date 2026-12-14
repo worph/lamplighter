@@ -513,9 +513,10 @@ but nothing came back to them afterwards:
   as *"exit when the UDP bind fails (it becomes a crash loop under `restart: unless-stopped`), or
   report the responder in /api/status"*. These are the trade-offs between behaviours that
   invariant 14 sends to a person.
-  - **Where they show.** On the repo page, under *Needs you*, apart from items that wait on a
-    person. On Activity, as a fleet count. They are **not** inbox items, and they spend no
-    attention (invariant 8, §11.1).
+  - **Where they show.** On the repo page, as its own *Your call* card after *Needs you*,
+    apart from items that wait on a person. On Activity (*Action needed*), as the fleet's *Your
+    call* list, answerable there. They are **not** inbox items, and they spend no attention
+    (invariant 8, §11.1).
   - **What an answer does.** Picking an option **takes** the finding with that option as its
     `guidance` (the column a retry note uses, §3 invariant 7), so the author is told what was
     chosen. The other answers are *no* (dismiss, with the reason) or *something else* (take,
@@ -568,7 +569,8 @@ in scope. So:
   defect's fix. *"The fix must choose between behaviours"* is, and that is an `until: person`
   with the choices written out.
 - **The `build` check's repeating categories become fleet questions (3)**, not per-repo
-  deferrals. These are `missing-ci`, `runs-as-root` and `unreproducible-build` pins.
+  deferrals. These are `missing-ci`, a container running as root (`dockerfile-issue`) and
+  `unreproducible-build` pins.
 
 **7. Measuring it** (§11.4, per check):
 
@@ -1061,6 +1063,7 @@ deleted by delivery itself (§9).
 | `retry_fix(repo, check)` | the Retry button: findings a failed fix blocked are eligible again before their input changes (invariant 7 overridden for that check), then a fix is requested |
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
+| `list_questions(repo?)`, `answer_question(id, answer, scope?)` | judgement on a question left to a person (§6.6): the answer is an option, free text or *no*; `scope` (`repo`, `group` or `fleet`, default `repo`) answers every finding grouped with it |
 | `set_policy(group|repo, id, prose)`, `set_check_settings(global|group|repo, id?, check, settings)` | configure |
 | `add_repo` | registry |
 
