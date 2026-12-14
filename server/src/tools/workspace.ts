@@ -47,6 +47,8 @@ function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Un
   if (u!.lands) {
     const bad = u!.lands.filter((id) => id === self || !brief.finding?.(id))
     if (bad.length) throw new ToolInputError(`until.lands must be other findings of this repository: ${bad.join(', ')}`)
+    const ended = u!.lands.filter((id) => ['fixed', 'gone', 'dismissed'].includes(brief.finding?.(id)?.state ?? ''))
+    if (ended.length) throw new ToolInputError(`until.lands must wait for a fix still to come: ${ended.join(', ')} already ended, so judge this one on its own`)
   }
   if (u!.date) {
     const t = Date.parse(`${u!.date}T00:00:00Z`)
