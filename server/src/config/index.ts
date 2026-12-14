@@ -106,7 +106,7 @@ export type CiConfig = z.infer<typeof ciSchema>
  */
 export const standardsSchema = z.object({
   complexity_max: z.number().int().min(1).max(1000).default(15),
-  duplication_min_tokens: z.number().int().min(10).max(10000).default(100),
+  duplication_min_tokens: z.number().int().min(30).max(10000).default(100),
   major_lag: z.number().int().min(0).max(20).default(1),
   runtime_eol_days: z.number().int().min(0).max(3650).default(90),
   ci_required: z.boolean().default(true),

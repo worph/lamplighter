@@ -35,7 +35,7 @@ export const imageDetectorSchema = z.object({
   name: z.string().min(1),
   image: z.string().min(1),
   run: z.array(z.string()),
-  format: z.enum(['sarif', 'osv-json']),
+  format: z.enum(['sarif', 'osv-json', 'lizard-csv', 'jscpd-json']),
   /** The finding category; default: the check's first. */
   category: z.string().optional(),
   /** Exit codes that mean "ran and found something", besides 0 (osv-scanner and gitleaks use 1). */
@@ -58,6 +58,11 @@ const frontSchema = z.object({
   fix_tools: z.array(fixToolSchema).default([]),
   categories: z.array(z.string()).min(1),
   sensitive: z.enum(['never', 'always']).default('never'),
+  /**
+   * `hinted`: a review may record a finding only where a detector raised one this round, so the
+   * check measures against the standard (§5.5) instead of opinion, and converges (invariant 14).
+   */
+  record: z.enum(['any', 'hinted']).default('any'),
   defaults: z.object({
     enabled: z.boolean(),
     delivery: z.enum(DELIVERIES),

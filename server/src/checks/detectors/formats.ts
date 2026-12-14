@@ -138,3 +138,104 @@ export function fromOsvJson(text: string, o: { category: string; tool: string; l
   const count = `${findings.length} vulnerable package version(s)`
   return { findings, notes: [label ? `${o.tool}: scanned ${label}; ${count}` : `${o.tool}: ${count}`] }
 }
+
+/** One CSV record into fields: quoted fields may hold commas, and `""` is a quote. */
+export function csvFields(line: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') {
+        cur += '"'
+        i++
+      } else if (c === '"') quoted = false
+      else cur += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') {
+      out.push(cur)
+      cur = ''
+    } else cur += c
+  }
+  out.push(cur)
+  return out
+}
+
+/**
+ * lizard's `--csv` (NLOC, CCN, token, PARAM, length, location, file, function, long_name, start,
+ * end): one finding per function whose cyclomatic complexity is over the standard (§5.5). The
+ * anchor is `path#function`, without lines, so it survives code moving around it; a name repeated
+ * in one file keeps its worst.
+ */
+export function fromLizardCsv(text: string, o: { category: string; root: string; tool: string; max: number }): DetectorResult {
+  const worst = new Map<string, { ccn: number; nloc: number; start: number; path: string; name: string }>()
+  let functions = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.startsWith('NLOC,')) continue
+    const f = csvFields(line.trim())
+    if (f.length < 11) continue
+    const ccn = Number(f[1])
+    if (!Number.isFinite(ccn)) continue
+    functions++
+    if (ccn <= o.max) continue
+    const path = repoPath(f[6], o.root)
+    const name = f[7] || '(anonymous)'
+    const anchor = `${path}#${name}`
+    const prev = worst.get(anchor)
+    if (!prev || ccn > prev.ccn) worst.set(anchor, { ccn, nloc: Number(f[0]), start: Number(f[9]), path, name })
+  }
+  const findings: RecordedFinding[] = [...worst.entries()].map(([anchor, w]) => ({
+    category: o.category,
+    anchor,
+    title: title(`${w.name} in ${w.path}: complexity ${w.ccn} (at most ${o.max})`),
+    body: `${o.tool}: cyclomatic complexity ${w.ccn}, over the standard's ${o.max}; ${w.nloc} lines of code, from line ${w.start}.`,
+    severity: w.ccn > 2 * o.max ? 'major' : 'minor',
+  }))
+  findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
+  return { findings, notes: [`${o.tool}: ${functions} function(s) measured, ${findings.length} over complexity ${o.max}`] }
+}
+
+interface JscpdSide {
+  name?: string
+  start?: number
+  end?: number
+}
+
+/**
+ * jscpd's JSON report: one finding per pair of files sharing a clone of at least the standard's
+ * tokens (§5.5), anchored `<first>#clone:<second>` with the paths sorted, so the pair keeps its
+ * identity whichever side jscpd lists first. Fragments are never copied into the finding.
+ */
+export function fromJscpdJson(text: string, o: { category: string; root: string; tool: string; minTokens: number }): DetectorResult {
+  let doc: { duplicates?: { tokens?: number; lines?: number; firstFile?: JscpdSide; secondFile?: JscpdSide }[] }
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    return { findings: [], notes: [`${o.tool}: output is not JSON`] }
+  }
+  const pairs = new Map<string, { a: string; b: string; ranges: string[]; tokens: number; lines: number }>()
+  let clones = 0
+  for (const d of doc.duplicates ?? []) {
+    if ((d.tokens ?? 0) < o.minTokens) continue
+    clones++
+    const side = (s: JscpdSide | undefined) => ({ path: repoPath(s?.name?.replaceAll('\\', '/'), o.root), range: `${s?.start ?? '?'}-${s?.end ?? '?'}` })
+    let [x, y] = [side(d.firstFile), side(d.secondFile)]
+    if (y.path < x.path) [x, y] = [y, x]
+    const anchor = `${x.path}#clone:${y.path}`
+    const p = pairs.get(anchor) ?? { a: x.path, b: y.path, ranges: [], tokens: 0, lines: 0 }
+    p.ranges.push(x.path === y.path ? `lines ${x.range} and ${y.range}` : `${x.path} ${x.range} = ${y.path} ${y.range}`)
+    p.tokens += d.tokens ?? 0
+    p.lines += d.lines ?? 0
+    pairs.set(anchor, p)
+  }
+  const findings: RecordedFinding[] = [...pairs.entries()].map(([anchor, p]) => ({
+    category: o.category,
+    anchor,
+    title: title(p.a === p.b ? `${p.lines} duplicated lines within ${p.a}` : `${p.lines} lines duplicated between ${p.a} and ${p.b}`),
+    body: `${o.tool}: ${p.ranges.length} block(s) of ${o.minTokens} tokens or more (${p.tokens} tokens in all): ${p.ranges.join('; ')}.`.slice(0, BODY_MAX),
+    severity: 'minor',
+  }))
+  findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
+  return { findings, notes: [`${o.tool}: ${clones} clone(s) of ${o.minTokens} tokens or more, in ${findings.length} file pair(s)`] }
+}

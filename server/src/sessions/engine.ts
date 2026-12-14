@@ -16,7 +16,7 @@ import { authorPrompt, confirmPrompt, repairPrompt, roundPrompt } from './prompt
 import type { Session } from './session.js'
 import { execTool, toolSpecs } from '../tools/workspace.js'
 import { detect, hasImageDetectors } from '../sandbox/detect.js'
-import { applyStandards } from '../checks/standards.js'
+import { applyStandards, keepHinted } from '../checks/standards.js'
 import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWorkspace } from '../sandbox/index.js'
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
@@ -183,7 +183,14 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
     if (def.agent !== 'none' || hasImageDetectors(def)) ws = r.ws = await openWorkspace(app, { sessionId: id, worktree, head })
     // Before the model or anything else touches the clone (§10.1: nothing installed yet).
     // A probe checks one claim: the detectors' whole-repo hints are not what it asked.
-    const det = def.detectors.length && !probe ? await detect(def, worktree, ws, sandboxOf(app)) : undefined
+    const det = def.detectors.length && !probe ? await detect(def, worktree, ws, sandboxOf(app), standardsFor(app, repo)) : undefined
+    // A check that records only what its detectors measured has nothing to judge when they could
+    // not run: no session is spent, and nothing is retired as if it were clean (invariant 6).
+    if (def.record === 'hinted' && hasImageDetectors(def) && !(ws && isSandbox(ws))) {
+      const summary = 'not measured: its detectors need the sandbox, which is off'
+      endRound(app, id, { status: 'done', summary, report: `# ${def.title}\n\n${summary}. Known findings are kept as they are.` })
+      return id
+    }
     if (def.agent === 'none') {
       recorded = det!.findings
       narrative = det!.notes.map((n) => `- ${n}`).join('\n')
@@ -200,6 +207,12 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       recorded = session.findings
       narrative = session.done?.text ?? (result.text || '_The model ended without a report._')
       if (session.done?.status === 'cannot') narrative = `**The model could not complete the review:** ${session.done.text}`
+    }
+    // A `record: hinted` check measures against the standard: what no detector raised is opinion (§5.5).
+    if (def.record === 'hinted' && def.agent !== 'none') {
+      const h = keepHinted(recorded, det?.findings ?? [])
+      recorded = h.kept
+      if (h.dropped.length) narrative += `\n\n## Not measured, so not recorded\n\n${h.dropped.map((f) => `- ${f.title} (\`${f.anchor}\`)`).join('\n')}`
     }
     // What the repo's standard does not ask for is not a finding, whatever was recorded (§5.5).
     const gate = applyStandards(def.kind, recorded, standardsFor(app, repo))

@@ -32,3 +32,13 @@ export function applyStandards(kind: string, recorded: RecordedFinding[], s: Sta
   }
   return { kept, dropped }
 }
+
+/**
+ * A `record: hinted` check (§5.5): of what a review recorded, only what a detector measured over the
+ * standard this round stands. The rest is opinion, which would never converge.
+ */
+export function keepHinted(recorded: RecordedFinding[], hints: RecordedFinding[]): { kept: RecordedFinding[]; dropped: RecordedFinding[] } {
+  const key = (a: string) => a.trim().toLowerCase()
+  const measured = new Set(hints.map((f) => key(f.anchor)))
+  return { kept: recorded.filter((f) => measured.has(key(f.anchor))), dropped: recorded.filter((f) => !measured.has(key(f.anchor))) }
+}

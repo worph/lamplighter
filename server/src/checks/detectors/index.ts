@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RecordedFinding } from '../../findings/index.js'
 import { npmLicenses, npmLockfile, npmMaintained } from './supply.js'
+import { standardsSchema, type Standards } from '../../config/index.js'
 
 /**
  * Deterministic detectors, run by Lamplighter itself on the worktree. No model, no session, no
@@ -173,7 +174,10 @@ export async function npmOutdated(worktree: string, fetchImpl: Fetch = fetch): P
   return { findings, notes, unchecked }
 }
 
-const BUILTINS: Record<string, (worktree: string) => DetectorResult | Promise<DetectorResult>> = {
+/** The repo's standard (§5.5), for detectors that measure against it; the defaults when none is given. */
+export const DEFAULT_STANDARDS: Standards = standardsSchema.parse({})
+
+const BUILTINS: Record<string, (worktree: string, standards: Standards) => DetectorResult | Promise<DetectorResult>> = {
   osv: (w) => osv(w),
   'npm-outdated': (w) => npmOutdated(w),
   'npm-lockfile': npmLockfile,
@@ -181,11 +185,11 @@ const BUILTINS: Record<string, (worktree: string) => DetectorResult | Promise<De
   'npm-maintained': (w) => npmMaintained(w),
 }
 
-export async function runDetectors(names: string[], worktree: string): Promise<DetectorResult> {
+export async function runDetectors(names: string[], worktree: string, standards: Standards = DEFAULT_STANDARDS): Promise<DetectorResult> {
   const all: DetectorResult = { findings: [], notes: [], unchecked: [] }
   for (const n of names) {
     const run = BUILTINS[n]
-    const r: DetectorResult = run ? await run(worktree) : { findings: [], notes: [`unknown detector ${n}`] }
+    const r: DetectorResult = run ? await run(worktree, standards) : { findings: [], notes: [`unknown detector ${n}`] }
     all.findings.push(...r.findings)
     all.notes.push(...r.notes)
     all.unchecked!.push(...(r.unchecked ?? []))
