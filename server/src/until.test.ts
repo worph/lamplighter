@@ -166,3 +166,43 @@ describe('not now, until (§6.6)', () => {
     expect([state(taken), state(sameGroup), state(otherGroup), state(otherCategory)]).toEqual(['admitted', 'open', 'deferred', 'deferred'])
   })
 })
+
+describe('needs your call (§6.6)', () => {
+  const ask = { question: 'Run CI on pull requests?', options: ['Yes, on every pull request', 'No, on pushes only'] }
+
+  it('groups the same question across repos, and an answer for the group takes them with its guidance', async () => {
+    const { app, finding, put, state, db } = setup()
+    const { questions, answer } = await import('./admission/questions.js')
+    const r = finding({ check_kind: 'build', category: 'missing-ci' })
+    const s = finding({ check_kind: 'build', category: 'missing-ci', repo_key: 'f~s' })
+    const t = finding({ check_kind: 'build', category: 'missing-ci', repo_key: 'f~t' })
+    put(r, { person: ask, date: '2099-01-01' })
+    put(s, { person: { ...ask, question: 'run CI on pull requests' }, date: '2099-01-01' })
+    put(t, { person: ask, date: '2099-01-01' })
+    const qs = questions(app)
+    expect(qs).toHaveLength(1)
+    expect(qs[0]!.findings.map((f) => f.id).sort()).toEqual([r, s, t].sort())
+    expect(questions(app, { repo: 'f~s' })).toHaveLength(1)
+    expect(() => answer(app, r, { option: 'Maybe' }, 'group', 'me')).toThrow(/not one of the options/)
+    const out = answer(app, r, { option: 'Yes, on every pull request' }, 'group', 'me')
+    expect(out.taken.sort()).toEqual([r, s].sort())
+    expect(out.policy_line).toBe('build/missing-ci: Run CI on pull requests? Yes, on every pull request')
+    expect([state(r), state(s), state(t)]).toEqual(['admitted', 'admitted', 'deferred'])
+    expect(getFinding(db, s)!.guidance).toBe('Run CI on pull requests? Yes, on every pull request')
+    expect(questions(app).flatMap((q) => q.findings.map((f) => f.id))).toEqual([t])
+  })
+
+  it('no dismisses, with the reason; a deferral without a question is not asked', async () => {
+    const { app, finding, put, state, db } = setup()
+    const { questions, answer } = await import('./admission/questions.js')
+    const a = finding({ check_kind: 'build', category: 'missing-ci' })
+    const b = finding()
+    put(a, { person: ask, date: '2099-01-01' })
+    put(b, { person: {} }, { by: 'rule' })
+    expect(questions(app).flatMap((q) => q.findings.map((f) => f.id))).toEqual([a])
+    expect(() => answer(app, b, { no: 'not here' }, 'repo', 'me')).toThrow(/not waiting/)
+    expect(answer(app, a, { no: 'CI runs elsewhere' }, 'repo', 'me')).toEqual({ taken: [], dismissed: [a] })
+    expect(state(a)).toBe('dismissed')
+    expect(decisionsOf(db, a)[0]!.rationale).toContain('CI runs elsewhere')
+  })
+})

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { ago, api, AWAITING_KINDS, type ActivityItem } from '../api'
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from '../components/ui'
 import { ProposalActions } from './Proposal'
+import { QuestionsCard } from '../components/Questions'
 
 const KIND: Record<ActivityItem['kind'], { label: string; tone: 'amber' | 'blue' | 'green' | 'red' | 'violet' | 'stone' }> = {
   'proposal-ready': { label: 'awaiting approval', tone: 'amber' },
@@ -95,6 +96,7 @@ export default function Activity() {
   const records = all.filter((i) => !AWAITING_KINDS.includes(i.kind))
   const items = tab === 'action' ? awaiting : tab === 'log' ? records : all
   const count = (t: Tab) => (t === 'action' ? awaiting.length : t === 'log' ? records.length : null)
+  const questions = useQuery({ queryKey: ['questions'], queryFn: () => api.questions(), refetchInterval: 30000, enabled: tab === 'action' })
   return (
     <div className="space-y-4 max-w-6xl">
       <div className="flex items-center justify-between">
@@ -108,6 +110,7 @@ export default function Activity() {
         </div>
       </div>
       <ErrorNote error={q.error} />
+      {tab === 'action' && <QuestionsCard questions={questions.data ?? []} refresh={() => void questions.refetch()} />}
       <Card title={TABS[tab].title}>
         {q.data && items.length === 0 ? <Empty>{TABS[tab].empty}</Empty> : (
           <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-1.5">{items.map((i) => <Item key={i.id} item={i} />)}</ul>

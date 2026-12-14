@@ -6,6 +6,7 @@ import { now } from '../db/index.js'
 import { listEvents, logEvent } from '../events.js'
 import { lastDecision, listFindings } from '../findings/index.js'
 import { dismissReport, personDecides, policyChanged, watchAdmission } from '../admission/index.js'
+import { answer, answerSchema, questions } from '../admission/questions.js'
 import { credentialRow, forgeApi, forgeRow, listCredentials, listForges } from '../forges/index.js'
 import { addCredential, asAnyCredential, assertPinnable, credentialFor, credentialView, forgeView, normalizeToken, patchCredential } from '../forges/auth.js'
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
@@ -112,6 +113,8 @@ export function registerApi(f: FastifyInstance, app: App): void {
       repos: counts('SELECT COUNT(*) AS n FROM repos'),
       open_findings: counts("SELECT COUNT(*) AS n FROM findings WHERE state IN ('open','admitted','proposed')"),
       not_now: counts("SELECT COUNT(*) AS n FROM findings WHERE state IN ('deferred','declined')"),
+      // Questions a person may answer (§6.6): apart from the inbox, they spend no attention.
+      questions: questions(app).length,
       // Only what waits on a person: records (pushed) and reports sit in the Activity log, not the badge.
       inbox: counts(`SELECT COUNT(*) AS n FROM activity WHERE state = 'open' AND kind IN (${AWAITING_KINDS.map((k) => `'${k}'`).join(',')})`),
       schedule: app.schedule(),
@@ -160,6 +163,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
       checks: app.checks.list().map((def) => ({ kind: def.kind, title: def.title, scopes: def.scopes, agent: def.agent, ...detailView(settingsDetail(app, r, def)) })),
       repo_config: repoConfigView(r.repo_config),
       activity: listItems(app.db, { state: 'open', repo: key, limit: 100 }),
+      questions: questions(app, { repo: key }),
       cap: app.config.current.schedule.open_items_per_repo,
       findings: listFindings(app.db, { repo: key, limit: 500 }).map((x) => ({
         ...x, decision: lastDecision(app.db, x.id),
@@ -265,6 +269,11 @@ export function registerApi(f: FastifyInstance, app: App): void {
     return personDecides(app, (req.params as { id: string }).id, 'take', reason, 'operator')
   })
   f.post('/api/v1/findings/:id/reopen', async (req) => personDecides(app, (req.params as { id: string }).id, 'reopen', '', 'operator'))
+  f.get('/api/v1/questions', async (req) => questions(app, { repo: (req.query as { repo?: string }).repo || undefined }))
+  f.post('/api/v1/findings/:id/answer', async (req) => {
+    const b = answerSchema.parse(req.body)
+    return answer(app, (req.params as { id: string }).id, b.answer, b.scope, 'operator')
+  })
 
   f.get('/api/v1/rounds/:id', async (req) => {
     const r = app.db.prepare('SELECT * FROM rounds WHERE id = ?').get((req.params as { id: string }).id)

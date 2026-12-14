@@ -100,7 +100,31 @@ export interface Decision {
   precedents: string
   session_id: string | null
   at: string
+  /** JSON `Until`: what a deferral waits for (§6.6). */
+  until?: string | null
+  /** JSON lead the arbiter named for a probe round (§6.6). */
+  lead?: string | null
 }
+
+/** What a deferral waits for (§6.6): one condition, and the backstop date. */
+export interface Until {
+  lands?: string[]
+  capacity?: true
+  person?: { question?: string; options?: string[] }
+  date?: string
+}
+
+/** A choice between behaviours the arbiter left to a person, grouped across repos (§6.6). */
+export interface Question {
+  key: string
+  check: string
+  category: string
+  question: string
+  options: string[]
+  findings: { id: string; repo: string; group: string; title: string; severity: string; anchor: string; rationale: string; at: string }[]
+}
+
+export type QuestionAnswer = { option: string } | { text: string } | { no: string }
 
 export interface Finding {
   id: string
@@ -121,6 +145,10 @@ export interface Finding {
   /** A person's note for the next attempt. */
   guidance?: string | null
   source: string
+  /** For a finding a probe raised: the finding whose arbitration named the lead. */
+  source_ref?: string | null
+  /** Declined as the same as this finding: it follows its twin. */
+  duplicate_of?: string | null
   updated_at: string
   /** The latest decision on it, if any. */
   decision?: Decision
@@ -269,6 +297,8 @@ export interface Schedule {
 
 export interface RepoDetail extends RepoSummary {
   remote_url: string
+  /** Questions this repo's deferrals wait on, grouped with the same question elsewhere. */
+  questions: Question[]
   policy: string
   settings: { checks?: Record<string, Partial<CheckSettings>> }
   group: Group
@@ -447,7 +477,7 @@ export interface QualityReport {
 }
 
 export const api = {
-  overview: () => request<{ repos: number; open_findings: number; not_now: number; inbox: number; schedule: Schedule; inference: { driver: string; url: string }; check_errors: string[] }>('/api/v1/overview'),
+  overview: () => request<{ repos: number; open_findings: number; not_now: number; questions: number; inbox: number; schedule: Schedule; inference: { driver: string; url: string }; check_errors: string[] }>('/api/v1/overview'),
   repos: () => request<RepoSummary[]>('/api/v1/repos'),
   repo: (key: string) => request<RepoDetail>(`/api/v1/repos/${encodeURIComponent(key)}`),
   addRepo: (b: Record<string, unknown>) => request<RepoSummary>('/api/v1/repos', { method: 'POST', json: b }),
@@ -462,6 +492,9 @@ export const api = {
   dismiss: (id: string, reason: string) => request(`/api/v1/findings/${id}/dismiss`, { method: 'POST', json: { reason } }),
   reopen: (id: string) => request(`/api/v1/findings/${id}/reopen`, { method: 'POST' }),
   take: (id: string, reason = '') => request(`/api/v1/findings/${id}/take`, { method: 'POST', json: { reason } }),
+  questions: (repo?: string) => request<Question[]>(`/api/v1/questions${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`),
+  answer: (id: string, answer: QuestionAnswer, scope: 'repo' | 'group' | 'fleet') =>
+    request<{ taken: string[]; dismissed: string[]; policy_line?: string }>(`/api/v1/findings/${id}/answer`, { method: 'POST', json: { answer, scope } }),
   round: (id: string) => request<RoundRow>(`/api/v1/rounds/${id}`),
   proposal: (id: string) => request<ProposalRow>(`/api/v1/proposals/${id}`),
   approve: (id: string) => request(`/api/v1/proposals/${id}/approve`, { method: 'POST' }),

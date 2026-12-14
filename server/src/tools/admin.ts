@@ -4,7 +4,8 @@ import { CHECK_KINDS } from '../checks/index.js'
 import { checkSettingsSchema } from '../config/index.js'
 import type { App } from '../context.js'
 import { listEvents, logEvent } from '../events.js'
-import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings } from '../findings/index.js'
+import { decisionsOf, FINDING_STATES, getFinding, lastDecision, listFindings, parseJson } from '../findings/index.js'
+import { answer, answerSchema, questions } from '../admission/questions.js'
 import { personDecides, policyChanged, watchAdmission } from '../admission/index.js'
 import { listItems } from '../activity/index.js'
 import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy } from '../repos/registry.js'
@@ -99,8 +100,28 @@ export const ADMIN_TOOLS: AdminTool[] = [
       const rows = [...listFindings(app.db, { repo, state: 'deferred', limit: limit ?? 100 }), ...listFindings(app.db, { repo, state: 'declined', limit: limit ?? 100 })]
       return rows.map((x) => {
         const d = lastDecision(app.db, x.id)
-        return { id: x.id, repo: x.repo_key, check: x.check_kind, state: x.state, severity: x.severity, title: x.title, by: d?.by, rationale: d?.rationale, at: d?.at }
+        return {
+          id: x.id, repo: x.repo_key, check: x.check_kind, state: x.state, severity: x.severity, title: x.title, by: d?.by, rationale: d?.rationale, at: d?.at,
+          until: parseJson(d?.until), duplicate_of: x.duplicate_of ?? undefined,
+        }
       })
+    },
+  }),
+  tool({
+    name: 'list_questions', title: 'Questions for a person', scope: 'both', readOnly: true,
+    description: 'Choices between behaviours the arbiter left to a person (§6.6), each with its options, grouped across repos when the same question recurs.',
+    schema: z.object({ repo: z.string().optional() }),
+    async run(app, { repo }) {
+      return questions(app, { repo })
+    },
+  }),
+  tool({
+    name: 'answer_question', title: 'Answer a question', scope: 'both',
+    description:
+      "Answer a question the arbiter left to a person, for one finding's repo, its group or the fleet: an option (or a free answer) takes the findings with it as the fix's guidance; no dismisses them with the reason.",
+    schema: answerSchema.extend({ id: z.string() }),
+    async run(app, { id, answer: a, scope }, caller) {
+      return answer(app, id, a, scope, caller)
     },
   }),
   tool({

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ago, api, AWAITING_KINDS, type ActivityItem, type CheckSettings, type Decision, type Finding, type Lamp, type ProposalRow, type Reason, type RepoDetail, type RoundRow } from '../api'
+import { ago, api, AWAITING_KINDS, type ActivityItem, type CheckSettings, type Decision, type Finding, type Lamp, type ProposalRow, type Reason, type RepoDetail, type RoundRow, type Until } from '../api'
 import { Item } from './Activity'
 import { WorkingBanner, useBusyMap } from '../components/Working'
+import { QuestionsCard } from '../components/Questions'
 import { AdmissionSelect, Badge, Button, Card, Empty, ErrorNote, LampDot, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export default function Repo() {
@@ -48,6 +49,7 @@ export default function Repo() {
         </div>
       )}
       <NeedsYouCard items={r.activity} cap={r.cap} />
+      <QuestionsCard questions={r.questions} repo={r.key} group={r.group} refresh={refresh} />
       <ChecksCard r={r} refresh={refresh} />
       <FindingsCard findings={r.findings} refresh={refresh} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -259,6 +261,21 @@ const STATE_LABEL: Record<string, string> = { open: 'not judged yet', deferred: 
 const DECIDED: Record<Decision['decision'], string> = { admit: 'Admitted', defer: 'Not now', decline: 'Declined', dismiss: 'Dismissed', take: 'Taken', reopen: 'Reopened' }
 const BY: Record<Decision['by'], string> = { rule: 'by rule', arbiter: 'by the arbiter', user: 'by', mcp: 'over MCP by' }
 
+/** What a deferral waits for, in a few words (§6.6). */
+function untilLabel(d?: Decision): string | undefined {
+  if (!d?.until || d.decision !== 'defer') return undefined
+  let u: Until
+  try {
+    u = JSON.parse(d.until) as Until
+  } catch {
+    return undefined
+  }
+  if (u.lands?.length) return `waits for ${u.lands.join(', ')}`
+  if (u.capacity) return 'after the backlog clears'
+  if (u.person) return u.person.question ? 'your call' : 'waits for a person'
+  return u.date ? `until ${u.date}` : undefined
+}
+
 /** Who decided what, and on which precedents: the reason a finding is (or is not) work. */
 function DecisionNote({ d }: { d: Decision }) {
   const cited = (() => {
@@ -325,6 +342,9 @@ export function FindingsCard({ findings, refresh, title }: { findings: Finding[]
                   <Badge tone={stateTone(f.state)}>{STATE_LABEL[f.state] ?? f.state}</Badge>
                   {f.blocked && <span title="A fix for it failed. It is not proposed again until its code changes, or until you retry the check."><Badge tone="red">blocked after a failed fix</Badge></span>}
                   {f.sensitive ? <Badge tone="red">sensitive</Badge> : null}
+                  {untilLabel(f.decision) && <Badge tone="violet">{untilLabel(f.decision)}</Badge>}
+                  {f.duplicate_of && <span title="Declined as the same problem: it is fixed, gone or dismissed with that finding."><Badge>duplicate of {f.duplicate_of}</Badge></span>}
+                  {f.source === 'lead' && f.source_ref && <span title="Raised by a probe round the arbiter's lead started, while it judged that finding."><Badge>from a lead on {f.source_ref}</Badge></span>}
                 </div>
                 <div className="text-xs text-stone-500 mt-0.5"><code>{f.anchor}</code> · {f.category} · {ago(f.updated_at)}</div>
                 {NOT_NOW.includes(f.state) && f.decision && open !== f.id && <div className="text-xs text-stone-500 mt-0.5 line-clamp-1">“{f.decision.rationale}”</div>}
