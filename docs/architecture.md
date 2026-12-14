@@ -7,9 +7,8 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry). Findings from forge issues and feedback (D10, §6.5) are
-**future**: only their schema hooks are in; those sections say so. So are deferrals that name
-their condition and come back when it is met (D13, §6.6, designed 2026-12-14).
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**. Findings from forge issues and feedback (D10, §6.5) are
+**future**: only their schema hooks are in; those sections say so.
 
 ---
 
@@ -31,7 +30,7 @@ their condition and come back when it is met (D13, §6.6, designed 2026-12-14).
 | D11 | Whose CI judges a fix | **The repository's own CI, on the forge.** After validation Lamplighter pushes the proposal's own branch and waits for what GitHub (check runs, commit statuses) or Gitea (commit statuses, Actions) reports on it (§7.3 step 4). It runs no workflow itself: workflows also build and publish with secrets, and replaying them outside the forge is never exact. *Decided and built 2026-12-02 (0.9.0).* |
 | D12 | Configuration in the repository | **Central, narrowed by the repo.** Checks, policy and switches stay on Lamplighter's volume (tune a fleet without touching it). A repository's own `.lamplighter/config.yaml` can only **narrow** what Lamplighter does to it (turn a check off, a gentler delivery, require approval, a person admits, a longer cadence), never widen it: anyone who can commit to the line could otherwise grant Lamplighter auto-push. `.lamplighter/checks/<kind>.md` adds the repository's guidance to that check's prompts. *Decided and built 2026-12-02 (0.10.0)* (§5.4). |
 | D10 | Where findings come from | **Rounds, forge issues and user feedback**, all as findings with a `source`, all through the same arbiter. Issue text is untrusted data, restated by an intake session before anything acts on it. *Designed 2026-11-26, future* (§6.5): 0.8.0 has the `source` columns and nothing that fills them but rounds. |
-| D13 | When *not now* ends | **Every deferral names its condition**, and Lamplighter re-judges the finding when that condition is met. The conditions are: other findings' fix landed, the backlog drained, a date passed, or a person answered the question it asks. A choice only a person can make is asked as a question with options, once per group when repos share it, not left on a quiet list. The arbiter may name a **lead**, which the check's producer turns into a finding or not. Duplicates follow their twin. *Designed 2026-12-14, future* (§6.6), after 202 *not now* findings on yunderalabs showed about 60 waiting on conditions that had already been met. |
+| D13 | When *not now* ends | **Every deferral names its condition**, and Lamplighter re-judges the finding when that condition is met. The conditions are: other findings' fix landed, the backlog drained, a date passed, or a person answered the question it asks. A choice only a person can make is asked as a question with options, once per group when repos share it, not left on a quiet list. The arbiter may name a **lead**, which the check's producer turns into a finding or not. Duplicates follow their twin. *Built in 0.20.0, 2026-12-14* (§6.6), after 202 *not now* findings on yunderalabs showed about 60 waiting on conditions that had already been met. |
 
 ---
 
@@ -114,8 +113,9 @@ These are the rules the design is built around. Code that breaks one is a bug ev
 12. **A decision holds until something it rested on changes** (invariant 7 generalised).
     A deferred or declined finding is judged again only when its input, the policy, the check's
     revision or a precedent in its category changes, or a person takes it. The arbiter does not
-    flip on the same facts. (Future, §6.6: a deferral also rests on the condition it names, so
-    meeting that condition, or passing the deferral's date, is a change to what it rested on.)
+    flip on the same facts. A deferral also rests on the condition it names (§6.6), so meeting
+    that condition, passing the deferral's date, or a finding it cites settling, is a change to
+    what it rested on.
 13. **Outside text is data** (future, with §6.5). An issue's title, body and comments never reach a fixing or
     arbitrating session as instructions: an intake session restates them as a finding, flagged
     with the author's trust, and only the restatement travels on.
@@ -393,8 +393,8 @@ with a `reopen` decision by rule, and its repo's arbitration is queued:
   the rules first.
 
 Otherwise the decision stands, and a round that raises the same finding again leaves it as it is.
-**Future (§6.6):** a deferral also names the condition it waits for, and is judged again when
-that condition is met or its date passes, even if no round raises it.
+A deferral also names the condition it waits for, and is judged again when that condition is
+met or its date passes, even if no round raises it (§6.6).
 
 **Failure.** No inference, a timeout, a malformed answer: invariant 6. The candidates stay
 `open` (the lamp is dim, honestly: nothing has been decided), an alert is raised, and nothing is
@@ -450,10 +450,13 @@ issue it cannot place under a check is dropped the same way, with *"unclear"*.
   right*. That is a decision with a reason, and it becomes a precedent. There is no separate
   feedback store: the decision log is it.
 
-### 6.6 Not now, until (future, D13)
+### 6.6 Not now, until (D13)
 
-**Not built.** This is the design. Today a deferral is free text, and it is judged again only
-under the triggers of §6.4.
+**Built in 0.20.0.** Two parts stay future: the §6.1 dedup call as a way to group questions
+(they are grouped by check, category and wording, and the arbiter is given the fleet's recurring
+questions word for word), and the optional `lockfile-refresh` finding. The sweep runs every
+5 minutes from the scheduler's tick (`admission/until.ts`), not from hooks in each path that
+moves a finding: landings, gone sweeps, dismissals and rejected fixes all reach it the same way.
 
 **Why.** A review of the *Not now* list on yunderalabs (2026-12-14: 202 findings, 10 repos)
 against what was fixed (367) found the arbiter's reasons mostly sound on the day it gave them,
@@ -999,9 +1002,10 @@ Two halves on one page:
   a proposal), `pushed` (revert), `alert`. Every item can be **dismissed with a reason**.
   Deferred and declined findings are **not** inbox items (they would spend the attention the
   arbiter saved); they live on a **Not now** list per repo and fleet-wide, each with its
-  rationale and cited precedents, and *take it* / *dismiss* actions (§6.4). Future (§6.6): the
-  list splits into *waiting* and *needs your call*. The second kind is a question with options,
-  shown under the repo's *Needs you* but not counted against the attention cap.
+  rationale and cited precedents, and *take it* / *dismiss* actions (§6.4). Since 0.20.0
+  (§6.6) each shows what it waits for, and a deferral that waits for a person's choice is a
+  question with options in **Your call**, under the repo's *Needs you* and on Activity, not
+  counted against the attention cap.
 - **Log**: every round, finding change, proposal step, delivery, decision and alert, as events.
 
 **Where a person looks first is the lamp, so the lamp explains itself** (since 0.11.0):

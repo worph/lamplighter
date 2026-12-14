@@ -45,7 +45,7 @@ server/src/
   sessions/           session registry, prompts, engine (round, author, validate)
   sandbox/            the session sandbox: container spec, runtime, infra (network, volumes, caches), repo env (LAMPLIGHTER.md → devcontainer), image detectors, mechanical validation
   findings/           fingerprint, input hash, reconcile, dismiss/reopen
-  admission/          rule per check, per-repo arbiter with precedents (admit / defer / decline)
+  admission/          rule per check, per-repo arbiter with precedents (admit / defer / decline); until.ts: what a deferral waits for, the sweep that re-judges it, duplicates that follow their twin, leads queued as probe rounds (queue.probe); questions.ts: choices left to a person, grouped across repos (§6.6)
   delivery/           afterReady, deliver, merge, reject, revert, PR polling
   scheduler/          queue, tiers, poll, rotation, budget, slots, view
   activity/           inbox items, overrides
