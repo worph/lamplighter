@@ -180,6 +180,39 @@ describe('the queue fixes before it finds more, and waits out bursts', () => {
   })
 })
 
+describe('a probe is its own job in the queue', () => {
+  it('neither absorbs nor is absorbed by a diff round, and the same lead is queued once', () => {
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','/x','main','now')").run()
+    const app = { db, config: { current: configSchema.parse({}) }, kick: () => undefined } as unknown as App
+    const probe = { files: ['src/a.ts'], brief: 'a.ts trusts its input', parent: 'f1' }
+
+    const p = enqueueRound(app, { repo: 'f~r', check: 'docs', scope: 'diff', foreground: true, tier: 0, trigger: 'lead', probe })
+    expect(p.coalesced).toBe(false)
+
+    // A push's diff round for the same repo and check gets its own row; the probe keeps its own.
+    const r = enqueueRound(app, { repo: 'f~r', check: 'docs', scope: 'diff', base: 'b1', head: 'h1', tier: 3, trigger: 'push' })
+    expect(r.coalesced).toBe(false)
+    expect(r.id).not.toBe(p.id)
+    const rows = db.prepare("SELECT id, base_sha, head_sha, probe FROM queue WHERE state = 'queued' ORDER BY probe IS NULL").all() as { id: string; base_sha: string | null; head_sha: string | null; probe: string | null }[]
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({ id: p.id, base_sha: null, head_sha: null })
+    expect(JSON.parse(rows[0]!.probe!)).toEqual(probe)
+    expect(rows[1]).toMatchObject({ id: r.id, base_sha: 'b1', head_sha: 'h1', probe: null })
+
+    // The same lead again is the queued probe.
+    expect(enqueueRound(app, { repo: 'f~r', check: 'docs', scope: 'diff', tier: 0, trigger: 'lead', probe: { ...probe } })).toEqual({ id: p.id, coalesced: true })
+
+    // Another claim from the same parent is a probe of its own.
+    const other = enqueueRound(app, { repo: 'f~r', check: 'docs', scope: 'diff', tier: 0, trigger: 'lead', probe: { ...probe, brief: 'a.ts leaks a handle' } })
+    expect(other.coalesced).toBe(false)
+    expect([p.id, r.id]).not.toContain(other.id)
+    expect((db.prepare("SELECT COUNT(*) AS n FROM queue WHERE state = 'queued'").get() as { n: number }).n).toBe(3)
+  })
+})
+
 describe('a restart releases what interrupted proposals held', () => {
   it('fails a drafting or validating proposal and hands its findings back unblocked; a ready one keeps its own', () => {
     const db = openDb(join(tmp(), 'db.sqlite'))
