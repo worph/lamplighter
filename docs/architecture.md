@@ -316,7 +316,8 @@ standards:
 ```
 
 - **Resolution**: defaults, then `config.yaml`, then the group, then the repo (`standards` in their
-  settings, set in Settings or with the admin tool `set_standards`), then the repository's own
+  settings, set with the admin tool `set_standards` or the API's `PUT /api/v1/groups/:id/standards`
+  and `/api/v1/repos/:key/standards`; the fleet's in Settings), then the repository's own
   `.lamplighter/config.yaml`, which may only **relax** a standard (a higher limit, a shorter
   window, `false` for a requirement). A stricter standard is more work Lamplighter would take on,
   which only the operator grants (D12); a tightening key is ignored and the repo page says why.
