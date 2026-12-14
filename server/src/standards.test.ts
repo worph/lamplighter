@@ -191,6 +191,8 @@ describe('deps under the support policy (§5.5)', () => {
     expect(lag('^1.2.0', '2.0.0', 0)).toEqual({ kind: 'major', behind: 1 })
     expect(lag('^0.3.0', '0.4.0', 1)).toBeNull() // below 1.0 a minor is a major
     expect(lag('^0.3.0', '0.6.0', 1)).toEqual({ kind: 'major', behind: 3 })
+    expect(lag('^0.3.0', '1.0.0', 1)).toEqual({ kind: 'major', behind: 2 }) // leaving 0.x is a step of its own
+    expect(lag('^0.3.0', '1.5.0', 1)).toEqual({ kind: 'major', behind: 2 })
     expect(lag('^2.0.0', '2.0.4', 1)).toBeNull() // patch drift
   })
 
