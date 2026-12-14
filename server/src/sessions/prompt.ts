@@ -81,7 +81,27 @@ function policyBlock(groupPolicy: string, repoPolicy: string): string {
   return p.length ? `## Policy (the operator's rules — they win over general best practice)\n\n${p.join('\n\n')}` : ''
 }
 
-const PUT_ASIDE: Record<string, string> = { dismissed: 'DISMISSED', deferred: 'NOT NOW', declined: 'DECLINED' }
+/**
+ * Invariant 14, said to every session in the words its role needs: Lamplighter keeps code up to a
+ * stated standard without changing what it does.
+ */
+const SCOPE_RULE = [
+  "Lamplighter keeps a repository up to standard without changing what it does. A change is in scope when it corrects behaviour the code never intended (a defect or vulnerability someone can reproduce), brings the repository up to a stated standard (dependencies, complexity, duplication, tests, CI, docs that match the code), or removes what nothing uses.",
+  "Out of scope: adding a capability, removing one someone relies on, breaking an interface others depend on, or any change that decides what the product should do (a feature, a redesign, a trade-off between behaviours). Those are a person's, not Lamplighter's.",
+].join(' ')
+
+const SCOPE_ROLE: Record<'reviewer' | 'arbiter' | 'author' | 'validator', string> = {
+  reviewer: 'Record only what is in scope. An idea for a feature, an improvement to what the product does, or a redesign is not a finding, however good.',
+  arbiter: 'Decline a finding whose only fix would be out of scope, and say so ("out of scope: invariant 14") in the rationale. Correcting a defect is in scope even though its fix changes behaviour.',
+  author: 'Keep the behaviour the code intends. If a finding can only be fixed by deciding what the product should do, change nothing for it and say so in the summary.',
+  validator: 'A change that adds or removes a capability, or changes behaviour beyond correcting the defects it addresses, is not a fix: record it against the finding it claims to fix (existing_id) and say what it changed.',
+}
+
+export function scopeBlock(role: keyof typeof SCOPE_ROLE): string {
+  return `## Scope (what Lamplighter does)\n\n${SCOPE_RULE}\n\n${SCOPE_ROLE[role]}`
+}
+
+const PUT_ASIDE: Record<string, string> ={ dismissed: 'DISMISSED', deferred: 'NOT NOW', declined: 'DECLINED' }
 
 function findingLine(f: FindingRow, reason?: string): string {
   const extra = PUT_ASIDE[f.state] ? ` — ${PUT_ASIDE[f.state]}: "${reason ?? ''}"` : ''
@@ -134,6 +154,8 @@ export function roundPrompt(a: RoundPromptArgs): string {
     '',
     `## Scope\n\n${scope}`,
     '',
+    scopeBlock('reviewer'),
+    '',
     policyBlock(a.groupPolicy, a.repo.policy),
     repoContext(a.worktree, a.check.kind),
     sandboxBlock(a.sandbox, false),
@@ -178,6 +200,8 @@ export function authorPrompt(a: AuthorPromptArgs): string {
     'Your job is to FIX the findings below by editing files in the workspace. Somebody else will validate your change, so do not judge it yourself — just make it correct and minimal.',
     '',
     `## The check\n\n${a.check.prompt}`,
+    '',
+    scopeBlock('author'),
     '',
     policyBlock(a.groupPolicy, a.repo.policy),
     repoContext(a.worktree, a.check.kind),
@@ -257,6 +281,8 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
     '',
     ...a.addressed.map((f) => `- [${f.id}] ${f.category} @ ${f.anchor}: ${f.title}`),
     '',
+    scopeBlock('validator'),
+    '',
     sandboxBlock(a.sandbox, false),
     '',
     '## How to work',
@@ -296,6 +322,8 @@ export function arbiterPrompt(a: ArbiterPromptArgs): string {
   return [
     `You are Lamplighter's arbiter for ${a.repo.owner ? `${a.repo.owner}/` : ''}${a.repo.name} (branch ${a.repo.line}).`,
     "Reviews of separate checks raised the findings below, each without seeing the others. You decide which of them become work: a fix Lamplighter will write, validate and deliver for a person to review. You see the whole repository, its policy and what was decided before. You change nothing and record no findings.",
+    '',
+    scopeBlock('arbiter'),
     '',
     policyBlock(a.groupPolicy, a.repo.policy),
     repoContext(a.worktree),
