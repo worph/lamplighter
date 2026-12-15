@@ -66,8 +66,7 @@ export default function Repos() {
       </Card>
       <p className="text-xs text-stone-500 flex flex-wrap gap-4">
         <span><LampDot state="lit" /> lit: nothing admitted is left</span>
-        <span><LampDot state="dim" /> dim: work left (admitted, or not judged yet)</span>
-        <span><span className="text-[11px] text-stone-400 tabular-nums">·3</span> not now: put aside by admission</span>
+        <span><LampDot state="dim" count={3} /> dim: work left, counted in the lamp (admitted, or not judged yet)</span>
         <span><LampDot state="out" /> out: last round blocked/failed</span>
         <span><LampDot state="unlit" /> never run</span>
         <span><LampDot state="off" /> disabled</span>

@@ -59,17 +59,19 @@ const LAMP: Record<LampState, { cls: string; label: string }> = {
   off: { cls: 'border border-dashed border-stone-300 dark:border-stone-700', label: 'off — check disabled' },
 }
 
-/** `later`: what admission put aside (not now, declined), shown so green is never reached quietly. */
+/** The lamp carries one number, inside it: the work left (`count`), and only when the lamp is dim or out. A lit lamp
+ *  shows none; what admission put aside (`later`) stays in the tooltip, so the grid reads as what needs attention. */
 /** `busy`: Lamplighter is working on this check right now (a ring pulses around the lamp). */
 export function LampDot({ state, count, later, title, busy }: { state: LampState; count?: number; later?: number; title?: string; busy?: string }) {
+  const n = (state === 'dim' || state === 'out') && count ? count : 0
   return (
-    <span title={`${title ? `${title}: ` : ''}${LAMP[state].label}${count ? ` (${count})` : ''}${later ? ` · ${later} not now` : ''}${busy ? ` · working now: ${busy}` : ''}`} className="inline-flex items-center gap-1">
-      <span className="relative inline-flex h-3 w-3">
-        {busy && <span className="absolute -inset-1 rounded-full border-2 border-amber-400 animate-ping" />}
+    <span title={`${title ? `${title}: ` : ''}${LAMP[state].label}${count ? ` (${count})` : ''}${later ? ` · ${later} not now` : ''}${busy ? ` · working now: ${busy}` : ''}`} className="relative inline-flex items-center justify-center align-middle">
+      {busy && <span className="absolute -inset-1 rounded-full border-2 border-amber-400 animate-ping" />}
+      {n ? (
+        <span className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums text-white ${LAMP[state].cls}`}>{n}</span>
+      ) : (
         <span className={`inline-block h-3 w-3 rounded-full ${LAMP[state].cls}`} />
-      </span>
-      {count ? <span className="text-[11px] text-stone-500 tabular-nums">{count}</span> : null}
-      {later ? <span className="text-[11px] text-stone-400 dark:text-stone-600 tabular-nums">·{later}</span> : null}
+      )}
     </span>
   )
 }

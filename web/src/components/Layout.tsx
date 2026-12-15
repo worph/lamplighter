@@ -47,7 +47,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           {overview.error ? <div className="text-red-600">API unreachable</div> : null}
           {o && (
             <>
-              <div>{o.repos} repos · {o.open_findings} open findings{o.not_now ? ` · ${o.not_now} not now` : ''}</div>
+              <div>{o.repos} repos · {o.open_findings} open findings</div>
               <div>tokens this hour {tokens(o.schedule.budget.tokens_this_hour)}/{tokens(o.schedule.budget.tokens_per_hour)} · {o.schedule.budget.sessions_this_hour} sessions</div>
               <div className="truncate" title={o.inference.url}>{o.inference.driver}</div>
             </>
