@@ -44,7 +44,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **repo** | one monitored repository on one forge, with a tracked **line** (the branch Lamplighter keeps well: usually the default branch). Identity: `<forge>~<owner>/<name>`, e.g. `github~worph/Touchstone`. `~` for the same reason as Touchstone: it survives `encodeURIComponent`. |
 | **group** | a set of repos that share policy and defaults: typically an org (`yundera`, `nsl`, `worph`). A repo belongs to exactly one group. Settings inherit **default → group → repo**. |
 | **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `security`. There is no check for a change someone asked for: a request that is not a defect is out of scope (invariant 14, §6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
-| **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is shown beside it ("lit · 3 not now"). The Repos page is a grid of lamps. |
+| **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is in the lamp's tooltip; a dim or out lamp shows the work left inside it. The Repos page is a grid of lamps. |
 | **round** | one run of one check against one repo **at one commit**, with a **scope**: `diff` (the commits since the last round) or `full`. A round writes a report and produces findings. It never changes code. |
 | **finding** | one issue raised by a **source** (a round, a forge issue, user feedback), with a **fingerprint** (§6) that survives line moves and re-wording. Lifecycle in §6.2. |
 | **source** | where a finding came from: `round`, `issue` (a forge issue, with its URL) or `feedback` (a person or the MCP asking in Lamplighter). Only `round` exists in 0.8.0 (§6.5). |
@@ -447,9 +447,9 @@ met or its date passes, even if no round raises it (§6.6).
 `open` (the lamp is dim, honestly: nothing has been decided), an alert is raised, and nothing is
 admitted by default. A rule tier still works without inference.
 
-**The lamp** counts admitted and still-`open` findings. Deferred and declined ones are shown as
-a count beside it, and the repo page lists them with their rationale, so *green* cannot be
-reached by deferring quietly. The Repos grid shows the same count per lamp.
+**The lamp** counts admitted and still-`open` findings. Deferred and declined ones are counted
+in the lamp's tooltip, and the repo page lists them with their rationale, so *green* cannot be
+reached by deferring quietly. The Repos grid shows the work left inside each dim or out lamp.
 
 **Attention** (§8.3) is still enforced by the scheduler: admission says *what* is wanted, the
 caps say *how much at once*. Admitted findings wait their turn; the arbiter is told the caps so it

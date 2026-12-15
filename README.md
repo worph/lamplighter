@@ -105,7 +105,7 @@ so a repository that meets them has nothing left to do
    decisions (a person's first) and admits, defers (*not now*) or declines each finding with a
    rationale. Not-now findings stay visible and are judged again when the code, the policy or a
    person's decision changes; **Take it** makes one work at once. A lamp is green when nothing
-   admitted is left, with the not-now count beside it.
+   admitted is left; a dim one shows the work left inside it, and the not-now count is in its tooltip.
 4. **Proposals.** When a check's delivery is anything but `report`, a fixing session writes a
    change for its admitted findings in a throwaway worktree and Lamplighter commits it. **The session that wrote a fix
    never judges it**: a fresh, independent session reviews the diff and must find the issues gone
