@@ -102,6 +102,15 @@ describe('supply chain: licenses', () => {
     expect(licenseVerdict('SEE LICENSE IN LICENSE.md', 'MIT')).toBe('unknown')
   })
 
+  it('keeps SPDX parentheses: an AND over a grouped OR still requires its other part', () => {
+    expect(licenseVerdict('GPL-3.0-only AND (MIT OR Apache-2.0)', 'MIT')).toBe('conflict')
+    expect(licenseVerdict('(MIT OR Apache-2.0) AND GPL-3.0-only', 'MIT')).toBe('conflict')
+    expect(licenseVerdict('(MIT OR Apache-2.0) AND BSD-3-Clause', 'MIT')).toBe('ok')
+    expect(licenseVerdict('(GPL-2.0 AND MIT) OR Apache-2.0', 'MIT')).toBe('ok')
+    expect(licenseVerdict('MIT AND GPL-2.0 OR Apache-2.0', 'MIT')).toBe('ok')
+    expect(licenseVerdict('(GPL-2.0 WITH Classpath-exception-2.0 OR MIT) AND SSPL-1.0', 'MIT')).toBe('conflict')
+  })
+
   it('checks what ships, not dev dependencies, and asks the registry when the lockfile has no license', async () => {
     const dir = repo({
       'package.json': { license: 'MIT', dependencies: { a: '^1.0.0' } },

@@ -179,15 +179,47 @@ export type LicenseVerdict = 'ok' | 'conflict' | 'unknown'
  * A dependency's SPDX expression, judged against the project's license. `OR` means the project may
  * pick the alternative it can use; `AND` means every part applies. Weak copyleft (LGPL, MPL, EPL)
  * is not reported: it binds changes to the library itself, not the code that uses it.
+ * Parentheses group as SPDX says; otherwise AND binds tighter than OR.
  */
 export function licenseVerdict(dep: string | undefined, project: string | undefined): LicenseVerdict {
   const expr = dep?.trim()
   if (!expr || /^SEE LICEN[SC]E/i.test(expr)) return 'unknown'
   const projectCopyleft = !!project && /^(A?GPL)/i.test(project.trim())
   const bad = (id: string) => RESTRICTED.test(id) || (!projectCopyleft && COPYLEFT.test(id))
-  const alternatives = expr.replace(/[()]/g, ' ').split(/\s+OR\s+/i)
-  const usable = alternatives.some((alt) => alt.split(/\s+AND\s+/i).every((id) => !bad(id.trim().replace(/\s+WITH\s+.*$/i, ''))))
-  return usable ? 'ok' : 'conflict'
+  const tokens = expr.match(/\(|\)|[^\s()]+/g) ?? []
+  let i = 0
+  const isOp = (t: string | undefined, op: string) => t !== undefined && t.toUpperCase() === op
+  // Recursive descent: or := and (OR and)*; and := atom (AND atom)*; atom := '(' or ')' | id [WITH exception].
+  const orExpr = (): boolean => {
+    const parts = [andExpr()]
+    while (isOp(tokens[i], 'OR')) {
+      i++
+      parts.push(andExpr())
+    }
+    return parts.some(Boolean)
+  }
+  const andExpr = (): boolean => {
+    const parts = [atom()]
+    while (isOp(tokens[i], 'AND')) {
+      i++
+      parts.push(atom())
+    }
+    return parts.every(Boolean)
+  }
+  const atom = (): boolean => {
+    if (tokens[i] === '(') {
+      i++
+      const usable = orExpr()
+      if (tokens[i] === ')') i++
+      return usable
+    }
+    const id = tokens[i] ?? ''
+    if (i < tokens.length) i++
+    // The words after an identifier (a WITH exception) do not change which license it is.
+    while (i < tokens.length && tokens[i] !== '(' && tokens[i] !== ')' && !isOp(tokens[i], 'AND') && !isOp(tokens[i], 'OR')) i++
+    return !bad(id)
+  }
+  return orExpr() ? 'ok' : 'conflict'
 }
 
 function licenseOf(doc: { license?: unknown; licenses?: unknown }): string | undefined {
