@@ -152,7 +152,7 @@ discloses the hole before the fix ships, so for any repo the forge reports as pu
 | Page | What it is for |
 |---|---|
 | **Chat** (front page) | the administrator chat: ask about any repo, request a round, edit policy; decisive actions (merge, push, delete a branch) need a typed confirmation, the same as Newsdesk's |
-| **Repos** | the fleet: every repo with a light per check (lit, dim, out, never run) and its not-now count, filters by group/forge/visibility. Every lamp that is not lit says **why not green** and offers the action that moves it. A repo page opens with **Needs you** (its items waiting on a person, against the attention cap), then findings, rounds, proposals and its policy; each check has its own page with the same, filtered to it |
+| **Repos** | the fleet: every repo with a light per check (lit, dim, out, never run), the work left inside each dim or out lamp and the not-now count in its tooltip, filters by group/forge/visibility. Every lamp that is not lit says **why not green** and offers the action that moves it. A repo page opens with **Needs you** (its items waiting on a person, against the attention cap), then findings, rounds, proposals and its policy; each check has its own page with the same, filtered to it |
 | **Activity** | the inbox of things awaiting a person, and below it the log of everything that happened |
 | **Settings** | forges and credentials, groups and policy inheritance, check defaults and delivery switches, schedule, queue and budget, the inference endpoint (driver, URL, token, Test), the admin MCP token |
 
