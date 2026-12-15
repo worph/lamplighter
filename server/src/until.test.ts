@@ -193,6 +193,7 @@ describe('needs your call (§6.6)', () => {
     expect(questions(app).flatMap((q) => q.findings.map((f) => f.id))).toEqual([t])
   })
 
+  // 'First' is heldFindings' row order: it has no ORDER BY, so SQLite returns these rows in insertion order.
   it("a group's recommendation is the first one among the group's options, after legacy members without one", async () => {
     const { app, finding, put } = setup()
     const { questions } = await import('./admission/questions.js')
@@ -204,9 +205,12 @@ describe('needs your call (§6.6)', () => {
     // Its own options differ: its recommendation is not one of the group's.
     put(offOptions, { person: { question: 'run CI on pull requests', options: ['Maybe later', 'Never'], recommended: 'Maybe later', why: 'not one the group can take' }, date: '2099-01-01' })
     put(recommends, { person: ask, date: '2099-01-01' })
+    // Asked later, with the group's options but another recommendation: the earlier one stands.
+    const laterPick = finding({ check_kind: 'build', category: 'missing-ci', repo_key: 'f~s' })
+    put(laterPick, { person: { ...ask, recommended: ask.options[1], why: 'a later recommendation' }, date: '2099-01-01' })
     const qs = questions(app)
     expect(qs).toHaveLength(1)
-    expect(qs[0]!.findings.map((f) => f.id)).toEqual([legacy, offOptions, recommends])
+    expect(qs[0]!.findings.map((f) => f.id).sort()).toEqual([legacy, offOptions, recommends, laterPick].sort())
     expect(qs[0]!.options).toEqual(ask.options)
     expect(qs[0]!.recommended).toBe(ask.recommended)
     expect(qs[0]!.why).toBe(ask.why)
