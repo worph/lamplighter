@@ -193,6 +193,25 @@ describe('needs your call (§6.6)', () => {
     expect(questions(app).flatMap((q) => q.findings.map((f) => f.id))).toEqual([t])
   })
 
+  it("a group's recommendation is the first one among the group's options, after legacy members without one", async () => {
+    const { app, finding, put } = setup()
+    const { questions } = await import('./admission/questions.js')
+    const legacy = finding({ check_kind: 'build', category: 'missing-ci' })
+    const offOptions = finding({ check_kind: 'build', category: 'missing-ci', repo_key: 'f~s' })
+    const recommends = finding({ check_kind: 'build', category: 'missing-ci', repo_key: 'f~t' })
+    // Asked before 0.21.1: a question and options, no recommendation.
+    put(legacy, { person: { question: ask.question, options: ask.options }, date: '2099-01-01' })
+    // Its own options differ: its recommendation is not one of the group's.
+    put(offOptions, { person: { question: 'run CI on pull requests', options: ['Maybe later', 'Never'], recommended: 'Maybe later', why: 'not one the group can take' }, date: '2099-01-01' })
+    put(recommends, { person: ask, date: '2099-01-01' })
+    const qs = questions(app)
+    expect(qs).toHaveLength(1)
+    expect(qs[0]!.findings.map((f) => f.id)).toEqual([legacy, offOptions, recommends])
+    expect(qs[0]!.options).toEqual(ask.options)
+    expect(qs[0]!.recommended).toBe(ask.recommended)
+    expect(qs[0]!.why).toBe(ask.why)
+  })
+
   it('no dismisses, with the reason; a deferral without a question is not asked', async () => {
     const { app, finding, put, state, db } = setup()
     const { questions, answer } = await import('./admission/questions.js')

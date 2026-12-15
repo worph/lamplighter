@@ -191,7 +191,7 @@ describe('the arbiter session', () => {
     const s = app.sessions.open({
       id: 'r', kind: 'arbiter', repo: repo(), worktree: origin, ws: new LocalWorkspace(origin), head: 'HEAD', allowWrite: false, timeoutS: 60, runTimeoutS: 10,
       arbiter: {
-        candidates: new Map([['f1', { sensitive: true, check: 'docs' }], ['f2', { sensitive: false, check: 'docs' }]]), precedents: new Set(['d1']), decisions: [],
+        candidates: new Map([['f1', { sensitive: true, check: 'docs' }], ['f2', { sensitive: false, check: 'docs' }], ['f3', { sensitive: false, check: 'quality' }]]), precedents: new Set(['d1']), decisions: [],
         finding: (id) => ({ f1: { check: 'docs', state: 'open', duplicate_of: null }, f2: { check: 'docs', state: 'open', duplicate_of: null }, f3: { check: 'quality', state: 'admitted', duplicate_of: null }, f4: { check: 'docs', state: 'declined', duplicate_of: 'f5' } } as Record<string, { check: string; state: string; duplicate_of: string | null }>)[id],
         checks: new Map([['bugs', ['wrong-logic', 'edge-case']]]),
       },
@@ -220,9 +220,12 @@ describe('the arbiter session', () => {
     await expect(execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f3' })).rejects.toThrow(/same check/)
     await expect(execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f4' })).rejects.toThrow(/itself a duplicate/)
     await execTool(s, 'decide', { finding_id: 'f2', decision: 'decline', rationale: 'same as the other', duplicate_of: 'f1' })
+    // A recommendation that differs from its option only in spacing is accepted, and stored as the option itself.
+    await execTool(s, 'decide', { finding_id: 'f3', decision: 'defer', rationale: 'needs a person', until: { person: { ...person, recommended: '  Exit on failure ' } } })
     expect(s.arbiter!.decisions.map((d) => [d.finding_id, d.until, d.duplicate_of, d.lead?.check])).toEqual([
       ['f1', { lands: ['f2'] }, undefined, 'bugs'],
       ['f2', undefined, 'f1', undefined],
+      ['f3', { person: { ...person, recommended: 'Exit on failure' } }, undefined, undefined],
     ])
   })
 })
