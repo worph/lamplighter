@@ -280,3 +280,38 @@ describe('arbitration', () => {
     expect(queued('author').map((j) => j.check_kind)).toEqual(writeAccess(app, repo()).ok ? ['docs'] : [])
   })
 })
+
+describe('a lead on a record: hinted check', () => {
+  let server: Server | undefined
+  afterAll(() => server?.close())
+
+  it('is refused: a probe runs no detectors, so it could confirm nothing (§5.5, §6.6)', async () => {
+    let turn = 0
+    server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        const calls = [
+          {
+            name: 'decide',
+            arguments: JSON.stringify({
+              finding_id: 'fb', decision: 'defer', rationale: 'Worth a closer look later.', until: { capacity: true },
+              lead: { check: 'refactor', category: 'complexity', anchor: 'README.md', claim: 'The setup function is far too branchy to follow.' },
+            }),
+          },
+          { name: 'finish', arguments: JSON.stringify({ summary: 'Tried a lead.' }) },
+        ]
+        const c = calls[Math.min(turn++, calls.length - 1)]!
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: `t${turn}`, type: 'function', function: c }] } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }))
+      })
+    })
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r))
+    const port = (server.address() as { port: number }).port
+    const { app, finding, state, queued } = setup({ inference: { driver: 'openai', url: `http://127.0.0.1:${port}/v1`, model: 'm', timeout_s: 60 } })
+    finding({ id: 'fb', check_kind: 'docs', title: 'README section order' })
+    await runArbitration(app, { id: 'q1', job: 'arbitrate', repo_key: 'f~r', check_kind: '*', scope: 'full', trigger: 'round' } as QueueRow)
+    expect(queued('round').filter((q) => q.probe)).toEqual([])
+    expect(state('fb')).toBe('open')
+  })
+})

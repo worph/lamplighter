@@ -44,7 +44,8 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
           const f = getFinding(app.db, fid)
           return f && f.repo_key === repo.key ? { check: f.check_kind, state: f.state, duplicate_of: f.duplicate_of } : undefined
         },
-        checks: new Map(app.checks.list().filter((def) => def.agent === 'review' && settingsFor(app, repo, def).enabled).map((def) => [def.kind, def.categories])),
+        // Not a `record: hinted` check: a probe runs no detectors, so it could record nothing (§5.5, §6.6).
+        checks: new Map(app.checks.list().filter((def) => def.agent === 'review' && def.record !== 'hinted' && settingsFor(app, repo, def).enabled).map((def) => [def.kind, def.categories])),
       },
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     })
