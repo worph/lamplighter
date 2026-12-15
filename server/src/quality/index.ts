@@ -264,7 +264,10 @@ function tallyFindings(app: App, w: Window, row: Row): void {
   }
 }
 
-/** What a person decided in the window, and what admission set aside. */
+/**
+ * What a person decided in the window, and what admission set aside. Dismissals count only findings
+ * raised in the window: the page shows them as a share of those.
+ */
 function tallyDecisions(app: App, w: Window, row: Row): void {
   // A take counts against admission only when admission had put the finding aside just before
   // (not a take of a finding not judged yet, nor of one a person dismissed).
@@ -273,9 +276,9 @@ function tallyDecisions(app: App, w: Window, row: Row): void {
     .prepare(
       `SELECT f.check_kind, d.decision, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
         WHERE d.by IN ('user','mcp') AND (d.decision = 'dismiss' OR (d.decision = 'take' AND ${before} IN ('defer','decline')))
-          AND d.at >= ?${byRepo(w, 'f.repo_key')} GROUP BY f.check_kind, d.decision`,
+          AND d.at >= ? AND (d.decision <> 'dismiss' OR f.created_at >= ?)${byRepo(w, 'f.repo_key')} GROUP BY f.check_kind, d.decision`,
     )
-    .all(...sinceArgs(w)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
+    .all(w.since, ...sinceArgs(w)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
   for (const d of ds) row(d.check_kind).person[d.decision === 'dismiss' ? 'dismissed' : 'taken'] += d.n
   const aside = app.db
     .prepare(

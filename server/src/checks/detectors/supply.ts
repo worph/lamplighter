@@ -213,18 +213,19 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
   if (!lock?.packages) return { findings: [], notes: ['no package-lock.json (v2 or later): licenses not checked'] }
   const project = pkg.license
   const ownPrivate = pkg.private || !project || /^UNLICENSED$/i.test(project)
-  const shipped = new Map<string, { version: string; license?: string }>()
+  const shipped = new Map<string, { name: string; version: string; license?: string }>()
   for (const [path, p] of Object.entries(lock.packages)) {
     const at = path.lastIndexOf('node_modules/')
     if (at === -1 || p.link || p.dev || !p.version) continue
     const name = path.slice(at + 'node_modules/'.length)
-    if (!shipped.has(name)) shipped.set(name, { version: p.version, license: licenseOf(p) })
+    // Every version ships, not only the first the lockfile lists: a nested copy can have another license.
+    const key = `${name}@${p.version}`
+    if (!shipped.has(key)) shipped.set(key, { name, version: p.version, license: licenseOf(p) })
   }
-  const findings: RecordedFinding[] = []
   const notes: string[] = [`${shipped.size} shipped packages checked against the project's license (${project ?? 'none declared'})`]
-  const unchecked: string[] = []
-  await Promise.all(
-    [...shipped.entries()].map(async ([name, p]) => {
+  const unchecked = new Set<string>()
+  const judged = await Promise.all(
+    [...shipped.values()].map(async ({ name, ...p }): Promise<RecordedFinding | undefined> => {
       let license = p.license
       if (!license) {
         try {
@@ -232,10 +233,10 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
           if (r.ok) license = licenseOf((await r.json()) as { license?: unknown; licenses?: unknown })
           else {
             await r.body?.cancel()
-            if (r.status !== 404) return void (notes.push(`${name}: registry → ${r.status}, license not checked`), unchecked.push(`npm:${name}`))
+            if (r.status !== 404) return void (notes.push(`${name}: registry → ${r.status}, license not checked`), unchecked.add(`npm:${name}`))
           }
         } catch {
-          return void (notes.push(`${name}: registry unreachable, license not checked`), unchecked.push(`npm:${name}`))
+          return void (notes.push(`${name}: registry unreachable, license not checked`), unchecked.add(`npm:${name}`))
         }
       }
       // A private package of the project's own organisation carries no license, by design.
@@ -245,7 +246,7 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
       }
       const verdict = licenseVerdict(license, project)
       if (verdict === 'ok') return
-      findings.push(
+      return (
         verdict === 'conflict'
           ? {
               category: 'license-conflict',
@@ -260,12 +261,19 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
               title: `${name}@${p.version} declares no usable license`,
               body: `Neither the lockfile nor the registry gives \`${name}@${p.version}\` an SPDX license${license ? ` (it says \`${license}\`)` : ''}. Without one, nobody has been granted the right to use it.`,
               severity: 'minor',
-            },
+            }
       )
     }),
   )
-  findings.sort((a, b) => a.anchor.localeCompare(b.anchor))
-  return { findings, notes, unchecked }
+  // One finding per package, the worst of its versions, so its anchor stays `npm:<name>`.
+  const worst = new Map<string, RecordedFinding>()
+  for (const f of judged) {
+    if (!f) continue
+    const seen = worst.get(f.anchor)
+    if (!seen || (f.category === 'license-conflict' && seen.category !== 'license-conflict')) worst.set(f.anchor, f)
+  }
+  const findings = [...worst.values()].sort((a, b) => a.anchor.localeCompare(b.anchor))
+  return { findings, notes, unchecked: [...unchecked] }
 }
 
 /** The body of a response, or undefined when it is larger than `max` bytes. */

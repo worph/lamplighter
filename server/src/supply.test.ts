@@ -124,6 +124,23 @@ describe('supply chain: licenses', () => {
     ])
   })
 
+  it('judges every version of a package, not only the first the lockfile lists', async () => {
+    const dir = repo({
+      'package.json': { license: 'MIT', dependencies: { foo: '^1.0.0', bar: '^1.0.0' } },
+      'package-lock.json': {
+        packages: {
+          '': { license: 'MIT' },
+          'node_modules/foo': { version: '1.0.0', license: 'MIT' },
+          'node_modules/bar': { version: '1.0.0', license: 'MIT' },
+          'node_modules/bar/node_modules/foo': { version: '2.0.0', license: 'GPL-3.0-only' },
+        },
+      },
+    })
+    const r = await npmLicenses(dir, registry({}))
+    expect(r.findings.map((f) => [f.category, f.anchor, f.severity])).toEqual([['license-conflict', 'npm:foo', 'major']])
+    expect(r.findings[0]!.title).toContain('foo@2.0.0 is GPL-3.0-only')
+  })
+
   it('accepts UNLICENSED packages in a private project, as its own organisation’s', async () => {
     const lock = { packages: { 'node_modules/@org/lib': { version: '1.0.0', license: 'UNLICENSED' } } }
     const priv = await npmLicenses(repo({ 'package.json': { private: true, license: 'UNLICENSED' }, 'package-lock.json': lock }), registry({}))

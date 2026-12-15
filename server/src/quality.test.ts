@@ -135,6 +135,17 @@ describe('the quality report', () => {
     expect(r.checks.map((c) => c.check)).toEqual(['bugs'])
   })
 
+  it('counts dismissals over the findings raised in the window, as the page shows them as a share of those', async () => {
+    const s = await setup()
+    s.finding('bugs', 'open')
+    // A backlog raised last month, dismissed by a person in the window.
+    for (let i = 0; i < 3; i++) s.decide(s.finding('bugs', 'dismissed', 40 * DAY), 'dismiss', 'user')
+    const r = await qualityReport(s.app, { days: 30 })
+    const bugs = r.checks.find((c) => c.check === 'bugs')!
+    expect(bugs.findings.raised).toBe(1)
+    expect(bugs.person.dismissed).toBe(0)
+  })
+
   it('narrows to one repo, and a sensitive fix keeps its neutral title', async () => {
     const s = await setup()
     s.proposal('p1', 'security', 'landed', { patch: patch('a.ts'), updatedAgo: 2 * HOUR, sensitive: 1, summary: 'Close the symlink escape' })
