@@ -3,7 +3,9 @@
 # Debian slim, not Alpine: better-sqlite3 ships glibc prebuilds for amd64 and arm64, so the image
 # needs no node-gyp toolchain. `git` is not optional — Lamplighter keeps a bare clone of every
 # repo it monitors and does every fetch, commit and push itself (the model never touches a remote).
-FROM node:22-bookworm-slim AS build
+# Base image pinned to an exact tag plus its multi-arch index digest so every build of a commit starts
+# from the same Node and Debian; bump both stages together, on purpose.
+FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
@@ -17,7 +19,7 @@ RUN npm run build --workspace web && npm run build --workspace server
 # the directory is created so the copy works when nothing is nested.
 RUN npm prune --omit=dev && mkdir -p server/node_modules
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
 ENV NODE_ENV=production \
     LAMPLIGHTER_DATA_DIR=/DATA \
     LAMPLIGHTER_PORT=8080 \
