@@ -249,6 +249,26 @@ describe('reconcile', () => {
     const r6 = await reconcile(db, { ...base, roundId: 'r6', scope: 'full', commit: c2, recorded: [] })
     expect(r6.gone).toBe(1)
   })
+  it('retires a finding a probe raised once a full round no longer sees it', async () => {
+    const repo = tmp()
+    sh(repo, 'init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'v1\n')
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', 'one')
+    const c1 = sh(repo, 'rev-parse', 'HEAD')
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo, commit: c1 }
+    const rec = { category: 'stale-readme', anchor: 'README.md', title: 'old command', body: '', severity: 'minor' as const }
+    // A probe is diff-sized and raises its finding as a lead (§6.6).
+    const p = await reconcile(db, { ...base, roundId: 'p1', scope: 'diff', recorded: [rec], source: { kind: 'lead', ref: 'f_parent' } })
+    const id = p.ids[0]!
+    expect(getFinding(db, id)!.source).toBe('lead')
+    const r = await reconcile(db, { ...base, roundId: 'r1', scope: 'full', recorded: [] })
+    expect(r.gone).toBe(1)
+    expect(getFinding(db, id)!.state).toBe('gone')
+  })
 })
 
 describe('admin MCP', () => {

@@ -275,7 +275,7 @@ export async function reconcile(
     const seen = new Set(r.ids)
     const unchecked = new Set(args.unchecked ?? [])
     const left = db
-      .prepare("SELECT id, anchor FROM findings WHERE repo_key = ? AND check_kind = ? AND source = 'round' AND state IN ('open','admitted','deferred','declined')")
+      .prepare("SELECT id, anchor FROM findings WHERE repo_key = ? AND check_kind = ? AND source IN ('round','lead') AND state IN ('open','admitted','deferred','declined')")
       .all(args.repo, args.check) as { id: string; anchor: string }[]
     for (const { id, anchor } of left) {
       // Not raised because it could not be looked at (invariant 6) is not gone.
