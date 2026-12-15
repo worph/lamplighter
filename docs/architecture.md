@@ -535,7 +535,7 @@ but nothing came back to them afterwards:
 |---|---|---|---|
 | `{ lands: [ids] }` | it waits for other findings' fix (the two would conflict, or one changes what the other must do) | every cited finding is `fixed`, `gone` or `dismissed`, or its proposal is rejected | delivery, where a proposal ends and a finding changes state |
 | `{ capacity: true }` | it is wanted, but not on top of the current backlog | the repo has nothing admitted or proposed and is under its attention cap (§8.3), checked at most once a day per repo | the scheduler tick that already runs `fixGate` |
-| `{ person: { question, options[] } }` | a choice between behaviours that only a person makes (invariant 14) | a person answers (2) | the UI, the chat |
+| `{ person: { question, options[], recommended, why } }` | a choice between behaviours that only a person makes (invariant 14) | a person answers (2) | the UI, the chat |
 | `{ date }` | anything else, and every deferral as a backstop | the date passes | a daily sweep |
 
 - **The date.** Every arbiter deferral gets a `date`, by default the check's `cadence_days`
@@ -559,7 +559,9 @@ but nothing came back to them afterwards:
 - **Needs your call** (`person`): the arbiter writes the question and two to four options, such
   as *"exit when the UDP bind fails (it becomes a crash loop under `restart: unless-stopped`), or
   report the responder in /api/status"*. These are the trade-offs between behaviours that
-  invariant 14 sends to a person.
+  invariant 14 sends to a person. It also names the option it **recommends**, word for word one
+  of them, with a sentence on why: the UI shows it first and highlighted, so accepting the default
+  is one click.
   - **Where they show.** On the repo page, as its own *Your call* card after *Needs you*,
     apart from items that wait on a person. On Activity (*Action needed*), as the fleet's *Your
     call* list, answerable there. They are **not** inbox items, and they spend no attention

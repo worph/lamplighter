@@ -168,7 +168,7 @@ describe('not now, until (§6.6)', () => {
 })
 
 describe('needs your call (§6.6)', () => {
-  const ask = { question: 'Run CI on pull requests?', options: ['Yes, on every pull request', 'No, on pushes only'] }
+  const ask = { question: 'Run CI on pull requests?', options: ['Yes, on every pull request', 'No, on pushes only'], recommended: 'Yes, on every pull request', why: 'a fix should be tested before it lands' }
 
   it('groups the same question across repos, and an answer for the group takes them with its guidance', async () => {
     const { app, finding, put, state, db } = setup()
@@ -181,6 +181,7 @@ describe('needs your call (§6.6)', () => {
     put(t, { person: ask, date: '2099-01-01' })
     const qs = questions(app)
     expect(qs).toHaveLength(1)
+    expect(qs[0]).toMatchObject({ recommended: 'Yes, on every pull request', why: 'a fix should be tested before it lands' })
     expect(qs[0]!.findings.map((f) => f.id).sort()).toEqual([r, s, t].sort())
     expect(questions(app, { repo: 'f~s' })).toHaveLength(1)
     expect(() => answer(app, r, { option: 'Maybe' }, 'group', 'me')).toThrow(/not one of the options/)

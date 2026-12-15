@@ -50,6 +50,12 @@ function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Un
     const ended = u!.lands.filter((id) => ['fixed', 'gone', 'dismissed'].includes(brief.finding?.(id)?.state ?? ''))
     if (ended.length) throw new ToolInputError(`until.lands must wait for a fix still to come: ${ended.join(', ')} already ended, so judge this one on its own`)
   }
+  if (u!.person) {
+    const { options = [], recommended = '' } = u!.person
+    const pick = options.find((o) => o.trim() === recommended.trim())
+    if (!pick) throw new ToolInputError(`until.person.recommended must be one of its options, word for word: ${options.map((o) => JSON.stringify(o)).join(' | ')}`)
+    u!.person.recommended = pick
+  }
   if (u!.date) {
     const t = Date.parse(`${u!.date}T00:00:00Z`)
     if (!(t > Date.now()) || t - Date.now() > 90 * 86_400_000) throw new ToolInputError('until.date must be a future date at most 90 days ahead')
@@ -165,7 +171,7 @@ export const WORKSPACE_TOOLS = [
   def({
     name: 'decide',
     description:
-      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, and judged again when its `until` is met) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on. A defer must give `until`: exactly one of lands (finding ids whose fix it waits for), capacity (wanted, once the backlog clears), person (a choice between behaviours only a person makes: question + 2-4 options) or date (YYYY-MM-DD, at most 90 days ahead). A decline that is the same problem as another finding gives duplicate_of. A defer or decline may give a lead: a separate problem you saw inside this finding that no finding covers yet, for that check to look into.',
+      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, and judged again when its `until` is met) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on. A defer must give `until`: exactly one of lands (finding ids whose fix it waits for), capacity (wanted, once the backlog clears), person (a choice between behaviours only a person makes: question + 2-4 options + recommended, the option you would pick, copied word for word, and why, one sentence) or date (YYYY-MM-DD, at most 90 days ahead). A decline that is the same problem as another finding gives duplicate_of. A defer or decline may give a lead: a separate problem you saw inside this finding that no finding covers yet, for that check to look into.',
     schema: z.object({
       finding_id: z.string(),
       decision: z.enum(['admit', 'defer', 'decline']),
@@ -175,7 +181,14 @@ export const WORKSPACE_TOOLS = [
         .object({
           lands: z.array(z.string()).min(1).max(10).optional(),
           capacity: z.literal(true).optional(),
-          person: z.object({ question: z.string().min(10).max(300), options: z.array(z.string().min(2).max(300)).min(2).max(4) }).optional(),
+          person: z
+            .object({
+              question: z.string().min(10).max(300),
+              options: z.array(z.string().min(2).max(300)).min(2).max(4),
+              recommended: z.string().min(2).max(300),
+              why: z.string().min(10).max(300),
+            })
+            .optional(),
           date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         })
         .optional(),

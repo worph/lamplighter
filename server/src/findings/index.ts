@@ -65,8 +65,11 @@ export interface Until {
   lands?: string[]
   /** Judged again once the repo's backlog is clear and it is under its attention cap. */
   capacity?: true
-  /** A choice between behaviours that only a person makes: the question and its options. */
-  person?: { question?: string; options?: string[] }
+  /**
+   * A choice between behaviours that only a person makes: the question, its options, and the option
+   * the arbiter recommends (one of `options`, word for word) with why, so a person can accept a default.
+   */
+  person?: { question?: string; options?: string[]; recommended?: string; why?: string }
   /** Judged again once this passes (ISO date). */
   date?: string
 }

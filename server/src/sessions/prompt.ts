@@ -385,7 +385,7 @@ export function arbiterPrompt(a: ArbiterPromptArgs): string {
     '- defer (not now): plausible, but not now. Say what it waits for in `until`, and it comes back to you when that happens:',
     '  - lands: [ids] — it would conflict with, or depends on, the fix of other findings (admitted or open ones you can name).',
     '  - capacity: true — wanted, but not on top of the current backlog.',
-    '  - person: {question, options} — the fix must choose between behaviours, and only a maintainer makes that choice. Write the question and 2 to 4 concrete options a maintainer can pick from.',
+    '  - person: {question, options} — the fix must choose between behaviours, and only a maintainer makes that choice. Write the question and 2 to 4 concrete options a maintainer can pick from, then `recommended`: the option you would pick (copied word for word), and `why`: one sentence on why. A person can accept it in one click, so recommend what you would defend, not the most cautious option.',
     '  - date: YYYY-MM-DD — anything else (premature, waiting on something outside the repository).',
     '- decline: wrong, a matter of taste the policy does not ask for, or against the policy. A sensitive finding is never declined: defer it.',
     '- The same problem as another finding: decline it with duplicate_of set to that finding. It follows that finding (fixed with it, dismissed with it).',

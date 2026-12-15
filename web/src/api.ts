@@ -121,6 +121,9 @@ export interface Question {
   category: string
   question: string
   options: string[]
+  /** The option the arbiter recommends, and why. */
+  recommended?: string
+  why?: string
   findings: { id: string; repo: string; group: string; title: string; severity: string; anchor: string; rationale: string; at: string }[]
 }
 

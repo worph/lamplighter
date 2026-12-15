@@ -31,6 +31,8 @@ function QuestionRow({ q, repo, group, refresh }: { q: Question; repo?: string; 
   const [mode, setMode] = useState<'pick' | 'text' | 'no'>('pick')
   const [line, setLine] = useState<string>()
   const target = mine[0] ?? q.findings[0]!
+  // The recommended option first, so the default is one click.
+  const ordered = q.recommended ? [q.recommended, ...q.options.filter((o) => o !== q.recommended)] : q.options
   const answer = useMutation({
     mutationFn: (a: QuestionAnswer) => api.answer(target.id, a, scope),
     onSuccess: (r) => {
@@ -70,9 +72,18 @@ function QuestionRow({ q, repo, group, refresh }: { q: Question; repo?: string; 
         {mine.length > 3 && <li>and {mine.length - 3} more</li>}
         {repo && elsewhere.length > 0 && <li>also on {[...new Set(elsewhere.map((f) => f.repo))].join(', ')}</li>}
       </ul>
+      {mode === 'pick' && q.recommended && (
+        <p className="text-xs text-stone-600 dark:text-stone-400">
+          <Badge tone="green">recommended</Badge> {q.recommended}{q.why && <span className="text-stone-500"> — {q.why}</span>}
+        </p>
+      )}
       {mode === 'pick' && (
         <div className="flex flex-wrap gap-1.5">
-          {q.options.map((o) => <Button key={o} className="!py-1 text-xs" onClick={() => answer.mutate({ option: o })} disabled={answer.isPending}>{o}</Button>)}
+          {ordered.map((o) => (
+            <Button key={o} variant={o === q.recommended ? 'primary' : 'default'} className="!py-1 text-xs" onClick={() => answer.mutate({ option: o })} disabled={answer.isPending}>
+              {o === q.recommended ? `✓ ${o}` : o}
+            </Button>
+          ))}
           <Button className="!py-1 text-xs" onClick={() => setMode('text')}>Something else…</Button>
           <Button className="!py-1 text-xs" onClick={() => setMode('no')}>No</Button>
         </div>

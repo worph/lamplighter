@@ -207,6 +207,10 @@ describe('the arbiter session', () => {
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'waits for the other', until: { lands: ['f9'] } })).rejects.toThrow(/other findings/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'later on, surely', until: { date: '2020-01-01' } })).rejects.toThrow(/future date/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { person: { question: 'Which way should it go?', options: ['only one'] } } })).rejects.toThrow()
+    // A question carries a default: the option the arbiter recommends, one of its options.
+    const person = { question: 'Which way should it go?', options: ['Exit on failure', 'Report it in /api/status'], why: 'a crash loop is louder than a status line' }
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { person } })).rejects.toThrow()
+    await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { person: { ...person, recommended: 'Exit' } } })).rejects.toThrow(/one of its options/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'a lead here', until: { capacity: true }, lead: { check: 'quality', category: 'x', anchor: 'a.ts', claim: 'something is off here' } })).rejects.toThrow(/lead.check/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'a lead here', until: { capacity: true }, lead: { check: 'bugs', category: 'x', anchor: 'a.ts', claim: 'something is off here' } })).rejects.toThrow(/lead.category/)
     await expect(execTool(s, 'decide', { finding_id: 'f1', decision: 'defer', rationale: 'needs a person', until: { lands: ['f2'] }, duplicate_of: 'f2' })).rejects.toThrow(/only a decline/)

@@ -30,6 +30,9 @@ export interface Question {
   category: string
   question: string
   options: string[]
+  /** The option the arbiter recommends (one of `options`) and why; absent on questions asked before 0.21.1. */
+  recommended?: string
+  why?: string
   findings: QuestionFinding[]
 }
 
@@ -44,7 +47,13 @@ export function questions(app: App, f: { repo?: string } = {}): Question[] {
     if (h.f.state !== 'deferred' || !q) continue
     const key = `${h.f.check_kind}|${h.f.category}|${norm(q)}`
     let g = groups.get(key)
-    if (!g) groups.set(key, (g = { key, check: h.f.check_kind, category: h.f.category, question: q, options: h.until!.person!.options ?? [], findings: [] }))
+    const p = h.until!.person!
+    if (!g) groups.set(key, (g = { key, check: h.f.check_kind, category: h.f.category, question: q, options: p.options ?? [], findings: [] }))
+    // The first recommendation that is one of the group's options stands for the group.
+    if (!g.recommended && p.recommended && g.options.includes(p.recommended)) {
+      g.recommended = p.recommended
+      if (p.why) g.why = p.why
+    }
     let group = groupOf.get(h.f.repo_key)
     if (group === undefined) groupOf.set(h.f.repo_key, (group = getRepo(app.db, h.f.repo_key).group_id))
     g.findings.push({ id: h.f.id, repo: h.f.repo_key, group, title: h.f.title, severity: h.f.severity, anchor: h.f.anchor, rationale: h.rationale, at: h.at })
