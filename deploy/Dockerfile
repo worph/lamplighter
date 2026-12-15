@@ -24,8 +24,14 @@ ENV NODE_ENV=production \
     LAMPLIGHTER_DATA_DIR=/DATA \
     LAMPLIGHTER_PORT=8080 \
     LAMPLIGHTER_HOST=0.0.0.0
+# Packages pinned to the versions bookworm (incl. bookworm-security) ships, so two builds of a commit get
+# the same git, ssh and curl. When Debian supersedes one, the build fails at apt-get: bump it on purpose.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates openssh-client curl \
+ && apt-get install -y --no-install-recommends \
+      git=1:2.39.5-0+deb12u3 \
+      ca-certificates=20250419~deb12u2 \
+      openssh-client=1:9.2p1-2+deb12u10 \
+      curl=7.88.1-10+deb12u15 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules        ./node_modules
