@@ -137,6 +137,21 @@ type ProposalLite = {
   updated_at: string
 }
 
+/** The report's window: from `since` to `at`, on one repository or (null) all of them. */
+interface Window {
+  since: string
+  at: Date
+  repo: string | null
+}
+
+/** The row of one check, created on first use. */
+type Row = (check: string) => CheckQuality
+
+/** The SQL that narrows a query to the window's repository, on column `col`. */
+const byRepo = (w: Window, col: string) => (w.repo ? ` AND ${col} = ?` : '')
+/** The parameters of a query narrowed by `created_at >= ?` (or similar) and `byRepo`. */
+const sinceArgs = (w: Window): unknown[] => (w.repo ? [w.since, w.repo] : [w.since])
+
 function empty(check: string): CheckQuality {
   return {
     check,
@@ -217,33 +232,40 @@ async function foreignTouches(app: App, repo: RepoRow, files: string[], added: S
   return touched
 }
 
-export async function qualityReport(app: App, opts: { days?: number; repo?: string; at?: Date } = {}): Promise<QualityReport> {
-  const days = Math.max(1, Math.min(365, Math.floor(opts.days ?? 30)))
-  const at = opts.at ?? new Date()
-  const since = new Date(at.getTime() - days * DAY_MS).toISOString()
-  const repo = opts.repo ?? null
-  const byRepo = (col: string) => (repo ? ` AND ${col} = ?` : '')
-  const args = (...a: unknown[]) => (repo ? [...a, repo] : a)
-  const rows = new Map<string, CheckQuality>()
-  const row = (check: string) => {
-    let r = rows.get(check)
-    if (!r) rows.set(check, (r = empty(check)))
-    return r
+/**
+ * The commits that followed up one landed fix within FOLLOW_UP_DAYS (capped at `at`), or why that
+ * is not known: `unknown` (no mirror yet, or the line is gone from it, as expected) or `error`
+ * (a timeout, an oversized log, a broken mirror: unknown too, but counted so the report says so).
+ */
+async function landedTouches(app: App, rp: RepoRow, p: ProposalLite & { patch: string }, files: string[], at: Date, timeoutMs: number): Promise<FollowUp['commits'] | 'unknown' | 'error'> {
+  const added = changedLines(p.patch, '+')
+  // A fix that only removed lines (dead code) has nothing a person could rework: untouched.
+  if (!added.size) return []
+  // No mirror (yet): unknown, not "untouched".
+  if (!existsSync(join(app.mirrors.gitDir(rp), 'HEAD'))) return 'unknown'
+  const to = new Date(Math.min(at.getTime(), new Date(p.updated_at).getTime() + FOLLOW_UP_DAYS * DAY_MS)).toISOString()
+  try {
+    return await foreignTouches(app, rp, files, added, p.updated_at, to, timeoutMs)
+  } catch (err) {
+    return err instanceof GitError && UNKNOWN_REF.test(err.stderr) ? 'unknown' : 'error'
   }
-  for (const c of app.checks.list()) row(c.kind)
+}
 
-  // ── findings raised in the window, by the state they are in now ──
+/** Findings raised in the window, by the state they are in now. */
+function tallyFindings(app: App, w: Window, row: Row): void {
   const fs = app.db
-    .prepare(`SELECT check_kind, state, COUNT(*) AS n FROM findings WHERE created_at >= ?${byRepo('repo_key')} GROUP BY check_kind, state`)
-    .all(...args(since)) as { check_kind: string; state: string; n: number }[]
+    .prepare(`SELECT check_kind, state, COUNT(*) AS n FROM findings WHERE created_at >= ?${byRepo(w, 'repo_key')} GROUP BY check_kind, state`)
+    .all(...sinceArgs(w)) as { check_kind: string; state: string; n: number }[]
   for (const f of fs) {
     const r = row(f.check_kind).findings
     r.raised += f.n
     if (f.state === 'deferred' || f.state === 'declined') r.not_now += f.n
     else if (f.state in r) r[f.state as keyof typeof r] += f.n
   }
+}
 
-  // ── what a person decided ──
+/** What a person decided in the window, and what admission set aside. */
+function tallyDecisions(app: App, w: Window, row: Row): void {
   // A take counts against admission only when admission had put the finding aside just before
   // (not a take of a finding not judged yet, nor of one a person dismissed).
   const before = `(SELECT p.decision FROM decisions p WHERE p.finding_id = d.finding_id AND (p.at < d.at OR (p.at = d.at AND p.rowid < d.rowid)) ORDER BY p.at DESC, p.rowid DESC LIMIT 1)`
@@ -251,23 +273,24 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     .prepare(
       `SELECT f.check_kind, d.decision, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
         WHERE d.by IN ('user','mcp') AND (d.decision = 'dismiss' OR (d.decision = 'take' AND ${before} IN ('defer','decline')))
-          AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind, d.decision`,
+          AND d.at >= ?${byRepo(w, 'f.repo_key')} GROUP BY f.check_kind, d.decision`,
     )
-    .all(...args(since)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
+    .all(...sinceArgs(w)) as { check_kind: string; decision: 'dismiss' | 'take'; n: number }[]
   for (const d of ds) row(d.check_kind).person[d.decision === 'dismiss' ? 'dismissed' : 'taken'] += d.n
   const aside = app.db
     .prepare(
       `SELECT f.check_kind, COUNT(DISTINCT d.finding_id) AS n FROM decisions d JOIN findings f ON f.id = d.finding_id
-        WHERE d.by IN ('rule','arbiter') AND d.decision IN ('defer','decline') AND d.at >= ?${byRepo('f.repo_key')} GROUP BY f.check_kind`,
+        WHERE d.by IN ('rule','arbiter') AND d.decision IN ('defer','decline') AND d.at >= ?${byRepo(w, 'f.repo_key')} GROUP BY f.check_kind`,
     )
-    .all(...args(since)) as { check_kind: string; n: number }[]
+    .all(...sinceArgs(w)) as { check_kind: string; n: number }[]
   for (const a of aside) row(a.check_kind).set_aside += a.n
-  for (const r of rows.values()) r.lean_warning = r.person.taken >= LEAN_WARN_MIN && r.person.taken > r.set_aside * LEAN_WARN_SHARE
+}
 
-  // ── not now right now, by what it waits for (§6.6) ──
+/** Not now right now, by what it waits for (§6.6). */
+function tallyWaiting(app: App, w: Window, row: Row): void {
   const ages = new Map<string, number[]>()
-  const t = at.getTime()
-  for (const h of heldFindings(app, repo ?? undefined)) {
+  const t = w.at.getTime()
+  for (const h of heldFindings(app, w.repo ?? undefined)) {
     const kind = h.f.state === 'declined' ? 'declined' : kindOf(h)
     const key = `${h.f.check_kind}|${kind}`
     const list = ages.get(key) ?? []
@@ -280,14 +303,20 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     list.sort((a, b) => a - b)
     row(check).waiting[kind] = { n: list.length, median_days: Math.round(list[Math.floor(list.length / 2)]!) }
   }
+}
 
-  // ── proposals started in the window ──
-  const ps = app.db
+/** Proposals started in the window, oldest first. */
+function proposalsIn(app: App, w: Window): ProposalLite[] {
+  return app.db
     .prepare(
       `SELECT id, repo_key, check_kind, state, error, repairs, sensitive, summary, patch, updated_at FROM proposals
-        WHERE created_at >= ?${byRepo('repo_key')} ORDER BY created_at`,
+        WHERE created_at >= ?${byRepo(w, 'repo_key')} ORDER BY created_at`,
     )
-    .all(...args(since)) as ProposalLite[]
+    .all(...sinceArgs(w)) as ProposalLite[]
+}
+
+/** What became of the proposals started in the window. */
+function tallyProposals(app: App, ps: ProposalLite[], row: Row): void {
   const blocked = new Set(
     (app.db.prepare("SELECT DISTINCT proposal_id AS id FROM rounds WHERE status = 'blocked' AND proposal_id IS NOT NULL").all() as { id: string }[]).map((x) => x.id),
   )
@@ -306,14 +335,16 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     else if (p.state === 'failed') r.proposals.failed[failureKind(p, blocked.has(p.id))]++
     else if (inFlight.has(p.state)) r.proposals.in_flight++
   }
+}
 
-  // ── tokens spent in the window ──
+/** Tokens spent in the window, per check; returns what the arbiter spent on admission. */
+function tallyTokens(app: App, w: Window, row: Row): number {
   const us = app.db
     .prepare(
       `SELECT r.check_kind, r.kind, SUM(COALESCE(u.tokens_in, 0) + COALESCE(u.tokens_out, 0)) AS n FROM usage u JOIN rounds r ON r.id = u.round_id
-        WHERE u.at >= ?${byRepo('r.repo_key')} GROUP BY r.check_kind, r.kind`,
+        WHERE u.at >= ?${byRepo(w, 'r.repo_key')} GROUP BY r.check_kind, r.kind`,
     )
-    .all(...args(since)) as { check_kind: string; kind: string; n: number | null }[]
+    .all(...sinceArgs(w)) as { check_kind: string; kind: string; n: number | null }[]
   let admission = 0
   for (const u of us) {
     const n = u.n ?? 0
@@ -321,9 +352,12 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     else if (u.kind === 'round') row(u.check_kind).tokens.review += n
     else row(u.check_kind).tokens.fix += n
   }
+  return admission
+}
 
-  // ── follow-ups: did a person change or remove a line a landed fix added soon after? ──
-  const followUps: FollowUp[] = []
+/** Follow-ups: did a person change or remove a line a landed fix added soon after? */
+async function followUps(app: App, w: Window, ps: ProposalLite[], row: Row): Promise<{ list: FollowUp[]; errors: number; unchecked: number }> {
+  const list: FollowUp[] = []
   const repos = new Map<string, RepoRow | null>()
   const repoOf = (key: string) => {
     if (!repos.has(key)) repos.set(key, (app.db.prepare('SELECT * FROM repos WHERE key = ?').get(key) as RepoRow | undefined) ?? null)
@@ -337,7 +371,6 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     if (p.state !== 'landed' || !p.patch || checks >= FOLLOW_UP_CHECKS) continue
     const rp = repoOf(p.repo_key)
     const files = patchFiles(p.patch)
-    const added = changedLines(p.patch, '+')
     if (!rp || !files.length) continue
     const left = deadline - Date.now()
     if (left <= 0) {
@@ -345,43 +378,60 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
       continue
     }
     checks++
-    const to = new Date(Math.min(at.getTime(), new Date(p.updated_at).getTime() + FOLLOW_UP_DAYS * DAY_MS)).toISOString()
-    let commits: FollowUp['commits'] = []
-    // A fix that only removed lines (dead code) has nothing a person could rework: untouched.
-    if (added.size) {
-      // No mirror (yet): unknown, not "untouched".
-      if (!existsSync(join(app.mirrors.gitDir(rp), 'HEAD'))) continue
-      try {
-        commits = await foreignTouches(app, rp, files, added, p.updated_at, to, Math.min(FOLLOW_UP_GIT_TIMEOUT_MS, left))
-      } catch (err) {
-        // The line is gone from the mirror: unknown, as expected. Anything else (a timeout, an
-        // oversized log, a broken mirror) is unknown too, but counted so the report says so.
-        if (!(err instanceof GitError && UNKNOWN_REF.test(err.stderr))) errors++
-        continue
-      }
-    }
+    const commits = await landedTouches(app, rp, { ...p, patch: p.patch }, files, w.at, Math.min(FOLLOW_UP_GIT_TIMEOUT_MS, left))
+    if (commits === 'error') errors++
+    if (typeof commits === 'string') continue
     const r = row(p.check_kind)
     r.followed_up.checked++
     if (!commits.length) continue
     r.followed_up.touched++
-    if (followUps.length < FOLLOW_UP_LIST) {
-      followUps.push({ proposal: p.id, repo: p.repo_key, check: p.check_kind, title: title(p), landed_at: p.updated_at, commits })
+    if (list.length < FOLLOW_UP_LIST) {
+      list.push({ proposal: p.id, repo: p.repo_key, check: p.check_kind, title: title(p), landed_at: p.updated_at, commits })
     }
   }
+  return { list, errors, unchecked }
+}
 
-  for (const r of rows.values()) r.tokens.per_landed = r.proposals.landed ? Math.round(r.tokens.fix / r.proposals.landed) : null
+/** Whether a check did anything in the window worth a line in the report. */
+const active = (r: CheckQuality) =>
+  r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken || Object.keys(r.waiting).length
+
+export async function qualityReport(app: App, opts: { days?: number; repo?: string; at?: Date } = {}): Promise<QualityReport> {
+  const days = Math.max(1, Math.min(365, Math.floor(opts.days ?? 30)))
+  const at = opts.at ?? new Date()
+  const w: Window = { since: new Date(at.getTime() - days * DAY_MS).toISOString(), at, repo: opts.repo ?? null }
+  const rows = new Map<string, CheckQuality>()
+  const row: Row = (check) => {
+    let r = rows.get(check)
+    if (!r) rows.set(check, (r = empty(check)))
+    return r
+  }
+  for (const c of app.checks.list()) row(c.kind)
+
+  tallyFindings(app, w, row)
+  tallyDecisions(app, w, row)
+  tallyWaiting(app, w, row)
+  const ps = proposalsIn(app, w)
+  tallyProposals(app, ps, row)
+  const admission = tallyTokens(app, w, row)
+  const follow = await followUps(app, w, ps, row)
+
+  for (const r of rows.values()) {
+    r.lean_warning = r.person.taken >= LEAN_WARN_MIN && r.person.taken > r.set_aside * LEAN_WARN_SHARE
+    r.tokens.per_landed = r.proposals.landed ? Math.round(r.tokens.fix / r.proposals.landed) : null
+  }
   const checksOut = [...rows.values()]
-    .filter((r) => r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken || Object.keys(r.waiting).length)
+    .filter(active)
     .sort((a, b) => b.proposals.total - a.proposals.total || b.findings.raised - a.findings.raised || a.check.localeCompare(b.check))
   return {
     days,
-    since,
-    repo,
+    since: w.since,
+    repo: w.repo,
     follow_up_days: FOLLOW_UP_DAYS,
     checks: checksOut,
     admission_tokens: admission,
-    follow_ups: followUps.reverse(),
-    follow_up_errors: errors,
-    follow_up_unchecked: unchecked,
+    follow_ups: follow.list.reverse(),
+    follow_up_errors: follow.errors,
+    follow_up_unchecked: follow.unchecked,
   }
 }
