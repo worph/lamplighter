@@ -106,6 +106,8 @@ export type CiConfig = z.infer<typeof ciSchema>
  */
 export const standardsSchema = z.object({
   complexity_max: z.number().int().min(1).max(1000).default(15),
+  // The floor matches jscpd's `--min-tokens 30` in seed/checks/refactor.md: jscpd reports clones from
+  // that size up and detect filters them to this standard, so a lower standard would find nothing more.
   duplication_min_tokens: z.number().int().min(30).max(10000).default(100),
   major_lag: z.number().int().min(0).max(20).default(1),
   runtime_eol_days: z.number().int().min(0).max(3650).default(90),

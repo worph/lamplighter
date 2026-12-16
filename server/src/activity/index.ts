@@ -100,8 +100,11 @@ export function recoverJobAlerts(db: Db): number {
   return n
 }
 
+/** The `ref_id` prefix of a blocked-findings alert; the SQL below derives the check from it. */
+export const BLOCKED_PREFIX = 'blocked.'
+
 /** The alert that says a check's findings are blocked after a failed fix (invariant 7). */
-export const blockedAlertCode = (check: string) => `blocked.${check}`
+export const blockedAlertCode = (check: string) => `${BLOCKED_PREFIX}${check}`
 
 /** How many blocked findings an alert lists by name; the rest are counted. */
 const BLOCKED_LISTED = 10
@@ -159,8 +162,8 @@ export function backfillBlockedAlerts(db: Db): number {
  */
 export function recoverBlockedAlerts(db: Db): number {
   const open = db
-    .prepare("SELECT id, repo_key, substr(ref_id, 9) AS check_kind FROM activity WHERE kind = 'alert' AND state = 'open' AND ref_id LIKE 'blocked.%' AND repo_key IS NOT NULL")
-    .all() as { id: string; repo_key: string; check_kind: string }[]
+    .prepare("SELECT id, repo_key, substr(ref_id, ?) AS check_kind FROM activity WHERE kind = 'alert' AND state = 'open' AND ref_id LIKE ? AND repo_key IS NOT NULL")
+    .all(BLOCKED_PREFIX.length + 1, `${BLOCKED_PREFIX}%`) as { id: string; repo_key: string; check_kind: string }[]
   let n = 0
   for (const a of open) {
     if (blockedFindings(db, a.repo_key, a.check_kind).length) continue
@@ -178,7 +181,7 @@ const CHECK_OF = `COALESCE(
   (SELECT check_kind FROM proposals WHERE id = activity.ref_id),
   (SELECT check_kind FROM rounds WHERE id = activity.ref_id),
   CASE WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'job.%' THEN substr(activity.ref_id, 5)
-       WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'blocked.%' THEN substr(activity.ref_id, 9) END)`
+       WHEN activity.kind = 'alert' AND activity.ref_id LIKE '${BLOCKED_PREFIX}%' THEN substr(activity.ref_id, ${BLOCKED_PREFIX.length + 1}) END)`
 
 /** What an item's `ref_id` names: a report is a round's, or (delivery auto, §9.2) a reported proposal's. */
 const REF_KIND = `CASE

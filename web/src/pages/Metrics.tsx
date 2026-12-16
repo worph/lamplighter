@@ -109,7 +109,7 @@ function NotNowCard({ checks }: { checks: CheckQuality[] }) {
       </div>
       <p className="mt-3 text-xs text-stone-500">
         Each deferral comes back to the arbiter when what it waits for happens, or its date passes. The numbers beside counts are median ages.
-        {met > 0 && <span className="text-red-600"> {met} deferral(s) are past their condition and were not judged again yet; the next sweep (every 5 minutes) should take them.</span>}
+        {met > 0 && <span className="text-red-600"> {met} deferral(s) are past their condition and were not judged again yet; the next sweep should take them.</span>}
       </p>
     </Card>
   )

@@ -26,6 +26,8 @@ detectors:            # in the sandbox only; the thresholds come from the reposi
       - sh
       - -c
       - |
+        # --min-tokens 30 is the floor of standards.duplication_min_tokens (server/src/config): jscpd reports
+        # every clone from that size up, and detect keeps those at or over the repository's standard.
         npx --yes jscpd@5.4.3 --min-tokens 30 --reporters json --silent --output /tmp/jscpd \
           --ignore '**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/*.min.js,**/*.test.*,**/*.spec.*,**/__tests__/**,**/test/**,**/tests/**,**/*_test.go,**/generated/**,**/*.generated.*,**/*.pb.go,**/*.json,**/*.lock,**/*.md,**/*.yaml,**/*.yml' \
           . >&2 || exit 2

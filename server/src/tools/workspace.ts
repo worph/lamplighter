@@ -19,6 +19,9 @@ const MAX_LINES = 400
 const MAX_RUN_OUTPUT = 18_000
 /** Session time `run` always leaves for the model to write its report. */
 const RUN_RESERVE_S = 120
+/** How far ahead a deferral's `until.date` may lie. */
+const MAX_UNTIL_DAYS = 90
+const DAY_MS = 86_400_000
 
 const severity = z.enum(['critical', 'major', 'minor'])
 
@@ -58,7 +61,7 @@ function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Un
   }
   if (u!.date) {
     const t = Date.parse(`${u!.date}T00:00:00Z`)
-    if (!(t > Date.now()) || t - Date.now() > 90 * 86_400_000) throw new ToolInputError('until.date must be a future date at most 90 days ahead')
+    if (!(t > Date.now()) || t - Date.now() > MAX_UNTIL_DAYS * DAY_MS) throw new ToolInputError(`until.date must be a future date at most ${MAX_UNTIL_DAYS} days ahead`)
   }
   return u!
 }
@@ -171,7 +174,9 @@ export const WORKSPACE_TOOLS = [
   def({
     name: 'decide',
     description:
-      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, and judged again when its `until` is met) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on. A defer must give `until`: exactly one of lands (finding ids whose fix it waits for), capacity (wanted, once the backlog clears), person (a choice between behaviours only a person makes: question + 2-4 options + recommended, the option you would pick, copied word for word, and why, one sentence) or date (YYYY-MM-DD, at most 90 days ahead). A decline that is the same problem as another finding gives duplicate_of. A defer or decline may give a lead: a separate problem you saw inside this finding that no finding covers yet, for that check to look into.',
+      'Judge one candidate finding: admit (it becomes work), defer (not now: kept, and judged again when its `until` is met) or decline (not worth doing here). rationale: one or two sentences a maintainer would accept. precedents: the ids of the past decisions you relied on. A defer must give `until`: exactly one of lands (finding ids whose fix it waits for), capacity (wanted, once the backlog clears), person (a choice between behaviours only a person makes: question + 2-4 options + recommended, the option you would pick, copied word for word, and why, one sentence) or date (YYYY-MM-DD, at most ' +
+      MAX_UNTIL_DAYS +
+      ' days ahead). A decline that is the same problem as another finding gives duplicate_of. A defer or decline may give a lead: a separate problem you saw inside this finding that no finding covers yet, for that check to look into.',
     schema: z.object({
       finding_id: z.string(),
       decision: z.enum(['admit', 'defer', 'decline']),
