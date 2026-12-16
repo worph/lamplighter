@@ -4,6 +4,7 @@ import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { registerApi } from './api/index.js'
 import { registerGateGuard } from './api/gate.js'
+import { registerStatus } from './api/status.js'
 import { Checks } from './checks/index.js'
 import { ConfigStore } from './config/index.js'
 import type { App } from './context.js'
@@ -50,6 +51,7 @@ async function main() {
   registerGateGuard(f, env.gateHosts)
   registerHooks(f, app, () => scheduler?.nudge())
   registerApi(f, app)
+  registerStatus(f, app.db)
   registerMcp(f, app)
   if (existsSync(env.publicDir)) {
     await f.register(fastifyStatic, { root: env.publicDir, wildcard: false })

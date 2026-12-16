@@ -54,7 +54,7 @@ server/src/
   hooks/              GitHub/Gitea push webhooks (HMAC) → repo due now
   chat/               administrator chat loop + prompt.md
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool
-  api/                REST for the SPA
+  api/                REST for the SPA; /status/activity, the public probe for an uptime monitor
 web/src/pages/        Chat, Repos, Repo, Check, Round, Proposal, Activity, Metrics, Settings
 seed/checks/          the thirteen checks;  seed/policy/default.md
 deploy/Dockerfile     backend image (Debian slim + git, curl, openssh-client)
@@ -224,9 +224,12 @@ The backend is on `pcs` with:
   and not the other containers on `pcs` (the claude-code agent among them).
 
 The beaconify sidecar announces the admin MCP. AppShield 5.1 fronts everything, with platform SSO
-and a generated fallback password. It opens no path: the store's `appshield-wiring` rule forbids
-`ALLOWED_PATHS` for machine paths, so webhooks do not arrive there and polling (`poll_min`) is how
-a box notices pushes. The official ClaudeCode listing ships with MCP **off**, so the preset
+and a generated fallback password. It opens one path, `/status`: `GET /status/activity` answers 200
+while nothing in Activity waits on a person and 503 as soon as something does (proposals, open
+branches and PRs, held fixes, alerts; not records), with counts by kind only, no titles or repos, so
+an uptime monitor can say when Lamplighter needs a person. The store's `appshield-wiring` rule
+forbids `ALLOWED_PATHS` for machine paths that act or read data; this probe is the deliberate
+exception, and webhooks stay closed, so polling (`poll_min`) is how a box notices pushes. The official ClaudeCode listing ships with MCP **off**, so the preset
 `query_claude` through Beacon works only on a box that enables it (yunderalabs does); elsewhere,
 point Settings → Inference at an OpenAI-compatible API with function calling (driver `openai`), or,
 for an endpoint without function calling such as the claude-code container's OpenAI API, use the
