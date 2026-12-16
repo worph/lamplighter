@@ -8,11 +8,11 @@ import tar from 'tar-stream'
  * development. Nothing here knows about repositories; sandbox/workspace.ts does.
  */
 
-/** Docker unreachable, an image that cannot be pulled, a container that will not start: infra, not the repo (invariant 6). */
+/** Docker unreachable, an image that cannot be pulled, a container that will not start, a scanner that crashed in an open sandbox: infra, not the repo (invariant 6). */
 export class SandboxError extends Error {
   constructor(
     message: string,
-    readonly kind: 'unreachable' | 'image' | 'container',
+    readonly kind: 'unreachable' | 'image' | 'container' | 'scanner',
   ) {
     super(message)
   }

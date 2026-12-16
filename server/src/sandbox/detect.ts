@@ -20,10 +20,10 @@ const SCAN_TIMEOUT_MS = 15 * 60_000
 async function runImage(rt: SandboxRuntime, cfg: SandboxConfig, sessionId: string, check: CheckDef, d: ImageDetector, standards: Standards): Promise<DetectorResult> {
   await rt.ensureImage(d.image)
   const r = await rt.runCapture(detectorSpec(cfg, { sessionId, image: d.image, argv: d.run }), SCAN_TIMEOUT_MS)
-  if (r.timedOut) throw new SandboxError(`${d.name} timed out after ${SCAN_TIMEOUT_MS / 60_000} min`, 'container')
+  if (r.timedOut) throw new SandboxError(`${d.name} timed out after ${SCAN_TIMEOUT_MS / 60_000} min`, 'scanner')
   if (r.code !== 0 && !d.ok_exit.includes(r.code)) {
     // A scanner that crashed says nothing about the repository: report it, raise nothing, close nothing.
-    throw new SandboxError(`${d.name} exited ${r.code}: ${r.stderr.trim().slice(-500)}`, 'container')
+    throw new SandboxError(`${d.name} exited ${r.code}: ${r.stderr.trim().slice(-500)}`, 'scanner')
   }
   const category = d.category ?? check.categories[0]!
   switch (d.format) {

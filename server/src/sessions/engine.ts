@@ -101,7 +101,8 @@ export function infraAlert(app: App, err: unknown) {
   if (err instanceof InferenceError && (err.kind === 'auth' || err.kind === 'missing')) {
     openAlert(app.db, `inference.${err.kind}`, `Inference backend ${err.kind === 'auth' ? 'refused credentials' : 'unreachable'}`, err.message)
   }
-  if (err instanceof SandboxError) {
+  // A scanner that crashed blocks its round but says nothing about the box: no sandbox-wide alert.
+  if (err instanceof SandboxError && err.kind !== 'scanner') {
     openAlert(app.db, `sandbox.${err.kind}`, err.kind === 'image' ? 'Sandbox image unavailable' : 'Sandbox unavailable', err.message)
   }
 }

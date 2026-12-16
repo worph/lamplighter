@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { listItems, openAlert } from './activity/index.js'
+import type { CheckDef } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import type { RepoRow } from './repos/registry.js'
+import { detect } from './sandbox/detect.js'
 import { openWorkspace, SandboxError } from './sandbox/index.js'
-import { drive, infraAlert } from './sessions/engine.js'
+import type { SandboxRuntime } from './sandbox/runtime.js'
+import { drive, infraAlert, isInfra } from './sessions/engine.js'
 import { SessionRegistry } from './sessions/session.js'
+import type { Workspace } from './sessions/workspace.js'
 import { LocalWorkspace } from './sessions/workspace.js'
 import { InferenceError } from './inference/types.js'
 
@@ -98,5 +102,31 @@ describe('a sandbox outage alert closes when a sandbox opens again', () => {
     const resolved = listItems(db, { state: 'resolved' })
     expect(resolved.map((i) => i.ref_id).sort()).toEqual(['sandbox.container', 'sandbox.unreachable'])
     for (const i of resolved) expect(i).toMatchObject({ resolution: 'recovered' })
+  })
+
+  it('a scanner that crashed in an open sandbox is not reported as recovered by the next sandbox that opens', async () => {
+    const { app, db, worktree } = setup({ sandbox: { enabled: true } })
+    const rt = {
+      ensureImage: async () => undefined,
+      runCapture: async () => ({ code: 2, stdout: '', stderr: 'scanner crashed', timedOut: false }),
+    } as unknown as SandboxRuntime
+    const check = {
+      kind: 'cve',
+      categories: ['cve'],
+      detectors: [{ name: 'osv-scanner', image: 'osv:broken', run: ['scan'], ok_exit: [1], format: 'osv-json' }],
+    } as unknown as CheckDef
+    const ws = { sessionId: 's1', exportPatch: async () => '' } as unknown as Workspace
+    let err: unknown
+    try {
+      await detect(check, worktree, ws, { rt, cfg: app.config.current.sandbox })
+    } catch (e) {
+      err = e
+    }
+    // The round is still blocked: a scanner that crashed says nothing about the repository.
+    expect(isInfra(err)).toBe(true)
+    infraAlert(app, err)
+    sandboxFails = undefined
+    await openWorkspace(app, { sessionId: 's2', worktree, head: 'abc' })
+    expect(listItems(db, { state: 'resolved' })).toEqual([])
   })
 })
