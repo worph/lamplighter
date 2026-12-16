@@ -7,7 +7,7 @@ import { apiFor } from '../forges/auth.js'
 import { assertCanDeliver, commitIdentity, deliveryBlocker } from '../repos/access.js'
 import { git } from '../forges/gitcli.js'
 import { asOwnBranch, TRAILER_CHECK, TRAILER_ROUND } from '../forges/refs.js'
-import { addItem, openItemFor, recordOverride, resolveFor } from '../activity/index.js'
+import { addItem, alertBlocked, openItemFor, recordOverride, resolveFor } from '../activity/index.js'
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { deleteOwnBranch, fastForwardLine, LineMovedError, pushOwnBranch } from '../repos/push.js'
 import { renderMechanical, type Mechanical } from '../sandbox/validate.js'
@@ -246,6 +246,7 @@ export function failProposal(app: App, id: string, reason: string, opts: { block
   setState(app, id, 'failed', { error: reason })
   const only = opts.blockOnly ? new Set(opts.blockOnly) : undefined
   releaseFindings(app, p, 'admitted', only ? (fid) => only.has(fid) : (opts.block ?? true))
+  alertBlocked(app.db, p.repo_key, p.check_kind, reason)
   logEvent(app.db, { level: 'warn', code: 'PROPOSAL_FAILED', repo: p.repo_key, message: `${p.check_kind} proposal failed: ${reason.slice(0, 300)}`, detail: { proposal: id } })
 }
 

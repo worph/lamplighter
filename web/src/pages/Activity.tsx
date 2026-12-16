@@ -35,10 +35,15 @@ export function Item({ item }: { item: ActivityItem }) {
   }
   // Delivery auto judged a validated fix an overhaul: the report is the proposal, not a round.
   const overhaul = item.kind === 'report' && item.ref_kind === 'proposal'
-  const dismiss = useMutation({ mutationFn: () => api.dismissReport(item.ref_id!, note), onSuccess: done })
   // A failed fix blocked its findings until their code changes: Retry is the way forward (it closes the alert).
-  const failedFix = item.kind === 'alert' && !!item.repo_key && !!item.check_kind && item.title === 'A author job failed'
-  const retry = useMutation({ mutationFn: () => api.retryCheck(item.repo_key!, item.check_kind!), onSuccess: done })
+  const failedFix = item.kind === 'alert' && !!item.repo_key && !!item.check_kind && (item.title === 'A author job failed' || !!item.ref_id?.startsWith('blocked.'))
+  // A blocked-findings alert can also dismiss them: won't fix, the note is the reason.
+  const blockedAlert = failedFix && !!item.ref_id?.startsWith('blocked.')
+  const dismiss = useMutation({
+    mutationFn: () => (blockedAlert ? api.dismissBlocked(item.repo_key!, item.check_kind!, note) : api.dismissReport(item.ref_id!, note)),
+    onSuccess: done,
+  })
+  const retry = useMutation({ mutationFn: () => api.retryCheck(item.repo_key!, item.check_kind!, note), onSuccess: done })
   const busy = ack.isPending || dismiss.isPending || retry.isPending
   const title = (isProposal || overhaul) && item.ref_id
     ? <Link className="hover:underline" to={`/proposals/${item.ref_id}`}>{item.title}</Link>
@@ -62,12 +67,12 @@ export function Item({ item }: { item: ActivityItem }) {
             {(item.kind === 'report' || item.kind === 'alert' || item.kind === 'pushed') && (
               <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
                 <input className={`${inputCls} !w-36`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-                {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate()} title="Make the findings this failed fix blocked eligible again and ask for a fix now. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
+                {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate()} title="Make the findings this failed fix blocked eligible again and ask for a fix now; the note goes to the next author. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
                 <Button type="submit" variant={failedFix ? 'ghost' : undefined} disabled={busy}
                   title={overhaul ? 'Keep its findings as known work (blocked until their code changes)' : failedFix ? 'Close the alert; its findings stay blocked until their code changes' : undefined}>
                   {item.kind === 'report' && !overhaul ? 'Mark read' : 'Mark seen'}
                 </Button>
-                {overhaul && <Button type="button" variant="danger" disabled={busy} onClick={() => dismiss.mutate()} title="Won't fix: dismiss its findings (the note is the reason) until their code changes">Dismiss</Button>}
+                {(overhaul || blockedAlert) && <Button type="button" variant="danger" disabled={busy || (blockedAlert && note.trim().length < 3)} onClick={() => dismiss.mutate()} title="Won't fix: dismiss its findings (the note is the reason) until their code changes">Dismiss</Button>}
               </form>
             )}
             {dismiss.error && <ErrorNote error={dismiss.error} />}

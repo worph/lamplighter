@@ -11,9 +11,9 @@ import { credentialRow, forgeApi, forgeRow, listCredentials, listForges } from '
 import { addCredential, asAnyCredential, assertPinnable, credentialFor, credentialView, forgeView, normalizeToken, patchCredential } from '../forges/auth.js'
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
-import { AWAITING_KINDS, getItem, listItems, resolveItem } from '../activity/index.js'
+import { AWAITING_KINDS, blockedAlertCode, getItem, listItems, resolveAlerts, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
-import { getFinding, retryFinding } from '../findings/index.js'
+import { blockedFindings, getFinding, retryFinding } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsFor, settingsDetail, standardsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
@@ -226,11 +226,24 @@ export function registerApi(f: FastifyInstance, app: App): void {
   })
 
   // A person retries findings a failed attempt blocked (invariant 7 overridden for this check).
+  // An optional note goes to the next author beside each blocked finding.
   f.post('/api/v1/repos/:key/checks/:check/retry', async (req) => {
     const { key, check } = req.params as { key: string; check: string }
+    const { note } = z.object({ note: z.string().max(2000).optional() }).parse(req.body ?? {})
     const def = app.checks.get(check)
     if (!def) throw new Error(`no check ${check}`)
-    return retryFix(app, getRepo(app.db, key), def, 'a person')
+    return retryFix(app, getRepo(app.db, key), def, 'a person', note)
+  })
+
+  // A person dismisses every finding of this check a failed fix blocked (won't fix; the reason is kept).
+  f.post('/api/v1/repos/:key/checks/:check/dismiss-blocked', async (req) => {
+    const { key, check } = req.params as { key: string; check: string }
+    const { reason } = z.object({ reason: z.string().trim().min(3).max(2000) }).parse(req.body ?? {})
+    const repo = getRepo(app.db, key)
+    const ids = blockedFindings(app.db, repo.key, check).map((x) => x.id)
+    for (const id of ids) personDecides(app, id, 'dismiss', reason, 'operator')
+    resolveAlerts(app.db, [blockedAlertCode(check)], 'dismissed', reason, repo.key)
+    return { dismissed: ids.length }
   })
 
   // A person retries one finding, optionally with a note the next author follows.

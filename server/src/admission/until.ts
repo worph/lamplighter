@@ -3,7 +3,7 @@ import { now } from '../db/index.js'
 import { logEvent } from '../events.js'
 import { openCount } from '../activity/index.js'
 import { IN_FLIGHT_SQL } from '../delivery/index.js'
-import { anchorPath, decide, parseJson, untilKind, type FindingRow, type Lead, type Until, type UntilKind } from '../findings/index.js'
+import { anchorPath, BLOCKED_SQL, decide, parseJson, untilKind, type FindingRow, type Lead, type Until, type UntilKind } from '../findings/index.js'
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { enqueueRound } from '../scheduler/index.js'
 import { reopenHeld } from './index.js'
@@ -18,8 +18,6 @@ import { reopenHeld } from './index.js'
 const DAY_MS = 86_400_000
 /** The backstop no deferral outlives: a deferral is judged again at the latest after this many days. */
 export const MAX_WAIT_DAYS = 30
-/** A repo's backlog is looked at for `capacity` deferrals at most this often. */
-const CAPACITY_EVERY_MS = DAY_MS
 
 const SETTLED = new Set(['fixed', 'gone', 'dismissed'])
 const CITED_ID = /\bf_[A-Za-z0-9_-]+/g
@@ -55,12 +53,39 @@ export function heldFindings(app: App, repo?: string): Held[] {
   }))
 }
 
-/** The repo can take more work: nothing waiting, nothing in flight, under its attention cap (§8.3). */
+/**
+ * The repo can take more work: nothing waiting, nothing in flight, under its attention cap (§8.3).
+ * A finding a failed fix blocked is not waiting on the pipeline but on a person (its alert counts
+ * toward the cap instead): counting it here held every capacity deferral of its repo until the
+ * backstop date, however long the person took.
+ */
 export function hasCapacity(app: App, repo: string): boolean {
-  const busy = (app.db.prepare("SELECT COUNT(*) AS n FROM findings WHERE repo_key = ? AND state IN ('open','admitted','proposed')").get(repo) as { n: number }).n
+  const busy = (app.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE repo_key = ? AND state IN ('open','admitted','proposed') AND NOT (${BLOCKED_SQL})`).get(repo) as { n: number }).n
   if (busy) return false
   const inFlight = (app.db.prepare(`SELECT COUNT(*) AS n FROM proposals WHERE repo_key = ? AND state IN (${IN_FLIGHT_SQL})`).get(repo) as { n: number }).n
   return !inFlight && openCount(app.db, repo) < app.config.current.schedule.open_items_per_repo
+}
+
+/**
+ * Whether the repo's backlog moved after `since`: a proposal ended, a finding settled, or a person
+ * resolved an item. A `capacity` deferral is looked at again only then, so a deferral made while
+ * the repo had room (the arbiter admitted others beside it) does not come straight back on the
+ * next sweep, and one made while it was full comes back as soon as the work it sat behind ends.
+ */
+export function backlogMovedSince(app: App, repo: string, since: string): boolean {
+  return !!app.db
+    .prepare(
+      `SELECT 1 WHERE
+         EXISTS (SELECT 1 FROM proposals WHERE repo_key = @repo AND state NOT IN (${IN_FLIGHT_SQL}) AND updated_at > @since)
+         OR EXISTS (SELECT 1 FROM findings WHERE repo_key = @repo AND state IN ('fixed','gone','dismissed') AND updated_at > @since)
+         OR EXISTS (SELECT 1 FROM activity WHERE repo_key = @repo AND state = 'resolved' AND resolved_at > @since)`,
+    )
+    .get({ repo, since })
+}
+
+/** A `capacity` deferral's condition: the backlog moved since the decision, and the repo has room now. */
+function capacityMet(app: App, repo: string, since: string): boolean {
+  return backlogMovedSince(app, repo, since) && hasCapacity(app, repo)
 }
 
 /** The findings a decision cites: its precedents' findings and the `f_…` ids in its rationale, but not itself. */
@@ -78,9 +103,10 @@ function cited(app: App, h: Held): string[] {
 
 /**
  * Why a held finding is due to be judged again, or undefined while what it waits for has not
- * happened. `capacity` is asked only when the caller says the repo's backlog may be looked at.
+ * happened. `capacity` is asked only when the caller says the repo's backlog may be looked at,
+ * with the time of the decision: the backlog has to have moved since (`capacityMet`).
  */
-export function metCondition(app: App, h: Held, opts: { at?: number; capacity?: (repo: string) => boolean } = {}): string | undefined {
+export function metCondition(app: App, h: Held, opts: { at?: number; capacity?: (repo: string, since: string) => boolean } = {}): string | undefined {
   // A rule's or a person's put-aside waits for a person (manual admission), not for the code.
   if (h.by !== 'arbiter') return undefined
   const at = opts.at ?? Date.now()
@@ -101,7 +127,7 @@ export function metCondition(app: App, h: Held, opts: { at?: number; capacity?: 
     const s = state(id)
     if (s && SETTLED.has(s.state) && s.updated_at > h.at) return `A finding its decision cited is ${s.state} since (${id}).`
   }
-  if (u?.capacity && opts.capacity?.(h.f.repo_key)) return 'The backlog it waited for has cleared.'
+  if (u?.capacity && opts.capacity?.(h.f.repo_key, h.at)) return 'The backlog it waited for has cleared.'
   if (u?.date && Date.parse(`${u.date}T00:00:00Z`) <= at) return `Its date (${u.date}) passed.`
   return undefined
 }
@@ -132,9 +158,6 @@ function followTwin(app: App, h: Held): void {
   logEvent(app.db, { code: 'DUPLICATE_FOLLOWED', repo: h.f.repo_key, message: `${h.f.title} — follows ${twin?.id ?? h.f.duplicate_of} (${twin?.state ?? 'gone'})`, detail: { finding: h.f.id, twin: h.f.duplicate_of } })
 }
 
-/** When each repo's backlog was last looked at for `capacity` deferrals (in memory: a restart looks again, harmlessly). */
-const capacityLooked = new Map<string, number>()
-
 /**
  * The sweep (run from the scheduler's tick): duplicates follow their twins, and deferrals whose
  * condition is met go back to the arbiter, with the condition named (invariant 12). Returns how
@@ -142,25 +165,19 @@ const capacityLooked = new Map<string, number>()
  */
 export function sweepUntil(app: App, at = Date.now()): number {
   const due = new Map<string, FindingRow[]>()
-  const capacity = (repo: string) => {
-    const last = capacityLooked.get(repo)
-    if (last !== undefined && at - last < CAPACITY_EVERY_MS) return false
-    capacityLooked.set(repo, at)
-    return hasCapacity(app, repo)
+  // Whether a repo has room is asked once per sweep; whether it moved, per decision.
+  const room = new Map<string, boolean>()
+  const capacity = (repo: string, since: string) => {
+    if (!backlogMovedSince(app, repo, since)) return false
+    if (!room.has(repo)) room.set(repo, hasCapacity(app, repo))
+    return room.get(repo)!
   }
-  const capacityOnce = new Map<string, boolean>()
   for (const h of heldFindings(app)) {
     if (h.f.state === 'declined' && h.f.duplicate_of) {
       followTwin(app, h)
       continue
     }
-    const why = metCondition(app, h, {
-      at,
-      capacity: (r) => {
-        if (!capacityOnce.has(r)) capacityOnce.set(r, capacity(r))
-        return capacityOnce.get(r)!
-      },
-    })
+    const why = metCondition(app, h, { at, capacity })
     if (!why) continue
     const list = due.get(why) ?? []
     list.push(h.f)
@@ -174,7 +191,7 @@ export function sweepUntil(app: App, at = Date.now()): number {
 
 /** Deferrals whose condition is met but that are still held: should read zero (§11.4). */
 export function metNotJudged(app: App): number {
-  return heldFindings(app).filter((h) => (h.f.duplicate_of ? !!twinEnded(app, h) : !!metCondition(app, h, { capacity: (r) => hasCapacity(app, r) }))).length
+  return heldFindings(app).filter((h) => (h.f.duplicate_of ? !!twinEnded(app, h) : !!metCondition(app, h, { capacity: (r, since) => capacityMet(app, r, since) }))).length
 }
 
 /**

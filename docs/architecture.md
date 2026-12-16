@@ -98,6 +98,11 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    Since 0.12.0 each finding remembers the attempt that did not land (failed, rejected, reverted):
    its page shows why, a person may retry it alone, optionally **with a note**, and the next
    author reads both the last failure and the note beside the finding.
+   Since 0.21.3 blocked findings are an alert in Activity (`blocked.<check>`, one per repo and
+   check) with Retry (the note goes to the next author) and Dismiss (the note is the reason); it
+   closes by itself once nothing of the check is blocked. An author that changes nothing (most
+   often: "already fixed", "no longer a dependency") still blocks, and queues a full round of the
+   check at once: what that round no longer raises is gone, the rest waits on the alert.
 8. **Attention is a budget.** The scheduler may not open a PR, push a branch or raise an item past
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject
@@ -534,7 +539,7 @@ but nothing came back to them afterwards:
 | `until` | Means | Judged again when | Hook |
 |---|---|---|---|
 | `{ lands: [ids] }` | it waits for other findings' fix (the two would conflict, or one changes what the other must do) | every cited finding is `fixed`, `gone` or `dismissed`, or its proposal is rejected | delivery, where a proposal ends and a finding changes state |
-| `{ capacity: true }` | it is wanted, but not on top of the current backlog | the repo has nothing admitted or proposed and is under its attention cap (§8.3), checked at most once a day per repo | the scheduler tick that already runs `fixGate` |
+| `{ capacity: true }` | it is wanted, but not on top of the current backlog | the repo's backlog moved since the deferral (a proposal ended, a finding settled, a person resolved an item) and it now has nothing admitted or proposed and is under its attention cap (§8.3). Findings a failed fix blocked are not backlog: they wait on a person (since 0.21.3; before, one blocked finding held every capacity deferral of its repo to the backstop date, and the backlog was looked at once a day) | the scheduler tick that already runs `fixGate` |
 | `{ person: { question, options[], recommended, why } }` | a choice between behaviours that only a person makes (invariant 14) | a person answers (2) | the UI, the chat |
 | `{ date }` | anything else, and every deferral as a backstop | the date passes | a daily sweep |
 

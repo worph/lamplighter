@@ -82,17 +82,40 @@ describe('not now, until (§6.6)', () => {
     expect([state(past), state(future)]).toEqual(['open', 'deferred'])
   })
 
-  it('capacity: judged again once the backlog clears, looked at once a day per repo', () => {
+  it('capacity: judged again as soon as the backlog it sat behind clears, not a day later', () => {
     const { app, finding, put, set, state } = setup()
     const busy = finding({ repo_key: 'f~s', state: 'admitted' })
     const wait = finding({ repo_key: 'f~s' })
     put(wait, { capacity: true })
-    const t0 = Date.now() + 400 * 86_400_000
-    expect(sweepUntil(app, t0)).toBe(0)
+    expect(sweepUntil(app)).toBe(0)
     set(busy, 'fixed')
-    expect(sweepUntil(app, t0 + 3600_000)).toBe(0)
-    expect(sweepUntil(app, t0 + 86_400_000 + 1)).toBe(1)
+    expect(sweepUntil(app)).toBe(1)
     expect(state(wait)).toBe('open')
+  })
+
+  it('capacity: a deferral made while the repo had room waits for its backlog to move', () => {
+    const { app, finding, put, set, state } = setup()
+    const wait = finding({ repo_key: 'f~s' })
+    // Deferred with nothing in flight (the arbiter admitted others, since landed, beside it):
+    // without the backlog moving after the decision it would come straight back every sweep.
+    put(wait, { capacity: true })
+    expect(sweepUntil(app)).toBe(0)
+    const other = finding({ repo_key: 'f~s', state: 'admitted' })
+    set(other, 'fixed')
+    expect(sweepUntil(app)).toBe(1)
+    expect(state(wait)).toBe('open')
+  })
+
+  it('capacity: a finding a failed fix blocked does not hold the backlog', () => {
+    const { app, db, finding, put, set, state } = setup()
+    const blocked = finding({ repo_key: 'f~s', state: 'admitted' })
+    db.prepare("UPDATE findings SET blocked_input = input_hash, failed_by = 'p1' WHERE id = ?").run(blocked)
+    const busy = finding({ repo_key: 'f~s', state: 'admitted' })
+    const wait = finding({ repo_key: 'f~s' })
+    put(wait, { capacity: true })
+    set(busy, 'fixed')
+    expect(sweepUntil(app)).toBe(1)
+    expect([state(wait), state(blocked)]).toEqual(['open', 'admitted'])
   })
 
   it('a finding the decision cites, settled since, revives it; settled before, does not', () => {

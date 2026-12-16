@@ -342,6 +342,8 @@ export interface ArbiterPromptArgs {
   precedents: Precedent[]
   /** Per check: findings already admitted and not landed. */
   backlog: Record<string, number>
+  /** Admitted findings a failed fix blocked: they wait on a person, not on the pipeline. */
+  blocked?: number
   inFlight: number
   openItems: number
   openItemsCap: number
@@ -361,6 +363,7 @@ export function arbiterPrompt(a: ArbiterPromptArgs): string {
     '## The backlog',
     '',
     backlog.length ? backlog.map(([k, n]) => `- ${k}: ${n} admitted, not landed yet`).join('\n') : '- nothing admitted is waiting',
+    ...(a.blocked ? [`- blocked after a failed fix: ${a.blocked} (they wait on a person, not on the pipeline: do not defer behind them)`] : []),
     `- proposals in flight: ${a.inFlight}`,
     `- items awaiting a person: ${a.openItems} (Lamplighter starts no new proposal for this repo past ${a.openItemsCap})`,
     '',

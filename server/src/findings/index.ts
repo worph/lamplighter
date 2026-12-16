@@ -359,6 +359,17 @@ export function decisionsOf(db: Db, id: string): DecisionRow[] {
 
 // ── proposal-driven transitions (§6.2): admitted → proposed → fixed | back to admitted ───────────────
 
+/**
+ * An admitted finding a failed fix blocked (invariant 7): no fix takes it until its input changes
+ * or a person retries it. It waits on a person, not on the pipeline, so it is not backlog.
+ */
+export const BLOCKED_SQL = "state = 'admitted' AND proposal_id IS NULL AND blocked_input IS NOT NULL AND blocked_input = input_hash"
+
+/** Findings of one check on one repo that a failed fix blocked. */
+export function blockedFindings(db: Db, repo: string, check: string): FindingRow[] {
+  return db.prepare(`SELECT * FROM findings WHERE repo_key = ? AND check_kind = ? AND ${BLOCKED_SQL} ORDER BY updated_at`).all(repo, check) as FindingRow[]
+}
+
 /** A proposal took these findings on. */
 export function markProposed(db: Db, ids: string[], proposalId: string, t: string = now()): void {
   const mark = db.prepare("UPDATE findings SET state = 'proposed', proposal_id = ?, updated_at = ? WHERE id = ?")

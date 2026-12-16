@@ -19,6 +19,7 @@ import { Scheduler } from './scheduler/index.js'
 import { SessionRegistry } from './sessions/session.js'
 import { SETTING, getOrCreateSecret, getSetting, setSetting } from './settings.js'
 import { backfillUntil } from './admission/until.js'
+import { backfillBlockedAlerts } from './activity/index.js'
 
 async function main() {
   const env = loadEnv()
@@ -71,6 +72,8 @@ async function main() {
   if (checks.retired.length) logEvent(db, { code: 'CHECKS_RETIRED', message: `check files of checks this release removed were taken off the volume: ${checks.retired.join(', ')}` })
   const dated = backfillUntil(app)
   if (dated) logEvent(db, { code: 'UNTIL_BACKFILLED', message: `${dated} deferral(s) from before 0.20.0 now say what they wait for (§6.6)` })
+  const raised = backfillBlockedAlerts(db)
+  if (raised) logEvent(db, { code: 'BLOCKED_BACKFILLED', message: `${raised} check(s) with findings blocked after a failed fix now ask for a person in Activity` })
   scheduler.start()
 
   const housekeeping = async (what: 'reap' | 'trim') => {

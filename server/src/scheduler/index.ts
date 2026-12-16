@@ -5,7 +5,7 @@ import { listRepos, getRepo, settingsFor, type RepoRow } from '../repos/registry
 import { runAuthor, runRound, sweepFixes, type QueueRow } from '../sessions/engine.js'
 import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js'
 import { checkAllForges } from '../repos/access.js'
-import { openAlert, recoverJobAlerts } from '../activity/index.js'
+import { openAlert, recoverBlockedAlerts, recoverJobAlerts } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
 import { sweepUntil } from '../admission/until.js'
 import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
@@ -237,6 +237,9 @@ export class Scheduler {
       // A failed job's alert closes once the same job has since ended well, freeing the attention cap.
       const recovered = recoverJobAlerts(this.app.db)
       if (recovered) logEvent(this.app.db, { code: 'ALERTS_RECOVERED', message: `${recovered} job alert(s) closed: a later job on the same check succeeded` })
+      // A blocked-findings alert closes once nothing of its check is blocked (retried, dismissed, gone, changed).
+      const unblocked = recoverBlockedAlerts(this.app.db)
+      if (unblocked) logEvent(this.app.db, { code: 'ALERTS_RECOVERED', message: `${unblocked} blocked-findings alert(s) closed: nothing of their check is blocked any more` })
       // Deferrals whose condition was met go back to the arbiter; duplicates follow their twins (§6.6).
       if (Date.now() - this.lastUntilSweep > UNTIL_SWEEP_MS) {
         this.lastUntilSweep = Date.now()

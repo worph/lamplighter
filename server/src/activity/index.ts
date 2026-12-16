@@ -1,5 +1,6 @@
 import type { Db } from '../db/index.js'
 import { newId, now } from '../db/index.js'
+import { BLOCKED_SQL, blockedFindings } from '../findings/index.js'
 
 export type ActivityKind = 'proposal-ready' | 'branch-open' | 'pr-open' | 'pushed' | 'held' | 'report' | 'alert'
 
@@ -90,14 +91,85 @@ export function recoverJobAlerts(db: Db): number {
   return n
 }
 
+/** The alert that says a check's findings are blocked after a failed fix (invariant 7). */
+export const blockedAlertCode = (check: string) => `blocked.${check}`
+
+/** How many blocked findings an alert lists by name; the rest are counted. */
+const BLOCKED_LISTED = 10
+
+/**
+ * A failed fix blocked findings: they wait on a person (retry, perhaps with a note, or dismiss),
+ * so they are an item in Action needed. Before, only the repo's lamp said so, and a finding no fix
+ * could take sat there for days with nothing asking for it. One alert per repo and check, its
+ * text brought up to date by each later failure; `recoverBlockedAlerts` closes it once nothing
+ * is blocked any more.
+ */
+export function alertBlocked(db: Db, repo: string, check: string, reason: string): void {
+  const blocked = blockedFindings(db, repo, check)
+  if (!blocked.length) return
+  const code = blockedAlertCode(check)
+  const title = `${blocked.length} ${check} finding(s) blocked after a failed fix`
+  const listed = blocked.slice(0, BLOCKED_LISTED).map((f) => `- ${f.title} (${f.id})`)
+  if (blocked.length > BLOCKED_LISTED) listed.push(`- and ${blocked.length - BLOCKED_LISTED} more`)
+  const body = [
+    `Last failure: ${reason.slice(0, 600)}`,
+    '',
+    'No fix takes these until their code changes:',
+    ...listed,
+    '',
+    'Retry once the cause is gone (the note goes to the next author), or dismiss them (the note is the reason).',
+  ].join('\n')
+  const open = db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key = ?").get(code, repo) as { id: string } | undefined
+  if (open) db.prepare('UPDATE activity SET title = ?, body = ? WHERE id = ?').run(title, body, open.id)
+  else addItem(db, { kind: 'alert', ref: code, title, body, repo })
+}
+
+/**
+ * Findings blocked before blocked-findings alerts existed (0.21.3) never got one: raise it, with
+ * the last failed fix's error as the reason. Idempotent: a check with an open alert keeps it.
+ */
+export function backfillBlockedAlerts(db: Db): number {
+  const rows = db
+    .prepare(`SELECT DISTINCT repo_key, check_kind FROM findings WHERE ${BLOCKED_SQL}`)
+    .all() as { repo_key: string; check_kind: string }[]
+  let n = 0
+  for (const r of rows) {
+    if (hasOpenAlert(db, blockedAlertCode(r.check_kind), r.repo_key)) continue
+    const last = db
+      .prepare("SELECT error FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN ('failed','reported') ORDER BY updated_at DESC LIMIT 1")
+      .get(r.repo_key, r.check_kind) as { error: string | null } | undefined
+    alertBlocked(db, r.repo_key, r.check_kind, last?.error || 'a fix failed')
+    n++
+  }
+  return n
+}
+
+/**
+ * A `blocked.<check>` alert is over once none of that check's findings on its repo is blocked:
+ * retried, dismissed, gone, or their code changed. Returns how many were closed.
+ */
+export function recoverBlockedAlerts(db: Db): number {
+  const open = db
+    .prepare("SELECT id, repo_key, substr(ref_id, 9) AS check_kind FROM activity WHERE kind = 'alert' AND state = 'open' AND ref_id LIKE 'blocked.%' AND repo_key IS NOT NULL")
+    .all() as { id: string; repo_key: string; check_kind: string }[]
+  let n = 0
+  for (const a of open) {
+    if (blockedFindings(db, a.repo_key, a.check_kind).length) continue
+    resolveItem(db, a.id, 'recovered', 'no finding of this check is blocked any more')
+    n++
+  }
+  return n
+}
+
 /**
  * The check an item is about, derived rather than stored: a proposal's or a round's check, or the
- * check a `job.<check>` alert names. Null for box-wide alerts (inference, sandbox, a forge).
+ * check a `job.<check>` or `blocked.<check>` alert names. Null for box-wide alerts (inference, sandbox, a forge).
  */
 const CHECK_OF = `COALESCE(
   (SELECT check_kind FROM proposals WHERE id = activity.ref_id),
   (SELECT check_kind FROM rounds WHERE id = activity.ref_id),
-  CASE WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'job.%' THEN substr(activity.ref_id, 5) END)`
+  CASE WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'job.%' THEN substr(activity.ref_id, 5)
+       WHEN activity.kind = 'alert' AND activity.ref_id LIKE 'blocked.%' THEN substr(activity.ref_id, 9) END)`
 
 /** What an item's `ref_id` names: a report is a round's, or (delivery auto, §9.2) a reported proposal's. */
 const REF_KIND = `CASE

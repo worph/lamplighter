@@ -1,7 +1,7 @@
 import type { App } from '../context.js'
 import { newId } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { decide, DecisionError, decisionsOf, getFinding, lastDecision, untilKind, type FindingRow } from '../findings/index.js'
+import { BLOCKED_SQL, decide, DecisionError, decisionsOf, getFinding, lastDecision, untilKind, type FindingRow } from '../findings/index.js'
 import { MAX_WAIT_DAYS, queueProbe, withBackstop } from './until.js'
 import { getGroup, getRepo, settingsFor } from '../repos/registry.js'
 import { openCount } from '../activity/index.js'
@@ -50,9 +50,12 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     })
     const backlog: Record<string, number> = {}
-    for (const r of app.db.prepare("SELECT check_kind, COUNT(*) AS n FROM findings WHERE repo_key = ? AND state IN ('admitted','proposed') GROUP BY check_kind").all(repo.key) as { check_kind: string; n: number }[]) {
+    // A finding a failed fix blocked is not backlog: no fix takes it until a person retries it or
+    // its code changes, so work deferred behind it would wait for a person who was never asked.
+    for (const r of app.db.prepare(`SELECT check_kind, COUNT(*) AS n FROM findings WHERE repo_key = ? AND state IN ('admitted','proposed') AND NOT (${BLOCKED_SQL}) GROUP BY check_kind`).all(repo.key) as { check_kind: string; n: number }[]) {
       backlog[r.check_kind] = r.n
     }
+    const blocked = (app.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE repo_key = ? AND ${BLOCKED_SQL}`).get(repo.key) as { n: number }).n
     const inFlight = (app.db.prepare(`SELECT COUNT(*) AS n FROM proposals WHERE repo_key = ? AND state IN (${IN_FLIGHT_SQL})`).get(repo.key) as { n: number }).n
     const prompt = arbiterPrompt({
       repo, worktree, groupPolicy: getGroup(app.db, repo.group_id).policy,
@@ -62,7 +65,7 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
         const reopened = last?.decision === 'reopen' && last.by === 'rule' && decisionsOf(app.db, finding.id).some((d) => d.decision === 'defer' || d.decision === 'decline') ? last.rationale : undefined
         return { finding, lean: def ? settingsFor(app, repo, def).lean : 'admit', reopened }
       }),
-      precedents: shown, backlog, inFlight,
+      precedents: shown, backlog, blocked, inFlight,
       openItems: openCount(app.db, repo.key), openItemsCap: app.config.current.schedule.open_items_per_repo,
     })
     const result = await drive(app, session, prompt, id)

@@ -2,7 +2,7 @@ import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { lastDecision, markProposed, parseJson, reconcile, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
+import { blockedFindings, lastDecision, markProposed, parseJson, reconcile, retryFinding, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
 import { applyRules, enqueueArbitration, pendingCount } from '../admission/index.js'
 import { forgeRow } from '../forges/index.js'
 import { commitIdentity, writeAccess } from '../repos/access.js'
@@ -10,7 +10,7 @@ import { git } from '../forges/gitcli.js'
 import { ownBranch, TRAILER_CHECK, TRAILER_ROUND } from '../forges/refs.js'
 import { driverFor } from '../inference/index.js'
 import { InferenceError } from '../inference/types.js'
-import { addItem, openAlert, openCount, resolveAlerts } from '../activity/index.js'
+import { addItem, blockedAlertCode, openAlert, openCount, resolveAlerts } from '../activity/index.js'
 import { getGroup, getRepo, settingsFor, standardsFor, type RepoRow } from '../repos/registry.js'
 import { authorPrompt, confirmPrompt, repairPrompt, roundPrompt } from './prompt.js'
 import type { Session } from './session.js'
@@ -23,6 +23,7 @@ import { installFixTools } from '../sandbox/workspace.js'
 import { LineMovedError } from '../repos/push.js'
 import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, type ProposalRow } from '../delivery/index.js'
 import { recordUsage, type UsageKind } from '../usage/index.js'
+import { enqueueRound } from '../scheduler/index.js'
 
 export interface QueueRow {
   id: string
@@ -333,11 +334,26 @@ export function maybePropose(app: App, repo: RepoRow, def: CheckDef, foreground 
  * become eligible again before their code changes (invariant 7 overridden for this check), a fix is
  * asked for, and the alert that reported the failed fix is closed: retrying is its answer.
  */
-export function retryFix(app: App, repo: RepoRow, def: CheckDef, by: string): { unblocked: number; result: string } {
-  const unblocked = unblockFindings(app.db, repo.key, def.kind)
-  logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${by}` })
-  resolveAlerts(app.db, [`job.${def.kind}`], 'retried', `retried by ${by}`, repo.key)
+export function retryFix(app: App, repo: RepoRow, def: CheckDef, by: string, note?: string): { unblocked: number; result: string } {
+  // A note goes to the next author beside each finding, as a single finding's retry does.
+  const withNote = note?.trim() ? blockedFindings(app.db, repo.key, def.kind).filter((f) => retryFinding(app.db, f.id, note)).length : 0
+  const unblocked = withNote + unblockFindings(app.db, repo.key, def.kind)
+  logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${by}${withNote ? ' with a note' : ''}` })
+  resolveAlerts(app.db, [`job.${def.kind}`, blockedAlertCode(def.kind)], 'retried', `retried by ${by}`, repo.key)
   return { unblocked, result: maybePropose(app, repo, def, true) }
+}
+
+/**
+ * The author changed nothing: most often it found the finding already fixed or no longer true
+ * ("already fixed on main", "no longer a dependency"). Its findings stay blocked (invariant 7), and
+ * a full round of the check is queued at once to confirm: a full round is authoritative, so what
+ * it no longer raises goes `gone` and the lamp clears; what it raises again stays blocked, with
+ * its alert, for a person. Without this, a stale finding held its lamp dim until its code changed,
+ * which for a finding about code already fixed is never.
+ */
+function verifyAfterNoChange(app: App, repo: RepoRow, def: CheckDef, n: number): void {
+  const { coalesced } = enqueueRound(app, { repo: repo.key, check: def.kind, scope: 'full', foreground: true, tier: 0, trigger: 'verify' })
+  logEvent(app.db, { code: 'NO_CHANGE_VERIFY', repo: repo.key, message: `${def.kind}: the fix changed nothing for ${n} finding(s); a full round checks whether they still hold${coalesced ? ' (joined a queued round)' : ''}` })
 }
 
 /**
@@ -468,6 +484,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
       const why = session.done?.status === 'cannot' ? session.done.text : 'the session made no change'
       endRound(app, roundId, { status: 'done', summary: `no change: ${why}`, report: why, usage: result.usage })
       failProposal(app, pid, why)
+      verifyAfterNoChange(app, repo, def, findings.length)
       return true
     }
     const summary = session.done?.text ?? result.text
