@@ -1125,7 +1125,7 @@ for the configure tools, and a read-only mode are not built. See [implementation
 ### 11.4 Quality
 
 How good each check's work is, over a window (1 to 365 days, default 30; the page offers 7, 30, 90 and 365), for one repo or the
-fleet: the **Quality** page, `GET /api/v1/quality?days=&repo=`, and `get_quality` (MCP and chat).
+fleet: the **Metrics** page, `GET /api/v1/quality?days=&repo=`, and `get_quality` (MCP and chat).
 It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is stored. Per check:
 
 - **Findings** raised in the window, by the state they are in now, and how many a **person
@@ -1154,7 +1154,7 @@ check's settings (armed, auto-submit, delivery) up or down.
 ### 11.5 Token usage
 
 What the model spent, per day, as the backend reported it (Touchstone requirements §25): the top
-of the **Quality** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP and chat).
+of the **Metrics** page, `GET /api/v1/usage?days=&repo=`, and `get_usage` (MCP and chat).
 
 - **One `usage` row per model call that does work**: every agent session (`drive`, `agent = 1`,
   the rows the hourly budget of §8.3 reads) and every chat answer (`agent = 0`, kind `chat`,

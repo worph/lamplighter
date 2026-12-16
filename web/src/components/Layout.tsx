@@ -8,7 +8,7 @@ const NAV = [
   { to: '/', label: 'Chat', icon: '💬', end: true },
   { to: '/repos', label: 'Repos', icon: '🏮' },
   { to: '/activity', label: 'Activity', icon: '📥' },
-  { to: '/quality', label: 'Quality', icon: '📊' },
+  { to: '/metrics', label: 'Metrics', icon: '📊' },
   { to: '/settings', label: 'Settings', icon: '⚙️' },
   { to: '/info', label: 'How it works', icon: '📖' },
 ]

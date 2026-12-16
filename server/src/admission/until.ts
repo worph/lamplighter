@@ -211,7 +211,7 @@ export function queueProbe(app: App, repo: RepoRow, parent: FindingRow, lead: Le
   logEvent(app.db, { code: 'LEAD_PROBED', repo: repo.key, message: `${lead.check} probe of ${file}: ${lead.claim}`, detail: { finding: parent.id } })
 }
 
-/** The `until` kinds, for the Quality page and the Not now list. */
+/** The `until` kinds, for the Metrics page and the Not now list. */
 export function kindOf(h: Held): UntilKind | 'none' {
   return h.until ? untilKind(h.until) : 'none'
 }

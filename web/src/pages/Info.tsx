@@ -142,7 +142,7 @@ export default function Info() {
           resolved default → group → repository. A repository’s own <code className="font-mono text-xs">.lamplighter/config.yaml</code> can
           only narrow them (turn a check off, a gentler delivery, require approval), never widen them, and{' '}
           <code className="font-mono text-xs">.lamplighter/checks/&lt;check&gt;.md</code> adds its own guidance to a check’s prompts. The{' '}
-          <Link className="underline text-amber-700 dark:text-amber-400" to="/quality">Quality</Link> page shows how often fixes land
+          <Link className="underline text-amber-700 dark:text-amber-400" to="/metrics">Metrics</Link> page shows how often fixes land
           and what they cost.
         </p>
       </Card>

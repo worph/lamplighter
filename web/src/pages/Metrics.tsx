@@ -115,7 +115,7 @@ function NotNowCard({ checks }: { checks: CheckQuality[] }) {
   )
 }
 
-export default function Quality() {
+export default function Metrics() {
   const [days, setDays] = useState(30)
   const [repo, setRepo] = useState('')
   const repos = useQuery({ queryKey: ['repos'], queryFn: api.repos })
@@ -125,7 +125,7 @@ export default function Quality() {
   return (
     <div className="space-y-4 max-w-6xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Quality</h1>
+        <h1 className="text-xl font-semibold">Metrics</h1>
         <div className="flex gap-2">
           <select className={`${inputCls} !w-auto text-sm`} value={repo} onChange={(e) => setRepo(e.target.value)}>
             <option value="">the fleet</option>
