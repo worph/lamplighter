@@ -135,6 +135,21 @@ describe('the quality report', () => {
     expect(r.checks.map((c) => c.check)).toEqual(['bugs'])
   })
 
+  it('a capacity deferral made while the repo had room is not met until its backlog moves', async () => {
+    const s = await setup()
+    // The arbiter deferred it until the repo has room, while it already had room.
+    const f = s.finding('bugs', 'deferred')
+    s.app.db
+      .prepare("INSERT INTO decisions (id, finding_id, decision, by, actor, rationale, input_hash, check_revision, until, at) VALUES ('dc', ?, 'defer', 'arbiter', 'x', 'r', 'h', 1, ?, ?)")
+      .run(f, JSON.stringify({ capacity: true }), iso(HOUR))
+    const met = async () => (await qualityReport(s.app, { days: 30 })).checks.find((c) => c.check === 'bugs')!.met_not_judged
+    // The sweep leaves it alone: the backlog has not moved since the decision.
+    expect(await met()).toBe(0)
+    // Once a finding of the repo settles after the decision, and the repo has room, it is due.
+    s.finding('bugs', 'fixed', 1000)
+    expect(await met()).toBe(1)
+  })
+
   it('counts dismissals over the findings raised in the window, as the page shows them as a share of those', async () => {
     const s = await setup()
     s.finding('bugs', 'open')

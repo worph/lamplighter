@@ -6,7 +6,7 @@ import { TRAILER_ROUND } from '../forges/refs.js'
 import { IN_FLIGHT, type ProposalState } from '../delivery/index.js'
 import type { RepoRow } from '../repos/registry.js'
 import type { UntilKind } from '../findings/index.js'
-import { hasCapacity, heldFindings, kindOf, metCondition } from '../admission/until.js'
+import { capacityMet, heldFindings, kindOf, metCondition } from '../admission/until.js'
 
 /**
  * How good the work of each check is (architecture §11.4): what its findings became, what its
@@ -299,7 +299,7 @@ function tallyWaiting(app: App, w: Window, row: Row): void {
     const list = ages.get(key) ?? []
     list.push((t - Date.parse(h.at)) / DAY_MS)
     ages.set(key, list)
-    if (h.f.duplicate_of ? false : metCondition(app, h, { at: t, capacity: (r) => hasCapacity(app, r) })) row(h.f.check_kind).met_not_judged++
+    if (h.f.duplicate_of ? false : metCondition(app, h, { at: t, capacity: (r, since) => capacityMet(app, r, since) })) row(h.f.check_kind).met_not_judged++
   }
   for (const [key, list] of ages) {
     const [check, kind] = key.split('|') as [string, UntilKind | 'declined' | 'none']

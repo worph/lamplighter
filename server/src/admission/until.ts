@@ -84,7 +84,7 @@ export function backlogMovedSince(app: App, repo: string, since: string): boolea
 }
 
 /** A `capacity` deferral's condition: the backlog moved since the decision, and the repo has room now. */
-function capacityMet(app: App, repo: string, since: string): boolean {
+export function capacityMet(app: App, repo: string, since: string): boolean {
   return backlogMovedSince(app, repo, since) && hasCapacity(app, repo)
 }
 
