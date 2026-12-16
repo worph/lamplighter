@@ -748,9 +748,10 @@ proposal is delivered on its own. See [implementation.md §7](implementation.md#
 | GitHub | org/repo webhook `push` on the line → `POST /hooks/github/<forge>` (HMAC verified) | `diff` rounds of every check with `diff` in its scopes |
 | Gitea | org/repo webhook `push` → `POST /hooks/gitea/<forge>` | same |
 
-**Behind AppShield (the store listing) webhooks cannot arrive:** the store opens no machine path
-through the gate (`appshield-wiring`), so a Yundera box relies on polling. The receivers stay for
-deployments that route `/hooks/*` to the backend themselves.
+**Behind AppShield (the store listing) webhooks cannot arrive:** the store opens no webhook path
+through the gate (`appshield-wiring`; the only open path is the `/status` probe), so a Yundera
+box relies on polling. The receivers stay for deployments that route `/hooks/*` to the backend
+themselves.
 | bare git | `git ls-remote` poll per repo, interval from settings (default 15 min) | same |
 | rotation | the scheduler tick | `full` rounds, stalest first (§8.2) |
 | request | a person, the chat, or MCP `request_round` | goes to the front, like Touchstone's requests |
