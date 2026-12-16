@@ -13,7 +13,7 @@ services:
   # shared network because it calls the box's Beacon (and through it the shared claude-code
   # container), and because that agent calls back into its workspace endpoint.
   lamplighter-backend:
-    image: ghcr.io/worph/lamplighter:0.21.4
+    image: ghcr.io/worph/lamplighter:0.21.5
     container_name: lamplighter-backend
     hostname: lamplighter-backend
     restart: unless-stopped
@@ -152,8 +152,10 @@ services:
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
-      # No ALLOWED_PATHS: forge push webhooks would be a machine path, and the store opens
-      # none through the gate. Lamplighter polls each remote instead (Settings → Schedule).
+      # Only /status is open without a login: /status/activity, a probe for an uptime monitor
+      # (200 while nothing in Activity waits on a person, 503 otherwise; counts only, no titles).
+      # Forge push webhooks stay closed: Lamplighter polls each remote instead (Settings → Schedule).
+      ALLOWED_PATHS: "status"
     volumes:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       # Inside the app folder so backup and uninstall cover it; the backend sees it as /DATA/gate
@@ -201,7 +203,7 @@ x-compose-app:
       change:
         apply: env
   id: lamplighter
-  version: "0.21.4"
+  version: "0.21.5"
   routes:
     - { service: lamplighter, name: lamplighter, upstream-port: 80 }
   title:
