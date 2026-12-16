@@ -110,7 +110,9 @@ corepack@latest`); the logs were not read.
 On every repository the arbiter defers "add a `pull_request` CI trigger" as infrastructure the maintainer owns,
 while the build check pins apt versions and base digests, which is that same infrastructure. Root-user and CI
 findings are held for a person (reasonable: they change deployments); pinning, which also changes how builds
-fail, goes straight to `main`.
+fail, went straight to `main`. Since a3e80c5 (2026-12-14) the arbiter's prompt defers `unreproducible-build`
+with `until: person` ("Pin base images and packages?"), like `missing-ci` and root containers. This study did not
+check whether the pins in §3 landed before that change or despite it, so read R4 against the code as it is now.
 
 ## 5. Cost
 
