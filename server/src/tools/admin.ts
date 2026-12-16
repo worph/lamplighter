@@ -10,7 +10,7 @@ import { personDecides, policyChanged, watchAdmission } from '../admission/index
 import { listItems } from '../activity/index.js'
 import { addRepo, getGroup, getRepo, listRepos, parseSettings, setCheckSettings, setPolicy, setStandards, standardsFor } from '../repos/registry.js'
 import { enqueueRound } from '../scheduler/index.js'
-import { maybePropose, retryFix } from '../sessions/engine.js'
+import { maybePropose, retryFix, retryOneFinding } from '../sessions/engine.js'
 import { checkForge, writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { qualityReport } from '../quality/index.js'
@@ -221,12 +221,20 @@ export const ADMIN_TOOLS: AdminTool[] = [
   }),
   tool({
     name: 'retry_fix', title: 'Retry a failed fix', scope: 'both',
-    description: 'Make the findings of one check on one repo that a failed fix blocked eligible again before their code changes (the Retry button), and ask for a fix. Use it once the cause of the failure is gone; otherwise the next attempt fails the same way.',
-    schema: z.object({ repo: z.string(), check: kind }),
-    async run(app, { repo, check }, caller) {
+    description: 'Make the findings of one check on one repo that a failed fix blocked eligible again before their code changes (the Retry button), and ask for a fix. Use it once the cause of the failure is gone, or give a note that tells the next author what to do differently; otherwise the next attempt fails the same way.',
+    schema: z.object({ repo: z.string(), check: kind, note: z.string().max(2000).optional().describe('Guidance the next author follows for each blocked finding, e.g. which package to upgrade or what must not change.') }),
+    async run(app, { repo, check, note }, caller) {
       const def = app.checks.get(check)
       if (!def) throw new Error(`no check ${check}`)
-      return retryFix(app, getRepo(app.db, repo), def, caller)
+      return retryFix(app, getRepo(app.db, repo), def, caller, note)
+    },
+  }),
+  tool({
+    name: 'retry_finding', title: 'Retry one finding', scope: 'both',
+    description: 'Ask for a fix of one admitted finding that is in no proposal (blocked after a failed fix, or retried and not yet picked up), optionally with a note the next author follows (Retry with a note on the repo page). A new note replaces the finding\'s earlier one; an empty note clears it. Refused for a finding in another state or already in a proposal.',
+    schema: z.object({ id: z.string(), note: z.string().max(2000).optional().describe('Guidance the next author follows, e.g. which package to upgrade or what must not change.') }),
+    async run(app, { id, note }, caller) {
+      return retryOneFinding(app, id, caller, note)
     },
   }),
   tool({

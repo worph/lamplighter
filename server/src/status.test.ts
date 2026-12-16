@@ -256,6 +256,29 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     await expect(retry.run(app, { repo: 'f~r', check: 'nope' } as never, 'mcp')).rejects.toThrow(/no check/)
   })
 
+  it('the admin MCP retries with a note, for a check or for one finding', async () => {
+    const { adminTool } = await import('./tools/admin.js')
+    const { app, finding } = setup()
+    const blocked = finding({ blocked: true })
+    const out = (await adminTool('retry_fix')!.run(app, { repo: 'f~r', check: 'docs', note: 'upgrade the parent package' } as never, 'mcp')) as { unblocked: number }
+    expect(out.unblocked).toBe(1)
+    expect(getFinding(app.db, blocked)).toMatchObject({ blocked_input: null, guidance: 'upgrade the parent package' })
+    expect((app.db.prepare("SELECT message FROM events WHERE code = 'FINDINGS_RETRIED'").get() as { message: string }).message).toBe('1 blocked docs finding(s) made eligible again by mcp with a note')
+
+    // One finding: retried (no longer blocked) and not yet picked up, a note can still be added.
+    const one = adminTool('retry_finding')!
+    expect(one.scope).toBe('both')
+    expect(await one.run(app, { id: blocked, note: 'keep the output byte-identical' } as never, 'mcp')).toEqual({ result: expect.any(String) })
+    expect(getFinding(app.db, blocked)!.guidance).toBe('keep the output byte-identical')
+    expect((app.db.prepare("SELECT message FROM events WHERE code = 'FINDING_RETRIED'").get() as { message: string }).message).toMatch(/retried by mcp with a note$/)
+
+    // Not in a proposal and admitted only: anything else is refused, and its note is not stored.
+    app.db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p9' WHERE id = ?").run(blocked)
+    await expect(one.run(app, { id: blocked, note: 'other' } as never, 'mcp')).rejects.toThrow(/in a proposal: nothing to retry/)
+    expect(getFinding(app.db, blocked)!.guidance).toBe('keep the output byte-identical')
+    await expect(one.run(app, { id: 'f_nope' } as never, 'mcp')).rejects.toThrow(/no finding/)
+  })
+
   it('retry with a note unblocks one finding, and the next author reads both', () => {
     const { app, finding, proposal, repo } = setup()
     const a = finding()

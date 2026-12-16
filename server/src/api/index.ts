@@ -13,13 +13,13 @@ import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentia
 import { driverFor } from '../inference/index.js'
 import { AWAITING_KINDS, blockedAlertCode, getItem, listItems, resolveAlerts, resolveItem } from '../activity/index.js'
 import { checkReason, type Reason } from '../repos/status.js'
-import { blockedFindings, getFinding, retryFinding } from '../findings/index.js'
+import { blockedFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsFor, settingsDetail, standardsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
 import { probeSandbox } from '../sandbox/index.js'
 import { enqueueRound } from '../scheduler/index.js'
-import { maybePropose, retryFix } from '../sessions/engine.js'
+import { maybePropose, retryFix, retryOneFinding } from '../sessions/engine.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
 import { SETTING, getSetting, masked, setSetting } from '../settings.js'
 import { randomBytes } from 'node:crypto'
@@ -250,13 +250,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
   f.post('/api/v1/findings/:id/retry', async (req) => {
     const id = (req.params as { id: string }).id
     const { note } = z.object({ note: z.string().max(2000).optional() }).parse(req.body ?? {})
-    const before = getFinding(app.db, id)
-    if (!before) throw Object.assign(new Error(`no finding ${id}`), { statusCode: 404 })
-    if (!retryFinding(app.db, id, note)) throw Object.assign(new Error(`finding is ${before.state}${before.proposal_id ? ', in a proposal' : ''}: nothing to retry`), { statusCode: 409 })
-    const def = app.checks.get(before.check_kind)
-    if (!def) throw new Error(`no check ${before.check_kind}`)
-    logEvent(app.db, { code: 'FINDING_RETRIED', repo: before.repo_key, message: `${before.title}: retried by a person${note?.trim() ? ' with a note' : ''}`, detail: { finding: id } })
-    return { result: maybePropose(app, getRepo(app.db, before.repo_key), def, true) }
+    return retryOneFinding(app, id, 'a person', note)
   })
 
   f.post('/api/v1/repos/:key/fetch', async (req) => {

@@ -1114,7 +1114,8 @@ deleted by delivery itself (§9).
 |---|---|
 | `list_repos`, `get_repo`, `list_findings`, `get_finding`, `get_round_report`, `list_activity`, `get_proposal`, `get_schedule`, `get_quality(repo?, days?)`, `get_usage(repo?, days?)`, `list_checks` | read |
 | `request_round(repo, check, scope?)`, `request_fix(repo, check)` | request: queued, never run inline |
-| `retry_fix(repo, check)` | the Retry button: findings a failed fix blocked are eligible again before their input changes (invariant 7 overridden for that check), then a fix is requested |
+| `retry_fix(repo, check, note?)` | the Retry button: findings a failed fix blocked are eligible again before their input changes (invariant 7 overridden for that check), then a fix is requested; a note goes to the next author as guidance for each of them |
+| `retry_finding(id, note?)` | Retry (with a note) on one finding: admitted and in no proposal, so a note can still be added after a Retry until the fix starts |
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
 | `list_questions(repo?)`, `answer_question(id, answer, scope?)` | judgement on a question left to a person (§6.6): the answer is an option, free text or *no*; `scope` (`repo`, `group` or `fleet`, default `repo`) answers every finding grouped with it |

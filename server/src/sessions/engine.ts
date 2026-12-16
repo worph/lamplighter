@@ -2,7 +2,7 @@ import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { blockedFindings, lastDecision, markProposed, parseJson, reconcile, retryFinding, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
+import { blockedFindings, getFinding, lastDecision, markProposed, parseJson, reconcile, retryFinding, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
 import { applyRules, enqueueArbitration, pendingCount } from '../admission/index.js'
 import { forgeRow } from '../forges/index.js'
 import { commitIdentity, writeAccess } from '../repos/access.js'
@@ -341,6 +341,20 @@ export function retryFix(app: App, repo: RepoRow, def: CheckDef, by: string, not
   logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${by}${withNote ? ' with a note' : ''}` })
   resolveAlerts(app.db, [`job.${def.kind}`, blockedAlertCode(def.kind)], 'retried', `retried by ${by}`, repo.key)
   return { unblocked, result: maybePropose(app, repo, def, true) }
+}
+
+/**
+ * A person retries one finding (Retry on the repo page, `retry_finding`), optionally with a note
+ * the next author follows: it must be admitted and in no proposal. A fix is asked for.
+ */
+export function retryOneFinding(app: App, id: string, by: string, note?: string): { result: string } {
+  const before = getFinding(app.db, id)
+  if (!before) throw Object.assign(new Error(`no finding ${id}`), { statusCode: 404 })
+  if (!retryFinding(app.db, id, note)) throw Object.assign(new Error(`finding is ${before.state}${before.proposal_id ? ', in a proposal' : ''}: nothing to retry`), { statusCode: 409 })
+  const def = app.checks.get(before.check_kind)
+  if (!def) throw new Error(`no check ${before.check_kind}`)
+  logEvent(app.db, { code: 'FINDING_RETRIED', repo: before.repo_key, message: `${before.title}: retried by ${by}${note?.trim() ? ' with a note' : ''}`, detail: { finding: id } })
+  return { result: maybePropose(app, getRepo(app.db, before.repo_key), def, true) }
 }
 
 /**
