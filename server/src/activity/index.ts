@@ -55,8 +55,17 @@ export function hasOpenAlert(db: Db, code: string, repo?: string): boolean {
 /**
  * One open alert per code (and repo), so an outage is one item rather than one per round. A
  * repo's alert (`repo` set) shows on that repo's page and counts toward its attention cap.
+ * A `job.<check>` alert reports the latest failed job: a later failure takes over its title, body
+ * and time, so `recoverJobAlerts` waits for a job of that kind that ended well after it.
  */
 export function openAlert(db: Db, code: string, title: string, body: string, repo?: string): void {
+  if (code.startsWith('job.')) {
+    const open = db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key IS ?").get(code, repo ?? null) as { id: string } | undefined
+    if (open) {
+      db.prepare('UPDATE activity SET title = ?, body = ?, created_at = ? WHERE id = ?').run(title, body, now(), open.id)
+      return
+    }
+  }
   if (!hasOpenAlert(db, code, repo)) addItem(db, { kind: 'alert', ref: code, title, body, repo })
 }
 

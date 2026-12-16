@@ -97,6 +97,26 @@ describe('the attention cap', () => {
     expect(listItems(db, { state: 'resolved' })[0]).toMatchObject({ check_kind: 'docs', resolution: 'recovered' })
   })
 
+  it('a later failure restarts the alert, so only a job that ended well after it closes it', () => {
+    const { db } = setup()
+    const round = (id: string, check: string, kind: string, status: string, at: string) =>
+      db.prepare("INSERT INTO rounds (id, repo_key, check_kind, check_revision, kind, scope, head_sha, trigger, status, started_at) VALUES (?, 'f~r', ?, 1, ?, 'full', 'abc', 'round', ?, ?)").run(id, check, kind, status, at)
+    // Author job N failed; author job N+1's round ended done, then its validation threw.
+    openAlert(db, 'job.docs', 'A author job failed', 'job N', 'f~r')
+    db.prepare("UPDATE activity SET created_at = '2020-01-01T00:00:00.000Z'").run()
+    round('ra', 'docs', 'author', 'done', '2020-01-01T00:00:01.000Z')
+    openAlert(db, 'job.docs', 'A author job failed', 'job N+1', 'f~r')
+    // A round job failed, then an author job on the same check: the alert names the author job.
+    openAlert(db, 'job.cve', 'A round job failed', 'round', 'f~r')
+    openAlert(db, 'job.cve', 'A author job failed', 'author', 'f~r')
+    round('rb', 'cve', 'round', 'done', new Date(Date.now() + 60_000).toISOString())
+    expect(recoverJobAlerts(db)).toBe(0)
+    expect(listItems(db, { state: 'open', repo: 'f~r' }).map((i) => [i.check_kind, i.title, i.body]).sort()).toEqual([
+      ['cve', 'A author job failed', 'author'],
+      ['docs', 'A author job failed', 'job N+1'],
+    ])
+  })
+
   it('box-wide alerts close by code, and a repo alert with the same code is left alone', () => {
     const { db } = setup()
     openAlert(db, 'inference.missing', 'Inference backend unreachable', 'x')
