@@ -4,15 +4,17 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
 import { afterAll, describe, expect, it } from 'vitest'
 import { backfillBlockedAlerts, listItems, openCount, recoverBlockedAlerts } from './activity/index.js'
 import { personDecides } from './admission/index.js'
+import { registerApi } from './api/index.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { failProposal } from './delivery/index.js'
-import { getFinding, reconcile } from './findings/index.js'
+import { decisionsOf, getFinding, reconcile } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo, type RepoRow } from './repos/registry.js'
 import { retryFix, runAuthor, type QueueRow } from './sessions/engine.js'
@@ -129,6 +131,56 @@ describe('findings a failed fix blocked ask a person in Activity', () => {
   })
 })
 
+describe('the blocked-findings actions over the API', () => {
+  const api = (app: App) => {
+    const f = Fastify()
+    registerApi(f, app)
+    return f
+  }
+
+  it('Dismiss takes every blocked finding of the check, with the reason, and closes its alert; nothing else', async () => {
+    const { app, db, finding, proposal, alerts } = setup()
+    const a = finding()
+    const b = finding()
+    proposal('p1', [a, b])
+    failProposal(app, 'p1', 'validation: still reported')
+    const notBlocked = finding()
+    const otherCheck = finding({ blocked: true })
+    db.prepare("UPDATE findings SET check_kind = 'build' WHERE id = ?").run(otherCheck)
+    const f = api(app)
+    const url = '/api/v1/repos/f~r/checks/docs/dismiss-blocked'
+    const short = await f.inject({ method: 'POST', url, payload: { reason: 'no' } })
+    expect(short.statusCode).toBe(400)
+    expect([getFinding(db, a)!.state, getFinding(db, b)!.state]).toEqual(['admitted', 'admitted'])
+    expect(alerts()).toHaveLength(1)
+    const res = await f.inject({ method: 'POST', url, payload: { reason: 'Kept on purpose.' } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ dismissed: 2 })
+    for (const id of [a, b]) {
+      expect(getFinding(db, id)!.state).toBe('dismissed')
+      expect(decisionsOf(db, id)[0]).toMatchObject({ decision: 'dismiss' })
+      expect(decisionsOf(db, id)[0]!.rationale).toContain('Kept on purpose.')
+    }
+    expect(getFinding(db, notBlocked)).toMatchObject({ state: 'admitted', blocked_input: null })
+    expect(getFinding(db, otherCheck)).toMatchObject({ state: 'admitted', check_kind: 'build', blocked_input: 'h' })
+    expect(alerts()).toEqual([])
+    expect(alerts('resolved')).toMatchObject([{ resolution: 'dismissed', reason: 'Kept on purpose.' }])
+    await f.close()
+  })
+
+  it('Retry hands its note to the next author', async () => {
+    const { app, db, finding, proposal } = setup()
+    const a = finding()
+    proposal('p1', [a])
+    failProposal(app, 'p1', 'validation: still reported')
+    const f = api(app)
+    const res = await f.inject({ method: 'POST', url: '/api/v1/repos/f~r/checks/docs/retry', payload: { note: 'Upgrade the SDK that pins zod.' } })
+    expect(res.statusCode).toBe(200)
+    expect(getFinding(db, a)).toMatchObject({ blocked_input: null, guidance: 'Upgrade the SDK that pins zod.' })
+    await f.close()
+  })
+})
+
 describe('an author that changes nothing', () => {
   const servers: Server[] = []
   afterAll(() => servers.forEach((s) => s.close()))
@@ -152,4 +204,3 @@ describe('an author that changes nothing', () => {
     expect(recoverBlockedAlerts(db)).toBe(1)
   })
 })
-

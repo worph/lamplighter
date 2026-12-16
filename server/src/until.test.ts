@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { addItem } from './activity/index.js'
 import { personDecides } from './admission/index.js'
 import { backfillUntil, metNotJudged, sweepUntil } from './admission/until.js'
 import { Checks } from './checks/index.js'
@@ -116,6 +117,39 @@ describe('not now, until (§6.6)', () => {
     set(busy, 'fixed')
     expect(sweepUntil(app)).toBe(1)
     expect([state(wait), state(blocked)]).toEqual(['open', 'admitted'])
+  })
+
+  it('capacity: judged again when the proposal it sat behind ends without settling its finding', () => {
+    const { app, db, finding, put, state } = setup()
+    const work = finding({ repo_key: 'f~s', state: 'proposed' })
+    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, state, delivery, finding_ids, created_at, updated_at) VALUES ('p1', 'f~s', 'docs', 'lamplighter/docs/x', 'abc', 'validating', 'push', ?, 'now', 'now')").run(JSON.stringify([work]))
+    db.prepare("UPDATE findings SET proposal_id = 'p1' WHERE id = ?").run(work)
+    const wait = finding({ repo_key: 'f~s' })
+    put(wait, { capacity: true })
+    expect(sweepUntil(app)).toBe(0)
+    expect(metNotJudged(app)).toBe(0)
+    // The fix fails: its finding goes back admitted and blocked, not settled (0.21.3).
+    db.prepare("UPDATE proposals SET state = 'failed', updated_at = ? WHERE id = 'p1'").run(later())
+    db.prepare("UPDATE findings SET state = 'admitted', proposal_id = NULL, blocked_input = input_hash, failed_by = 'p1' WHERE id = ?").run(work)
+    expect(metNotJudged(app)).toBe(1)
+    expect(sweepUntil(app)).toBe(1)
+    expect([state(wait), state(work)]).toEqual(['open', 'admitted'])
+    expect(metNotJudged(app)).toBe(0)
+  })
+
+  it('capacity: judged again when a person resolves an item that held the repo at its attention cap', () => {
+    const { app, db, finding, put, state } = setup()
+    const cap = app.config.current.schedule.open_items_per_repo
+    const items = Array.from({ length: cap }, (_, i) => addItem(db, { kind: 'alert', repo: 'f~s', ref: `a.${i}`, title: `alert ${i}` }))
+    const wait = finding({ repo_key: 'f~s' })
+    put(wait, { capacity: true })
+    expect(sweepUntil(app)).toBe(0)
+    expect(metNotJudged(app)).toBe(0)
+    db.prepare("UPDATE activity SET state = 'resolved', resolution = 'done', resolved_at = ? WHERE id = ?").run(later(), items[0]!.id)
+    expect(metNotJudged(app)).toBe(1)
+    expect(sweepUntil(app)).toBe(1)
+    expect(state(wait)).toBe('open')
+    expect(metNotJudged(app)).toBe(0)
   })
 
   it('a finding the decision cites, settled since, revives it; settled before, does not', () => {
