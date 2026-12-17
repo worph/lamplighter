@@ -40,6 +40,24 @@ function def<S extends z.ZodTypeAny>(d: ToolDef<S>): ToolDef<S> {
 }
 
 /** A deferral's `until` must name exactly one condition the backend can check (§6.6). */
+/** Throws unless a decline's duplicate_of names another live, non-duplicate finding of the same check. */
+function checkDuplicate(brief: ArbiterBrief, c: { check: string }, d: { finding_id: string; decision: string; duplicate_of: string }): void {
+  if (d.decision !== 'decline') throw new ToolInputError('only a decline names duplicate_of: a duplicate is declined, and follows its twin')
+  const twin = d.duplicate_of === d.finding_id ? undefined : brief.finding?.(d.duplicate_of)
+  if (!twin) throw new ToolInputError(`${d.duplicate_of} is not another finding of this repository`)
+  if (twin.check !== c.check) throw new ToolInputError(`${d.duplicate_of} is a ${twin.check} finding: a duplicate is of the same check`)
+  if (twin.duplicate_of) throw new ToolInputError(`${d.duplicate_of} is itself a duplicate of ${twin.duplicate_of}: name that one`)
+  if (['declined', 'dismissed', 'gone'].includes(twin.state)) throw new ToolInputError(`${d.duplicate_of} is ${twin.state}: nothing carries the work, so judge this one on its own`)
+}
+
+/** Throws unless a defer's or decline's lead names a check enabled here and one of its categories. */
+function checkLead(brief: ArbiterBrief, d: { decision: string; lead: { check: string; category: string } }): void {
+  if (d.decision === 'admit') throw new ToolInputError('a lead goes with a defer or a decline: an admitted finding is fixed whole')
+  const cats = brief.checks?.get(d.lead.check)
+  if (!cats) throw new ToolInputError(`lead.check must be a check enabled here: ${[...(brief.checks?.keys() ?? [])].join(', ')}`)
+  if (!cats.includes(d.lead.category)) throw new ToolInputError(`lead.category must be one of: ${cats.join(', ')}`)
+}
+
 function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Until {
   const named = u ? (['lands', 'capacity', 'person', 'date'] as const).filter((k) => u[k] !== undefined) : []
   if (named.length !== 1) {
@@ -213,19 +231,11 @@ export const WORKSPACE_TOOLS = [
       if (d.decision === 'defer') out.until = checkUntil(brief, d.finding_id, d.until)
       else if (d.until) throw new ToolInputError('only a defer gives until')
       if (d.duplicate_of) {
-        if (d.decision !== 'decline') throw new ToolInputError('only a decline names duplicate_of: a duplicate is declined, and follows its twin')
-        const twin = d.duplicate_of === d.finding_id ? undefined : brief.finding?.(d.duplicate_of)
-        if (!twin) throw new ToolInputError(`${d.duplicate_of} is not another finding of this repository`)
-        if (twin.check !== c.check) throw new ToolInputError(`${d.duplicate_of} is a ${twin.check} finding: a duplicate is of the same check`)
-        if (twin.duplicate_of) throw new ToolInputError(`${d.duplicate_of} is itself a duplicate of ${twin.duplicate_of}: name that one`)
-        if (['declined', 'dismissed', 'gone'].includes(twin.state)) throw new ToolInputError(`${d.duplicate_of} is ${twin.state}: nothing carries the work, so judge this one on its own`)
+        checkDuplicate(brief, c, { ...d, duplicate_of: d.duplicate_of })
         out.duplicate_of = d.duplicate_of
       }
       if (d.lead) {
-        if (d.decision === 'admit') throw new ToolInputError('a lead goes with a defer or a decline: an admitted finding is fixed whole')
-        const cats = brief.checks?.get(d.lead.check)
-        if (!cats) throw new ToolInputError(`lead.check must be a check enabled here: ${[...(brief.checks?.keys() ?? [])].join(', ')}`)
-        if (!cats.includes(d.lead.category)) throw new ToolInputError(`lead.category must be one of: ${cats.join(', ')}`)
+        checkLead(brief, { ...d, lead: d.lead })
         out.lead = d.lead
       }
       brief.decisions.push(out)

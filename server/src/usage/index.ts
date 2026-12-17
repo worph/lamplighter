@@ -100,24 +100,50 @@ export interface UsageSummary {
 
 const KINDS = new Set<string>(USAGE_KINDS)
 
-/** Pure: rows in, the per-day summary out. Every day of the window gets a bucket, empty ones too. */
-export function summarizeUsage(rows: readonly UsageRow[], days: number, at: Date, since: string | null = null): UsageSummary {
-  const span = Math.max(1, Math.min(365, Math.floor(days) || 1))
+/** One empty bucket per day of the `span` days that end on `at`'s UTC day, oldest first. */
+function emptyDays(span: number, at: Date): Map<string, UsageDay> {
   const today = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())
   const buckets = new Map<string, UsageDay>()
   for (let t = today - (span - 1) * DAY_MS; t <= today; t += DAY_MS) {
     const day = new Date(t).toISOString().slice(0, 10)
     buckets.set(day, { day, calls: 0, unreported: 0, in: 0, out: 0, cache_read: 0, cost_usd: 0, by_kind: {} })
   }
+  return buckets
+}
+
+/** Folds a row with token counts into its day, its kind and the totals (its call is already counted). */
+function addRow(b: UsageDay, totals: UsageSummary['totals'], r: UsageRow): void {
+  const tin = r.tokens_in ?? 0
+  const tout = r.tokens_out ?? 0
+  const cost = r.cost_usd ?? 0
+  b.in += tin
+  b.out += tout
+  b.cache_read += r.cache_read ?? 0
+  b.cost_usd += cost
+  const kind = (r.kind && KINDS.has(r.kind) ? r.kind : 'round') as UsageKind
+  const k = (b.by_kind[kind] ??= { in: 0, out: 0 })
+  k.in += tin
+  k.out += tout
+  totals.in += tin
+  totals.out += tout
+  totals.cache_read += r.cache_read ?? 0
+  totals.cache_write += r.cache_write ?? 0
+  totals.cost_usd += cost
+}
+
+/** Pure: rows in, the per-day summary out. Every day of the window gets a bucket, empty ones too. */
+export function summarizeUsage(rows: readonly UsageRow[], days: number, at: Date, since: string | null = null): UsageSummary {
+  const span = Math.max(1, Math.min(365, Math.floor(days) || 1))
+  const buckets = emptyDays(span, at)
   const totals = { calls: 0, unreported: 0, in: 0, out: 0, cache_read: 0, cache_write: 0, cost_usd: 0 }
   const repos = new Map<string, UsageSubject>()
   const checks = new Map<string, UsageSubject>()
-  const add = (m: Map<string, UsageSubject>, name: string, tin: number, tout: number, cost: number) => {
+  const add = (m: Map<string, UsageSubject>, name: string, r: UsageRow) => {
     const s = m.get(name) ?? { name, calls: 0, in: 0, out: 0, cost_usd: 0 }
     s.calls += 1
-    s.in += tin
-    s.out += tout
-    s.cost_usd += cost
+    s.in += r.tokens_in ?? 0
+    s.out += r.tokens_out ?? 0
+    s.cost_usd += r.cost_usd ?? 0
     m.set(name, s)
   }
 
@@ -131,24 +157,9 @@ export function summarizeUsage(rows: readonly UsageRow[], days: number, at: Date
       totals.unreported += 1
       continue
     }
-    const tin = r.tokens_in ?? 0
-    const tout = r.tokens_out ?? 0
-    const cost = r.cost_usd ?? 0
-    b.in += tin
-    b.out += tout
-    b.cache_read += r.cache_read ?? 0
-    b.cost_usd += cost
-    const kind = (r.kind && KINDS.has(r.kind) ? r.kind : 'round') as UsageKind
-    const k = (b.by_kind[kind] ??= { in: 0, out: 0 })
-    k.in += tin
-    k.out += tout
-    totals.in += tin
-    totals.out += tout
-    totals.cache_read += r.cache_read ?? 0
-    totals.cache_write += r.cache_write ?? 0
-    totals.cost_usd += cost
-    if (r.repo_key) add(repos, r.repo_key, tin, tout, cost)
-    if (r.check_kind) add(checks, r.check_kind, tin, tout, cost)
+    addRow(b, totals, r)
+    if (r.repo_key) add(repos, r.repo_key, r)
+    if (r.check_kind) add(checks, r.check_kind, r)
   }
 
   const top = (m: Map<string, UsageSubject>) => [...m.values()].sort((a, b) => b.in + b.out - (a.in + a.out)).slice(0, TOP)

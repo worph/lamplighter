@@ -40,13 +40,8 @@ interface Declared {
   prod: boolean
 }
 
-/**
- * The root package.json and its npm workspaces (`dir`, `dir/*`), their dependencies merged. A
- * workspace's dependencies on its siblings are the project itself, not packages to judge.
- */
-export function declared(worktree: string): { root: PackageJson; deps: Map<string, Declared> } | undefined {
-  const root = readJson<PackageJson>(worktree, 'package.json')
-  if (!root) return undefined
+/** The directories the root's npm workspace patterns name (`dir`, `dir/*`), exclusions (`!…`) left out. */
+function workspaceDirs(worktree: string, root: PackageJson): string[] {
   const patterns = (Array.isArray(root.workspaces) ? root.workspaces : (root.workspaces?.packages ?? [])).filter((p) => !p.startsWith('!'))
   const dirs: string[] = []
   for (const p of patterns) {
@@ -56,6 +51,17 @@ export function declared(worktree: string): { root: PackageJson; deps: Map<strin
       for (const d of readdirSync(join(worktree, base), { withFileTypes: true })) if (d.isDirectory()) dirs.push(`${base}/${d.name}`)
     }
   }
+  return dirs
+}
+
+/**
+ * The root package.json and its npm workspaces (`dir`, `dir/*`), their dependencies merged. A
+ * workspace's dependencies on its siblings are the project itself, not packages to judge.
+ */
+export function declared(worktree: string): { root: PackageJson; deps: Map<string, Declared> } | undefined {
+  const root = readJson<PackageJson>(worktree, 'package.json')
+  if (!root) return undefined
+  const dirs = workspaceDirs(worktree, root)
   const manifests: [string, PackageJson][] = [['package.json', root]]
   for (const d of dirs) {
     const pkg = readJson<PackageJson>(worktree, `${d}/package.json`)

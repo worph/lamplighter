@@ -160,6 +160,15 @@ export interface ScheduleView {
   rotation: boolean
 }
 
+/** Why a push or an arbitration is still in its debounce (or quiet period), or undefined once it is past. */
+function debounceReason(j: QueueRow, cfg: App['config']['current']['schedule']): string | undefined {
+  if (j.trigger !== 'push' && j.job !== 'arbitrate') return undefined
+  // A queued push round's created_at moves with every coalesced push, so this is a quiet period.
+  const wait = j.trigger === 'push' && j.job === 'round' && j.tier > 1 ? Math.max(cfg.debounce_min, cfg.quiet_min) : cfg.debounce_min
+  if (Date.now() - Date.parse(j.created_at) < wait * 60_000) return wait > cfg.debounce_min ? `waiting for ${wait} min without a push` : 'debounce'
+  return undefined
+}
+
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined
   private ticking = false
@@ -340,9 +349,8 @@ export class Scheduler {
 
   private waitingReason(j: QueueRow): string | undefined {
     const cfg = this.app.config.current.schedule
-    // A queued push round's created_at moves with every coalesced push, so this is a quiet period.
-    const wait = j.trigger === 'push' && j.job === 'round' && j.tier > 1 ? Math.max(cfg.debounce_min, cfg.quiet_min) : cfg.debounce_min
-    if ((j.trigger === 'push' || j.job === 'arbitrate') && Date.now() - Date.parse(j.created_at) < wait * 60_000) return wait > cfg.debounce_min ? `waiting for ${wait} min without a push` : 'debounce'
+    const debounce = debounceReason(j, cfg)
+    if (debounce) return debounce
     if (j.job === 'arbitrate' && this.app.db.prepare("SELECT 1 FROM queue WHERE job = 'round' AND repo_key = ? AND state IN ('queued','running')").get(j.repo_key)) {
       return "the repo's rounds are still settling"
     }

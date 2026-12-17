@@ -70,6 +70,15 @@ export const answerSchema = z.object({
 export type Answer = z.infer<typeof answerSchema>['answer']
 export type AnswerScope = z.infer<typeof answerSchema>['scope']
 
+/** The text an option or a free answer chooses ('' for a no); throws the 400 for an answer that is not one. */
+function chosenAnswer(q: Question, a: Answer): string {
+  const chosen = 'option' in a ? a.option.trim() : 'text' in a ? a.text.trim() : ''
+  if ('option' in a && !q.options.includes(a.option)) throw Object.assign(new Error(`not one of the options: ${q.options.join(' | ')}`), { statusCode: 400 })
+  if (!('no' in a) && !chosen) throw Object.assign(new Error('an answer needs an option or a text'), { statusCode: 400 })
+  if ('no' in a && a.no.trim().length < 3) throw Object.assign(new Error('a no needs a reason'), { statusCode: 400 })
+  return chosen
+}
+
 /**
  * A person answers a question for one finding, its repo, its group or the fleet. An option or a
  * free answer takes every finding in scope with the answer as its `guidance`, so the author is
@@ -83,10 +92,7 @@ export function answer(app: App, findingId: string, a: Answer, scope: AnswerScop
   if (!q) throw Object.assign(new Error(`${findingId} is not waiting for a person's answer`), { statusCode: 409 })
   const self = q.findings.find((x) => x.id === findingId)!
   const targets = q.findings.filter((x) => (scope === 'fleet' ? true : scope === 'group' ? x.group === self.group : x.repo === self.repo))
-  const chosen = 'option' in a ? a.option.trim() : 'text' in a ? a.text.trim() : ''
-  if ('option' in a && !q.options.includes(a.option)) throw Object.assign(new Error(`not one of the options: ${q.options.join(' | ')}`), { statusCode: 400 })
-  if (!('no' in a) && !chosen) throw Object.assign(new Error('an answer needs an option or a text'), { statusCode: 400 })
-  if ('no' in a && a.no.trim().length < 3) throw Object.assign(new Error('a no needs a reason'), { statusCode: 400 })
+  const chosen = chosenAnswer(q, a)
   const out = { taken: [] as string[], dismissed: [] as string[] }
   const where = scope === 'repo' ? '' : ` (answered for the ${scope})`
   for (const t of targets) {

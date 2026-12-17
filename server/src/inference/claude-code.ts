@@ -48,6 +48,20 @@ const AUTH_RE = /(unauthori[sz]ed|\b401\b|not logged in|invalid api key|please r
 const MISSING_RE = /(unknown tool|unknown server|tool not found|not found: tool)/i
 const UNREACHABLE_RE = /(fetch failed|econnrefused|enotfound|getaddrinfo|ehostunreach)/i
 
+type Kind = InferenceError['kind']
+/** What a JSON-RPC error's message names, tested in order. */
+const RPC_ERROR_KINDS: [RegExp, Kind][] = [
+  [AUTH_RE, 'auth'],
+  [MISSING_RE, 'missing'],
+]
+/** A tool's own error can also say the backend is busy or the run timed out. */
+const TOOL_ERROR_KINDS: [RegExp, Kind][] = [...RPC_ERROR_KINDS, [/already in progress|conflict/i, 'busy'], [/timed? ?out/i, 'timeout']]
+
+/** The kind of the first pattern the message matches; a message that matches none is an error. */
+function kindOf(message: string, kinds: [RegExp, Kind][]): Kind {
+  return kinds.find(([re]) => re.test(message))?.[1] ?? 'error'
+}
+
 export function classify(status: number, text: string): InferenceError | undefined {
   if (status === 401 || status === 403) return new InferenceError(`backend refused credentials (${status})`, 'auth')
   if (status === 404) return new InferenceError('no MCP endpoint at that URL (404)', 'missing')
@@ -57,17 +71,11 @@ export function classify(status: number, text: string): InferenceError | undefin
   if (!msg) return new InferenceError(`unreadable answer: ${text.slice(0, 200)}`, 'error')
   if (msg.error) {
     const m = msg.error.message
-    if (msg.error.code === -32001 || AUTH_RE.test(m)) return new InferenceError(m, 'auth')
-    if (MISSING_RE.test(m)) return new InferenceError(m, 'missing')
-    return new InferenceError(m, 'error')
+    return new InferenceError(m, msg.error.code === -32001 ? 'auth' : kindOf(m, RPC_ERROR_KINDS))
   }
   if (msg.result?.isError) {
     const m = msg.result.content?.map((c) => c.text ?? '').join('\n') ?? 'tool error'
-    if (AUTH_RE.test(m)) return new InferenceError(m.slice(0, 300), 'auth')
-    if (MISSING_RE.test(m)) return new InferenceError(m.slice(0, 300), 'missing')
-    if (/already in progress|conflict/i.test(m)) return new InferenceError(m.slice(0, 300), 'busy')
-    if (/timed? ?out/i.test(m)) return new InferenceError(m.slice(0, 300), 'timeout')
-    return new InferenceError(m.slice(0, 300), 'error')
+    return new InferenceError(m.slice(0, 300), kindOf(m, TOOL_ERROR_KINDS))
   }
   return undefined
 }

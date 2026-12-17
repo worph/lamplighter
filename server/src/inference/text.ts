@@ -114,6 +114,15 @@ function results(rows: { tool: string; out: string }[]): string {
   return rows.map((r, i) => `<result n="${i + 1}" tool="${r.tool}">\n${r.out}\n</result>`).join('\n\n')
 }
 
+/** The failure an HTTP status means whatever the body says, or undefined when the body decides. */
+function responseError(res: { status: number }, url: string): InferenceError | undefined {
+  if (res.status === 401 || res.status === 403) return new InferenceError(`backend refused credentials (${res.status})`, 'auth')
+  if (res.status === 404) return new InferenceError(`no completions endpoint at ${url}`, 'missing')
+  if (res.status === 429 || res.status === 503) return new InferenceError(`backend busy (${res.status})`, 'busy')
+  if (res.status === 504) return new InferenceError('the backend timed out', 'timeout')
+  return undefined
+}
+
 export function createTextDriver(opts: TextOptions): Driver {
   const post = opts.fetchImpl ?? postJson
   const url = completionsUrl(opts.url)
@@ -134,10 +143,8 @@ export function createTextDriver(opts: TextOptions): Driver {
       if ((err as Error).name === 'TimeoutError') throw new InferenceError('completion timed out', 'timeout')
       throw new InferenceError(`cannot reach ${url}: ${(err as Error).message}`, 'missing')
     }
-    if (res.status === 401 || res.status === 403) throw new InferenceError(`backend refused credentials (${res.status})`, 'auth')
-    if (res.status === 404) throw new InferenceError(`no completions endpoint at ${url}`, 'missing')
-    if (res.status === 429 || res.status === 503) throw new InferenceError(`backend busy (${res.status})`, 'busy')
-    if (res.status === 504) throw new InferenceError('the backend timed out', 'timeout')
+    const failed = responseError(res, url)
+    if (failed) throw failed
     let c: Completion
     try {
       c = JSON.parse(res.text) as Completion
