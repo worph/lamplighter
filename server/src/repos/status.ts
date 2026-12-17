@@ -130,6 +130,31 @@ function gateReason(gate: Gate, c: Counts, extra: string, blockedInfo: () => Blo
 }
 
 /**
+ * The reason when no gate holds the fix back: it waits out the backoff after a failed attempt, or
+ * it starts (at the scheduler's next pass, or from the Fix button when the scheduler is off).
+ */
+function readyReason(app: App, repo: RepoRow, def: CheckDef, eligible: number, extra: string, blockedInfo: () => BlockedInfo): Reason {
+  const wait = retryAfter(app, repo.key, def.kind)
+  if (wait) {
+    const f = lastFailure(app, repo.key, def.kind)
+    return {
+      code: 'backoff',
+      text: `the last attempt failed${f?.why ? `: ${f.why.slice(0, 160)}` : ''}; the next one starts after ${wait.slice(11, 16)} UTC${extra}`,
+      action: 'fix', ...blockedInfo(),
+    }
+  }
+  const tick = app.config.current.schedule
+  return {
+    code: 'starting',
+    text: tick.enabled
+      ? `a fix for ${eligible} finding(s) is queued at the scheduler's next pass (every ${tick.tick_s}s), then runs within the hourly token budget${extra}`
+      : `a fix for ${eligible} finding(s) is ready, but the scheduler is off: only the Fix button starts it${extra}`,
+    action: tick.enabled ? undefined : 'fix',
+    ...blockedInfo(),
+  }
+}
+
+/**
  * The reason for one check on one repo. `lamp` and `lastStatus` come from the caller (the lamp
  * is computed there from rounds and findings); this only explains it.
  */
@@ -163,22 +188,5 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
   const gate = fixGate(app, repo, def)
   const extra = c.blocked ? ` (and ${c.blocked} blocked after a failed attempt)` : ''
   if (gate) return gateReason(gate, c, extra, blockedInfo)
-  const wait = retryAfter(app, repo.key, def.kind)
-  if (wait) {
-    const f = lastFailure(app, repo.key, def.kind)
-    return {
-      code: 'backoff',
-      text: `the last attempt failed${f?.why ? `: ${f.why.slice(0, 160)}` : ''}; the next one starts after ${wait.slice(11, 16)} UTC${extra}`,
-      action: 'fix', ...blockedInfo(),
-    }
-  }
-  const tick = app.config.current.schedule
-  return {
-    code: 'starting',
-    text: tick.enabled
-      ? `a fix for ${eligible} finding(s) is queued at the scheduler's next pass (every ${tick.tick_s}s), then runs within the hourly token budget${extra}`
-      : `a fix for ${eligible} finding(s) is ready, but the scheduler is off: only the Fix button starts it${extra}`,
-    action: tick.enabled ? undefined : 'fix',
-    ...blockedInfo(),
-  }
+  return readyReason(app, repo, def, eligible, extra, blockedInfo)
 }
