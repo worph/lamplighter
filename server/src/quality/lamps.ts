@@ -114,7 +114,8 @@ export function lampMetrics(db: Db, w: { since: string; at: Date; repo: string |
       span(when)
       if (t.lamp_from === 'lit' && t.lamp_to === 'dim') for (const x of [tally, fleet]) x.flips++
       if (t.lamp_to === 'lit' && (t.lamp_from === 'dim' || t.lamp_from === 'out') && leftGreen !== null) for (const x of [tally, fleet]) x.spells.push(when - leftGreen)
-      if (t.lamp_to === 'dim' || t.lamp_to === 'out') leftGreen ??= when
+      // A spell starts when the lamp leaves green (or an uncounted colour), not on a move between dim and out.
+      if ((t.lamp_to === 'dim' || t.lamp_to === 'out') && (t.lamp_from === 'lit' || !COUNTED.has(t.lamp_from))) leftGreen = when
       if (t.lamp_to === 'lit' || !COUNTED.has(t.lamp_to)) leftGreen = null
       colour = t.lamp_to
       from = when

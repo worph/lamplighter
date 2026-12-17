@@ -280,4 +280,18 @@ describe('lamp metrics (§11.4)', () => {
     // Narrowed to another repo: nothing.
     expect(lampMetrics(db, { since: t(8), at, repo: 'b' }).fleet).toEqual({ flips: 0, flips_per_week: 0, time_in_green: null, time_to_green_hours: null })
   })
+
+  it('does not start a spell on a move between dim and out', () => {
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    const at = new Date('2026-12-15T00:00:00.000Z')
+    const t = (day: number, hour = 0) => new Date(Date.UTC(2026, 11, day, hour)).toISOString()
+    const state = db.prepare('INSERT INTO lamp_state (repo_key, check_kind, lamp, since, first_seen) VALUES (?, ?, ?, ?, ?)')
+    const change = db.prepare('INSERT INTO lamp_transitions (repo_key, check_kind, lamp_from, lamp_to, at) VALUES (?, ?, ?, ?, ?)')
+    // First seen dim: when its spell began is unknown, so it never counts, failed round or not.
+    state.run('a', 'docs', 'lit', t(12), t(9))
+    change.run('a', 'docs', 'dim', 'out', t(10))
+    change.run('a', 'docs', 'out', 'dim', t(11))
+    change.run('a', 'docs', 'dim', 'lit', t(12))
+    expect(lampMetrics(db, { since: t(8), at, repo: null }).checks.get('docs')!.time_to_green_hours).toBeNull()
+  })
 })
