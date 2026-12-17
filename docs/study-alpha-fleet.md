@@ -1,159 +1,205 @@
 # Study: what Lamplighter did to the alpha fleet (2026-12-11 → 12-16)
 
-**Status: review, 2026-12-16. Written from the repositories' git history, their GitHub Actions runs and
-Lamplighter's own records (quality, usage, activity, not-now). First feedback from Worph is folded in (§7).
-Nothing here is decided until it reaches [architecture.md](architecture.md).**
-
-The question: measured against the goal in the README (keep a fleet maintained, a person decides what lands),
-were the changes Lamplighter landed on the alpha repositories useful, shallow, picky or over-engineered?
+**Status: review, rewritten 2026-12-17 around the goal Worph set (§1). Written from the repositories' git
+history, their GitHub Actions runs, Lamplighter's own records (quality, usage, activity, not-now) and its code
+(`api/index.ts`, `findings/index.ts`, `seed/checks/`). Nothing here is decided until it reaches
+[architecture.md](architecture.md).**
 
 ---
 
-## 1. Scope and method
+## 1. The goal this study measures against
 
-- **Fleet:** the 10 monitored repositories (all in group `default`): worph/Aube, Touchstone, beacon, beaconify,
+**Relevance, and convergence to a standard green with no jitter between green and yellow.** A repository that
+meets its standard should turn green, stay green until its code or the standard changes, and turn yellow only for
+something a person would agree is worth doing. Safety of delivery (§6) matters, but comes after this.
+
+So the questions are, per check: does it raise things that matter (relevance), is the set of things it can raise
+finite (convergence), and does a lamp move only when the facts move (no jitter)?
+
+## 2. Scope and method
+
+- **Fleet:** the 10 monitored repositories (group `default`): worph/Aube, Touchstone, beacon, beaconify,
   browser-mcp, nextcloud-mcp, open-keep, telegram-mcp, lamplighter, and NSL-SH/files. All public, all delivered
-  by **push** with auto-submit (the fleet's chosen automation level).
-- **Read:** every commit carrying a `Lamplighter-Round:` trailer since 2026-09-15 on the eight worph repositories
-  other than lamplighter itself, around fifteen diffs sampled in full across every check, the `main` CI runs of
-  those repositories, the arbiter's not-now list, `get_quality` (90 days) and `get_usage` (14 days).
-- **Not read:** NSL-SH/files' diffs; lamplighter's own commits were used only for numbers. CI job logs need a
-  login and were not read, so the browser-mcp cause in §4.3 is a correlation, not a diagnosis.
+  by **push** with auto-submit.
+- **Read:** every commit with a `Lamplighter-Round:` trailer since 2026-09-15 on the eight worph repositories other
+  than lamplighter, about fifteen diffs in full across every check, the `main` CI runs, the arbiter's not-now list,
+  `get_quality` (90 days), `get_usage` (14 days), and the lamp and reconcile code.
+- **Not read:** NSL-SH/files' diffs; lamplighter's own commits only for numbers; CI job logs (they need a login).
+- **Not measurable yet:** how often a lamp actually flips. Lamplighter stores no lamp history, and a finding
+  coming back from `gone` to `open` records no decision (`findings/index.ts`, the `existing.state === 'gone'`
+  branch). §4 therefore reasons from the mechanism and from counts; R5 makes it measurable.
 
-## 2. Volume: Lamplighter is the developer of the small repos
+## 3. What "green" means today
 
-Dec 11–16, `main` of each repository:
+`api/index.ts` decides the lamp: **dim** (yellow) while any finding of the check is `open`, `admitted` or
+`proposed`; **lit** (green) otherwise. `open` includes findings no one has judged yet. Deferred and declined
+findings do not dim it.
 
-| Repository | Lamplighter commits / all | Lines |
-|---|---|---|
-| open-keep | 29 / 30 | +3118 / −1787 |
-| nextcloud-mcp | 28 / 33 | +2053 / −595 |
-| browser-mcp | 25 / 26 | +1399 / −423 |
-| Touchstone | 22 / 70 | +2212 / −1772 |
-| telegram-mcp | 18 / 19 | +849 / −429 |
-| Aube | 15 / 32 | +1819 / −1341 |
-| beacon | 15 / 18 | +706 / −184 |
-| beaconify | 15 / 17 | +642 / −92 |
+So a lamp is green exactly when the last rounds raised nothing new that is still unjudged or unfixed. Green
+therefore depends on what a round chooses to raise, and that is where convergence is won or lost.
 
-About 170 commits in six days, straight to `main`. The follow-up metric (a person changed a line a fix added
-within 7 days) stays low: 0–4 per check. At this pace that says more about how little gets read than about how
-much is right.
+## 4. Convergence: why lamps do not settle
 
-Fleet-wide, 90 days (`get_quality`): no proposal was rejected or reverted by a person; first-pass rates are
-high for docs, deps, refactor and bugs, low for security (6 of 10 landed) and quality (11 of 15).
+### 4.1 The bar is the model's attention, not a standard
 
-## 3. By check
+Most checks are LLM reviews (`agent: review`) over the whole repository on a cadence (`scopes: [diff, full]`):
+docs, bugs, patterns, quality, security, tests, build, dead-code, refactor. Only cve, deps and supply-chain are
+detector-only. A review round raises what the model notices this time. Nothing bounds that set: fix every finding
+and the next full round can find others, just as reasonable. A repository has no state in which it is "done".
 
-### Worth it
+### 4.2 The per-round cap turns a finite list into a drip
 
-- **bugs.** Real defects, each with a regression test that failed before the fix:
-  - telegram-mcp: the MarkdownV2 escaper read `my_var and other_var` and `2 * 3 * 4` as italics and deleted the
-    characters, silently (Telegram accepted the result, so the plain-text fallback never ran);
-  - nextcloud-mcp: chat context included later messages, rescan dropped new rooms, the bot did not recognise its
-    own canonical uid;
-  - browser-mcp: hover sent as a drag, a killed Chrome still seen as alive.
-- **The repair loop works.** nextcloud-mcp's at-most-once finding was first "fixed" by an ADR edit alone. The
-  validator rejected it; the repair pass changed `RoomWatcher.loop()` and added a test proving the old code
-  skipped the rest of a batch (`103 !== 101`).
-- **security / cve.** open-keep got real CSRF middleware with tests; CVE bumps are small and targeted.
-- **tests.** Behavioural (routing rules, wire formats, redirect handling), not coverage filler.
-- **dead-code, docs.** Small, cheap, correct.
-- **Honest commit messages.** Every one states what was *not* verified (no Docker, wrong distro, pre-existing
-  failing test left alone).
+build and refactor say "report at most five", the riskiest or most useful first. Refactor runs lizard and jscpd,
+so its candidate list *is* deterministic and finite, but the model picks five of it per round. Fix five, the
+next full round picks five more: a lamp that goes yellow on every cadence until the list is exhausted, in an
+order nobody chose.
 
-### Shallow or picky
+### 4.3 Full rounds mark everything not re-raised as `gone`
 
-- **quality, magic values.** `240 → MAX_WAIT_SECONDS`, `9099 → DEFAULT_DISCOVERY_PORT`. Harmless and low value.
-  On lamplighter the arbiter already batches magic-value findings; the other repositories land them one by one.
-- **Commit message weight.** A one-line Dockerfile change carries a 30-line message. "(after review)" commits keep
-  the first attempt's subject: nextcloud's "Document at-most-once delivery…" is, in its second commit, a code
-  change to how the cursor is saved.
+At the end of a full round, every `open`, `admitted`, `deferred` or `declined` finding the round did not raise
+again becomes `gone` (`findings/index.ts`, the `args.scope === 'full'` sweep). If a later round raises it again,
+it comes back as `open`, so it dims the lamp and is judged again.
 
-### Over-engineered or net negative
+With a cap (§4.2) or a model that phrases the same issue differently from one round to the next, a real issue
+can go `gone` → `open` → `gone` without anyone touching the code. The 90-day counts are consistent with this:
 
-- **Pinned apt versions** (build check, hadolint DL3008 reported as `unreproducible-build`): nextcloud-mcp
-  (`curl=8.14.1-2+deb13u7`, `libstdc++6`, …), open-keep (`openssl`, `libssl3t64`), Touchstone (`curl`, `jq`,
-  plus base images pinned by digest). Debian removes superseded versions from its mirrors, so these builds break
-  at the next point or security release, and until then curl and openssl are frozen against security fixes: the
-  opposite of what the cve check is for. Only telegram-mcp got Renovate to move its pins. The messages say the
-  build "fails loudly"; that failure lands on a person.
-- **Dependency churn without user value** (deps, `outdated-major` / `eol-runtime`): TypeScript 7 on some
-  repositories and 6 on others; Node 20 → 26 with `engines >=26` everywhere, where 22 or 24 would have closed the
-  EOL finding with less risk. Upgrades for their own sake, inconsistent across the fleet.
-- **Refactor diff size.** The refactors themselves are careful and behaviour-preserving (see §7 on the metric).
-  The problem is bundling: Touchstone's "Split decideSingle/parseOutput; share route reads, report pane, toolbar"
-  addresses five findings in one ~1,300-line diff across 11 files, which no one reviews.
+| Check | Raised | Gone | Fixed |
+|---|---|---|---|
+| refactor (cap 5, full only) | 76 | 44 | 28 |
+| deps | 86 | 37 | 44 |
+| patterns | 65 | 20 | 41 |
+| quality | 62 | 11 | 41 |
+| bugs | 41 | 2 | 31 |
+| docs | 62 | 0 | 62 |
 
-## 4. The systemic problem: delivery is blind
+`gone` is not only jitter: a person's commit, or one fix closing another check's finding (a cve bump closing a
+deps finding), also ends as `gone`. Architecture's 73 of 79 are left out: that check no longer exists in
+`seed/checks/`. But refactor's 44 of 76 is what the cap predicts, and docs and bugs, which have no cap and judge
+concrete facts, barely produce any.
 
-### 4.1 The CI gate has nothing to wait for
+### 4.4 Stale findings
 
-Every repository's workflow runs on `push` to `main` only. A proposal branch never gets a run, so each
-proposal logs `CI_NONE` ("no CI reported on the branch within 10 min") and is pushed anyway. The gate in
-`delivery/` (`startCi`/`pollCi`) is correct; the fleet just gives it nothing to read.
+The arbiter declined several findings as "already fixed": a review raised them against code that had changed
+since (beaconify's lockfile fallback, browser-mcp's `MCPServer.stop()`, beacon's committed `.pyc` files). Each
+dimmed a lamp until the arbiter ran.
 
-### 4.2 The sandbox does not build what the fixes change
+### 4.5 Targets that move without the code
 
-The sandbox has no Docker, and its default Node 26 cannot start (`libatomic.so.1` missing); nearly every commit
-message carries the workaround. So Dockerfile changes (Node moves, corepack installs, apt pins) landed without one
-`docker build`.
+- **deps:** `npm-outdated` compares with the registry's `latest`. A new upstream major dims a lamp with no change
+  in the repository.
+- **Dated deferrals:** a deferral `until` a date comes back on that date even if nothing changed (14 build
+  findings wait on a date).
+- **cve:** also moves with the outside world, but there the movement is the point.
 
-### 4.3 Nothing watches `main` after a push
+### 4.6 Fixes that create findings
 
-browser-mcp: every image build since *Move Node.js 20 to 26* (f584df1, 2026-12-15) ran the 6-hour job limit and
-was cancelled; the last good build is 2026-12-14. Lamplighter pushed nine more commits on top, and its activity
-log has no alert. The timing points at the Node 26 move (`node:26-alpine` builder, `npm install -g
-corepack@latest`); the logs were not read.
+Lamplighter's own changes feed later rounds: Node 26 moves raised `@types/node` findings, pinned apt versions will
+break builds when Debian moves on, and a TypeScript major on some repositories but not others leaves a deps
+finding behind on the rest.
 
-### 4.4 The arbiter guards the wrong infrastructure
+## 5. Relevance: what each check landed
 
-On every repository the arbiter defers "add a `pull_request` CI trigger" as infrastructure the maintainer owns,
-while the build check pins apt versions and base digests, which is that same infrastructure. Root-user and CI
-findings are held for a person (reasonable: they change deployments); pinning, which also changes how builds
-fail, went straight to `main`. Since a3e80c5 (2026-12-14) the arbiter's prompt defers `unreproducible-build`
-with `until: person` ("Pin base images and packages?"), like `missing-ci` and root containers. This study did not
-check whether the pins in §3 landed before that change or despite it, so read R4 against the code as it is now.
+Dec 11–16, Lamplighter commits / all commits on `main`: open-keep 29/30, nextcloud-mcp 28/33, browser-mcp 25/26,
+Touchstone 22/70, telegram-mcp 18/19, Aube, beacon and beaconify 15 each. About 170 commits in six days, straight to
+`main`. No proposal was rejected or reverted by a person in 90 days; at this pace that says more about how little is
+read than about how much is right.
 
-## 5. Cost
+**Relevant**
+- **bugs:** real defects, each with a regression test that failed before the fix. telegram-mcp's MarkdownV2
+  escaper deleted the underscores of `my_var and other_var` and the `*` of `2 * 3 * 4`; nextcloud-mcp's chat context
+  included later messages and the bot missed its own uid; browser-mcp sent hover as a drag.
+- **The repair loop:** nextcloud-mcp's at-most-once finding was first "fixed" by an ADR edit; the validator rejected
+  it and the second pass fixed `RoomWatcher.loop()` with a test (`103 !== 101` before).
+- **security / cve:** open-keep's CSRF middleware with tests; small, targeted CVE bumps.
+- **tests:** behavioural (routing, wire formats, redirects), not filler.
+- **docs, dead-code:** small, correct, and they converge (docs: 62 raised, 62 fixed, none gone).
+- **refactor:** careful and behaviour-preserving, and complexity is a real metric with benefits behind it (as
+  SonarQube treats it). Its problems are the cap (§4.2) and diff size: Touchstone got five findings in one
+  ~1,300-line diff across 11 files.
 
-14 days: 1,055 model calls, ~235 M tokens in, ~6.2 M out, **0 cache reads** reported. Either the `claude-code`
-driver does not report cache use or the prompts are not cache-friendly; worth checking either way. Per landed
-fix (90 days): ~450 k tokens (dead-code) to ~1.6 M (security); architecture spent 6.5 M for its one landed fix.
+**Low relevance**
+- **quality, magic values:** `240 → MAX_WAIT_SECONDS`, `9099 → DEFAULT_DISCOVERY_PORT`. Harmless, and each one dims
+  a lamp for something no one would miss.
+- **deps, majors:** TypeScript 7 on some repositories and 6 on others, Node 20 → 26 with `engines >=26` where 22 or
+  24 closed the end-of-life finding with less risk. cve moves dependencies over time anyway.
 
-## 6. Ranking
+**Net negative**
+- **build, version pins** (hadolint DL3008 reported as `unreproducible-build`): nextcloud-mcp pins `curl`,
+  `libstdc++6` and more, open-keep `openssl`, Touchstone `curl` and `jq` plus base digests. Debian removes
+  superseded versions, so these builds break at the next point release, and until then curl and openssl are frozen
+  against security fixes.
 
-Value for money, best first: **bugs > security / cve > tests > docs > dead-code > refactor > quality > deps
-(majors) > build (pinning)**, the last currently net negative.
+**Form:** a one-line Dockerfile change carries a 30-line commit message; a repair commit keeps the first attempt's
+subject ("Document at-most-once delivery…" is, in its second commit, a code change).
 
-The judgment on single changes is good and the arbiter's reasons are mostly sound. What is missing is around the
-change: volume nobody can review, lint rules turned into commits, and no build verification before or after the
-push.
+## 6. Delivery is blind (secondary)
 
-## 7. Feedback (Worph, 2026-12-16) and what it changes
+- **The CI gate has nothing to read.** Workflows run on push to `main` only, so every proposal logs `CI_NONE` and
+  is pushed anyway.
+- **The sandbox does not build images.** No Docker, and its Node 26 needs a `libatomic` workaround; Dockerfile
+  changes land unbuilt.
+- **Nothing watches `main` after a push.** browser-mcp: every image build since *Move Node.js 20 to 26* (f584df1,
+  2026-12-15) hit the 6-hour job limit and was cancelled; nine more commits landed on top, with no alert. The
+  timing points at the Node 26 move; the logs were not read.
+- **The arbiter guards the wrong infrastructure:** it defers "add a `pull_request` CI trigger" everywhere as the
+  maintainer's call, while version pins go straight to `main`.
 
-| Point | Feedback | Consequence for this study |
-|---|---|---|
-| §4 blind delivery | **Agreed, the big one.** When a repository has CI, it must be in the flow. | Top priority, R1–R3 below. |
-| §3 dependency churn + apt pins | **Agreed.** cve moves dependencies over time anyway; this check can default to disabled. | R4: deps majors and version pinning off by default, cve carries security updates. |
-| §3 refactor | **Disagree with "picky".** Code complexity is a real-world metric with benefits attached (cf. SonarQube). | The CCN standard stays. The concern narrows to diff size and bundling (R5), not the metric. |
+For the goal in §1 this is a hidden red: a repository whose build is broken shows green.
 
-## 8. Recommendations
+## 7. Cost
 
-- **R1. Watch `main`'s CI after a push.** After a push delivery, poll the line's run like a branch's; a failure,
-  or a run past a timeout, raises an Activity alert, pauses further pushes on that repository, and offers the
-  one-click revert. This alone would have caught browser-mcp (§4.3).
-- **R2. Put CI in the flow where it exists.** If the repository's workflows do not run on Lamplighter's branches,
-  say so on the lamp (`repos/status.ts`) as a reason the CI gate is not effective, and make the PR-trigger build
-  finding admissible rather than always deferred. Consider downgrading such repositories from push to PR until
-  branch CI exists.
-- **R3. Build in the sandbox.** A Dockerfile change is validated by a `docker build` (via the socket proxy) or held;
-  fix the sandbox image's `libatomic` so Node 26 runs without a workaround.
-- **R4. Default off for churn.** deps `outdated-major` and the build check's pinning rules (DL3007, DL3008, DL3013,
-  DL3016, DL3018 → `unreproducible-build`) disabled by default; `eol-runtime` stays, preferring the nearest
-  supported LTS over the newest. cve remains the path for security updates.
-- **R5. Keep refactor, cap its size.** One finding per proposal for refactor, or a line budget per proposal, so
-  each change stays reviewable.
-- **R6. Smaller things.** Batch magic-value findings fleet-wide (as on lamplighter), give a repair commit its own
-  subject, shorten commit messages (the full reasoning already lives in the round report), check why cache reads
-  are 0.
-- **Now:** investigate the browser-mcp build hang (§4.3).
+14 days: 1,055 model calls, ~235 M tokens in, ~6.2 M out, **0 cache reads** reported (a reporting gap in the
+`claude-code` driver, or prompts that do not cache). Per landed fix, 90 days: ~450 k tokens (dead-code) to ~1.6 M
+(security). Rounds that re-raise or drip findings (§4) spend tokens without moving a lamp toward green.
+
+## 8. Feedback (Worph)
+
+| Date | Point | Feedback | Consequence |
+|---|---|---|---|
+| 12-16 | Blind delivery | Agreed: when a repository has CI, it must be in the flow. | Kept, as R8–R9. |
+| 12-16 | deps majors, apt pins | Agreed: cve updates dependencies over time; this can default to off. | R6. |
+| 12-16 | refactor | Not picky: complexity is a real metric (cf. SonarQube). | The metric drives the lamp (R1); only the cap and diff size change (R2, R7). |
+| 12-17 | Priority | The top priority is relevance and convergence to a standard green, without jitter. | This rewrite: §1, §4, and R1–R5 first. |
+
+## 9. Recommendations, in order
+
+### Convergence first
+
+- **R1. Only a standard dims a lamp.** A finding that dims a lamp must cite a rule of the repository's standard
+  (§5.5 of the architecture: `complexity_max`, `duplication_min_tokens`, a known vulnerability, `runtime_eol_days`,
+  `tests_required`, …) or a concrete defect with a reproduction (bugs, security). Findings without one go to an
+  advisory backlog the lamp does not count. The standard is finite, so green is reachable.
+- **R2. Detectors define the list; the model fixes it.** Where a detector exists (lizard, jscpd, osv, hadolint's
+  non-pinning rules), every result over the standard is a finding, with a stable anchor, and no cap. The model's job
+  is to fix, batch and explain, not to choose which five exist this round.
+- **R3. Gate new code, baseline the old (clean as you code).** One baseline full round per check; after that,
+  review checks judge the diff only. Old code dims a lamp only through detector results (R2). Full review sweeps
+  feed the advisory backlog.
+- **R4. Hysteresis.** `gone` needs two consecutive full rounds without the finding, not one; a finding coming back
+  from `gone` within a window reopens silently as the same finding and keeps its earlier judgment. Raising a finding
+  needs a stable anchor and fingerprint, so a rephrasing is not a new finding. Re-check a finding against the
+  current code before it dims a lamp (§4.4).
+- **R5. Measure jitter.** Record lamp transitions per repository and check, and `gone → open` returns as a decision.
+  Show flips per week and time-to-green / time-in-green on Metrics, so "converged" is a number.
+
+### Relevance
+
+- **R6. Default off for churn.** deps `outdated-major` and the build check's pinning rules (DL3007, DL3008, DL3013,
+  DL3016, DL3018) disabled by default; `eol-runtime` stays and prefers the nearest supported LTS; cve carries
+  security updates. A dated deferral does not come back unless its finding's input changed.
+- **R7. Reviewable changes.** One refactor finding per proposal (or a line budget); magic-value findings batched
+  fleet-wide or advisory only; a repair commit gets its own subject; shorter commit messages (the reasoning lives
+  in the round report).
+
+### Delivery
+
+- **R8. Watch `main` after a push.** A failed or overrunning run raises an Activity alert, pauses pushes to that
+  repository and offers the revert; a broken build puts the lamps out, so a red is never shown as green.
+- **R9. CI in the flow where it exists.** Show on the lamp when the repository's CI never runs on Lamplighter's
+  branches; make the PR-trigger finding admissible; build Dockerfile changes in the sandbox (Docker through the
+  socket proxy, `libatomic` in the image).
+
+### Now
+
+- Investigate the browser-mcp build hang (§6).
+- Check why cache reads are 0 (§7).
