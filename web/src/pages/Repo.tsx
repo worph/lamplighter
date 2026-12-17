@@ -105,7 +105,7 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
               return (
                 <tr key={c.kind} className="border-b last:border-0 border-stone-100 dark:border-stone-800/70">
                   <td className="px-4 py-2">
-                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} busy={busy.get(r.key)?.get(c.kind)} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
+                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} judging={lamp?.judging} busy={busy.get(r.key)?.get(c.kind)} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
                     {lamp?.reason && lamp.lamp !== 'lit' && <div className="ml-5 mt-0.5"><ReasonLine repo={r.key} check={c.kind} lamp={lamp} refresh={refresh} compact /></div>}
                     <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={() => set.mutate({ check: c.kind, s: null })}>reset to group/global</button></>}</div>
                     {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}

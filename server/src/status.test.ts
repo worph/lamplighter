@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { addItem, listItems, openAlert, openCount, recoverJobAlerts, resolveAlerts, resolveItem } from './activity/index.js'
-import { lamps } from './api/index.js'
+import { lamps, recordLamps } from './repos/lamps.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
@@ -377,5 +377,51 @@ describe('a finding raised again after its fix', () => {
     decide(db, { id: id!, decision: 'admit', by: 'rule', actor: 'lamplighter', rationale: 'docs: always' })
     expect(fixGate(app, repo(), app.checks.get('docs')!)).toBeUndefined()
     expect(reason().code).toBe('starting')
+  })
+})
+
+describe('lamps while admission judges', () => {
+  it('stay lit while the arbiter judges what a round raised, and say so', () => {
+    const { app, finding } = setup()
+    finding({ state: 'open' })
+    const l = lamps(app, 'f~r').docs!
+    expect(l).toMatchObject({ lamp: 'lit', open: 0, judging: 1 })
+    expect(l.reason.code).toBe('judging')
+  })
+
+  it('dim for an open finding when a person admits: it waits on them', () => {
+    const { app, finding } = setup({ checks: { docs: { admission: 'manual' } } })
+    finding({ state: 'open' })
+    expect(lamps(app, 'f~r').docs).toMatchObject({ lamp: 'dim', open: 1, judging: 0 })
+  })
+
+  it('stay lit when a deferral comes back to be judged again, and dim only once it is admitted', () => {
+    const { app, db, finding } = setup()
+    const id = finding({ state: 'deferred' })
+    decide(db, { id, decision: 'reopen', by: 'rule', actor: 'lamplighter', rationale: 'Judged again: its date passed.' })
+    expect(lamps(app, 'f~r').docs).toMatchObject({ lamp: 'lit', judging: 1 })
+    decide(db, { id, decision: 'admit', by: 'arbiter', actor: 'arbiter', rationale: 'worth it now' })
+    expect(lamps(app, 'f~r').docs).toMatchObject({ lamp: 'dim', open: 1, judging: 0 })
+  })
+})
+
+describe('lamp history (§11.4)', () => {
+  const transitions = (app: App) => app.db.prepare('SELECT check_kind, lamp_from, lamp_to, at FROM lamp_transitions ORDER BY rowid').all()
+
+  it('seeds the state without a change, then records one change per colour change, none otherwise', () => {
+    const { app, db, finding } = setup()
+    expect(recordLamps(app, '2026-12-01T00:00:00.000Z')).toBe(0)
+    expect(db.prepare("SELECT lamp, since FROM lamp_state WHERE check_kind = 'docs'").get()).toEqual({ lamp: 'lit', since: '2026-12-01T00:00:00.000Z' })
+    expect(transitions(app)).toEqual([])
+    const id = finding()
+    expect(recordLamps(app, '2026-12-02T00:00:00.000Z')).toBe(1)
+    expect(recordLamps(app, '2026-12-02T01:00:00.000Z')).toBe(0)
+    db.prepare("UPDATE findings SET state = 'fixed' WHERE id = ?").run(id)
+    expect(recordLamps(app, '2026-12-03T00:00:00.000Z')).toBe(1)
+    expect(transitions(app)).toEqual([
+      { check_kind: 'docs', lamp_from: 'lit', lamp_to: 'dim', at: '2026-12-02T00:00:00.000Z' },
+      { check_kind: 'docs', lamp_from: 'dim', lamp_to: 'lit', at: '2026-12-03T00:00:00.000Z' },
+    ])
+    expect(db.prepare("SELECT lamp, since FROM lamp_state WHERE check_kind = 'docs'").get()).toEqual({ lamp: 'lit', since: '2026-12-03T00:00:00.000Z' })
   })
 })

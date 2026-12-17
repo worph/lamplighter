@@ -26,8 +26,10 @@ export async function request<T>(url: string, init: RequestInit & { json?: unkno
 export type LampState = 'lit' | 'dim' | 'out' | 'unlit' | 'off'
 export interface Lamp {
   lamp: LampState
-  /** Work left: raised and not judged yet, admitted, or in a proposal. */
+  /** Work left: admitted, or in a proposal (and open findings when a person admits). */
   open: number
+  /** Raised and being judged by admission (rule or arbiter): does not change the colour. */
+  judging?: number
   /** Put aside by admission (deferred or declined): does not dim the lamp. */
   later: number
   last?: string
@@ -445,6 +447,17 @@ export const WAIT_KINDS: { kind: WaitKind; label: string }[] = [
   { kind: 'none', label: 'before 0.20' },
 ]
 
+/** How steady lamps were over the window (§11.4). */
+export interface LampMetrics {
+  /** Green to yellow changes. */
+  flips: number
+  flips_per_week: number
+  /** Share of the time lit, of the time lit, dim or out; null when nothing was observed. */
+  time_in_green: number | null
+  /** Median hours of a yellow or red spell that ended green. */
+  time_to_green_hours: number | null
+}
+
 export interface CheckQuality {
   check: string
   findings: { raised: number; open: number; admitted: number; not_now: number; proposed: number; fixed: number; gone: number; dismissed: number }
@@ -465,6 +478,7 @@ export interface CheckQuality {
   repaired: { total: number; landed: number }
   followed_up: { checked: number; touched: number }
   tokens: { review: number; fix: number; per_landed: number | null }
+  lamps: LampMetrics
 }
 
 /** What spent the tokens: a round's kind, or the chat. */
@@ -504,6 +518,8 @@ export interface QualityReport {
   repo: string | null
   follow_up_days: number
   checks: CheckQuality[]
+  /** The lamp metrics over every lamp in the report. */
+  lamps: LampMetrics
   admission_tokens: number
   follow_ups: { proposal: string; repo: string; check: string; title: string; landed_at: string; commits: { sha: string; subject: string }[] }[]
   follow_up_errors: number

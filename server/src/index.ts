@@ -15,6 +15,7 @@ import { registerHooks } from './hooks/index.js'
 import { registerMcp, VERSION } from './mcp/index.js'
 import { ensureDefaultGroup, getRepo } from './repos/registry.js'
 import { Mirrors } from './repos/mirror.js'
+import { LAMP_HISTORY_DAYS, trimLampHistory } from './repos/lamps.js'
 import { sandboxHousekeeping } from './sandbox/index.js'
 import { Scheduler } from './scheduler/index.js'
 import { SessionRegistry } from './sessions/session.js'
@@ -88,6 +89,8 @@ async function main() {
   const trimLog = () => {
     const n = trimEvents(db, config.current.schedule.events_keep_days)
     if (n) logEvent(db, { code: 'EVENTS_TRIMMED', message: `${n} log rows older than ${config.current.schedule.events_keep_days} days deleted` })
+    const lampRows = trimLampHistory(app)
+    if (lampRows) logEvent(db, { code: 'EVENTS_TRIMMED', message: `${lampRows} lamp changes older than ${LAMP_HISTORY_DAYS} days deleted` })
   }
   trimLog()
   setInterval(trimLog, SANDBOX_TRIM_MS).unref()

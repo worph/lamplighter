@@ -130,6 +130,8 @@ export interface FindingRow {
   source_ref: string | null
   /** Declined as the same as this finding: it follows its twin (§6.6). */
   duplicate_of: string | null
+  /** Full rounds in a row that did not raise it; a review check's finding is gone at `GONE_AFTER_MISSES` (§6.2). */
+  missed: number
   created_at: string
   updated_at: string
 }
@@ -188,16 +190,27 @@ export interface ReconcileResult {
   /** Deferred or declined, re-raised against the same facts: the decision stands (invariant 12). */
   held: number
   gone: number
+  /** Not raised by this full round, but kept: one miss of a review is not proof it is gone (§6.2). */
+  missed: number
 }
 
 const DAY_MS = 86_400_000
+
+/**
+ * Full rounds in a row a review check's finding must be missing from before it is gone. A review
+ * is a model's reading, and one reading can skip what the next one sees: a single miss would turn
+ * the lamp green and the next round yellow again (§6.2). A detector's result is deterministic, so
+ * a detector-only check's finding is gone at its first miss.
+ */
+export const GONE_AFTER_MISSES = 2
 
 /**
  * Fold one round's findings into the table. Same fingerprint (or the `existing_id` the model gave)
  * is the same finding; a dismissed one stays dismissed unless its input changed (invariant 7), and a
  * deferred or declined one stays so unless its input, the check's revision or the check's cadence
  * moved past its decision (invariant 12). A full round is authoritative for its check: what it no
- * longer raises is gone, among the findings rounds raised (an issue's are its own).
+ * longer raises is gone, among the findings rounds raised (an issue's are its own), at once for a
+ * detector-only check and after `GONE_AFTER_MISSES` full rounds in a row for a review.
  */
 export async function reconcile(
   db: Db,
@@ -208,9 +221,11 @@ export async function reconcile(
     source?: { kind: string; ref: string | null }
     /** Anchors the round's detectors could not check: a full round leaves their findings as they are. */
     unchecked?: string[]
+    /** The findings come from detectors only (no review): one full round without one is proof it is gone. */
+    deterministic?: boolean
   },
 ): Promise<ReconcileResult> {
-  const r: ReconcileResult = { ids: [], created: 0, updated: 0, reopened: 0, stillDismissed: 0, held: 0, gone: 0 }
+  const r: ReconcileResult = { ids: [], created: 0, updated: 0, reopened: 0, stillDismissed: 0, held: 0, gone: 0, missed: 0 }
   const t = now()
   for (const f of args.recorded) {
     const fp = fingerprint(args.check, f.category, f.anchor)
@@ -241,7 +256,7 @@ export async function reconcile(
     // gone) is new work: holding on to the old proposal would make it look taken, so it would never
     // be fixed again, nor counted as waiting (0.13.1).
     const refresh = (state: FindingState) =>
-      db.prepare("UPDATE findings SET state = ?, title = ?, body = ?, severity = ?, input_hash = ?, last_round = ?, proposal_id = CASE WHEN ? = 'proposed' THEN proposal_id ELSE NULL END, updated_at = ? WHERE id = ?").run(
+      db.prepare("UPDATE findings SET state = ?, title = ?, body = ?, severity = ?, input_hash = ?, last_round = ?, missed = 0, proposal_id = CASE WHEN ? = 'proposed' THEN proposal_id ELSE NULL END, updated_at = ? WHERE id = ?").run(
         state, f.title, f.body, f.severity, hash, args.roundId, state, t, existing.id,
       )
     if (existing.state === 'dismissed' || existing.state === 'deferred' || existing.state === 'declined') {
@@ -254,7 +269,7 @@ export async function reconcile(
             ? "the check's cadence passed"
             : undefined
       if (!why) {
-        db.prepare('UPDATE findings SET last_round = ? WHERE id = ?').run(args.roundId, existing.id)
+        db.prepare('UPDATE findings SET last_round = ?, missed = 0 WHERE id = ?').run(args.roundId, existing.id)
         if (existing.state === 'dismissed') r.stillDismissed++
         else r.held++
         continue
@@ -267,21 +282,29 @@ export async function reconcile(
       continue
     }
     const state = existing.state === 'gone' || existing.state === 'fixed' ? 'open' : existing.state
-    if (state !== existing.state) r.reopened++
-    else r.updated++
     refresh(state)
+    if (state !== existing.state) {
+      // Recorded, so a lamp that turns yellow again for something it had settled can be counted (§11.4).
+      insertDecision(db, { id: existing.id, decision: 'reopen', by: 'rule', actor: 'lamplighter', rationale: `Raised again after it was ${existing.state}.`, inputHash: hash, checkRevision: args.revision })
+      r.reopened++
+    } else r.updated++
   }
   if (args.scope === 'full') {
     const seen = new Set(r.ids)
     const unchecked = new Set(args.unchecked ?? [])
     const left = db
-      .prepare("SELECT id, anchor FROM findings WHERE repo_key = ? AND check_kind = ? AND source IN ('round','lead') AND state IN ('open','admitted','deferred','declined')")
-      .all(args.repo, args.check) as { id: string; anchor: string }[]
-    for (const { id, anchor } of left) {
+      .prepare("SELECT id, anchor, missed FROM findings WHERE repo_key = ? AND check_kind = ? AND source IN ('round','lead') AND state IN ('open','admitted','deferred','declined')")
+      .all(args.repo, args.check) as { id: string; anchor: string; missed: number }[]
+    for (const { id, anchor, missed } of left) {
       // Not raised because it could not be looked at (invariant 6) is not gone.
       if (seen.has(id) || unchecked.has(anchor)) continue
-      db.prepare("UPDATE findings SET state = 'gone', updated_at = ? WHERE id = ?").run(t, id)
-      r.gone++
+      if (args.deterministic || missed + 1 >= GONE_AFTER_MISSES) {
+        db.prepare("UPDATE findings SET state = 'gone', missed = ?, updated_at = ? WHERE id = ?").run(missed + 1, t, id)
+        r.gone++
+      } else {
+        db.prepare('UPDATE findings SET missed = ? WHERE id = ?').run(missed + 1, id)
+        r.missed++
+      }
     }
   }
   return r

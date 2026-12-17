@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, tokens, WAIT_KINDS, type CheckQuality } from '../api'
+import { ago, api, tokens, WAIT_KINDS, type CheckQuality, type LampMetrics } from '../api'
 import { Card, Empty, ErrorNote, inputCls, Sha } from '../components/ui'
 import UsageChart from '../components/UsageChart'
 
@@ -31,6 +31,7 @@ function sum(rows: CheckQuality[]): CheckQuality {
     repaired: { total: 0, landed: 0 },
     followed_up: { checked: 0, touched: 0 },
     tokens: { review: 0, fix: 0, per_landed: null },
+    lamps: { flips: 0, flips_per_week: 0, time_in_green: null, time_to_green_hours: null },
   }
   for (const r of rows) {
     for (const k of Object.keys(t.findings) as (keyof CheckQuality['findings'])[]) t.findings[k] += r.findings[k]
@@ -68,6 +69,55 @@ function Row({ c, strong }: { c: CheckQuality; strong?: boolean }) {
       <td className={cell} title="landed fixes whose added lines a person's commit changed within the follow-up window">{c.followed_up.checked ? `${c.followed_up.touched}/${c.followed_up.checked}` : '–'}</td>
       <td className={cell} title={`review ${tokens(c.tokens.review)} · fix ${tokens(c.tokens.fix)}`}>{c.tokens.per_landed === null ? '–' : tokens(c.tokens.per_landed)}</td>
     </tr>
+  )
+}
+
+/** Hours as the shortest readable span: 40 min, 5.5 h, 3.2 d. */
+function span(hours: number | null): string {
+  if (hours === null) return '–'
+  if (hours < 1) return `${Math.round(hours * 60)} min`
+  if (hours < 48) return `${hours} h`
+  return `${Math.round((hours / 24) * 10) / 10} d`
+}
+
+/**
+ * Whether lamps reach green and stay there (§11.4): a lamp that goes yellow and back without the code
+ * changing is jitter. Flips should tend to zero, time in green to 100%.
+ */
+function LampsCard({ checks, fleet, label }: { checks: CheckQuality[]; fleet: LampMetrics; label: string }) {
+  const rows = checks.filter((c) => c.lamps.time_in_green !== null || c.lamps.flips)
+  if (!rows.length && fleet.time_in_green === null) return null
+  const cell = 'px-2 py-1.5 text-right tabular-nums whitespace-nowrap'
+  const line = (name: string, m: LampMetrics, strong = false) => (
+    <tr key={name} className={strong ? 'font-semibold border-t-2 border-stone-200 dark:border-stone-700' : ''}>
+      <td className="px-2 py-1.5">{name}</td>
+      <td className={`${cell} ${m.flips ? 'text-amber-700 dark:text-amber-400' : ''}`} title={`${m.flips_per_week} a week`}>{m.flips || '–'}</td>
+      <td className={cell}>{m.time_in_green === null ? '–' : `${Math.round(m.time_in_green * 100)}%`}</td>
+      <td className={cell}>{span(m.time_to_green_hours)}</td>
+    </tr>
+  )
+  return (
+    <Card title="Lamps">
+      <div className="overflow-x-auto -mx-2">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-stone-500">
+            <tr className="text-right">
+              <th className="px-2 py-1 text-left font-medium">Check</th>
+              <th className="px-2 py-1 font-medium" title="Green to yellow changes in the window">Flips</th>
+              <th className="px-2 py-1 font-medium" title="Share of the time lit, of the time lit, dim or out">Time in green</th>
+              <th className="px-2 py-1 font-medium" title="Median length of a yellow or red spell that ended green">Time to green</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+            {rows.map((c) => line(c.check, c.lamps))}
+            {line(label, fleet, true)}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-stone-500">
+        A steady fleet reaches green and stays there: flips tend to zero and time in green to 100%. Lamp changes are recorded from 0.22.0 on.
+      </p>
+    </Card>
   )
 }
 
@@ -138,6 +188,7 @@ export default function Metrics() {
       </div>
       <ErrorNote error={q.error ?? u.error} />
       <Card title="Token usage">{u.data ? <UsageChart data={u.data} /> : <Empty>Loading…</Empty>}</Card>
+      {d && <LampsCard checks={d.checks} fleet={d.lamps} label={repo ? 'this repo' : 'the fleet'} />}
       <Card title="By check">
         {d && !d.checks.length ? <Empty>Nothing ran in this window.</Empty> : (
           <div className="overflow-x-auto -mx-2">

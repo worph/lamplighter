@@ -334,4 +334,26 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE decisions ADD COLUMN lead TEXT;
    ALTER TABLE findings ADD COLUMN duplicate_of TEXT;
    ALTER TABLE queue ADD COLUMN probe TEXT;`,
+  // 0.22.0, stable lamps: a review check's finding is gone only after full rounds in a row miss it
+  // (`missed`, §6.2), and each lamp's colour is kept with its changes, so how often lamps flip and how
+  // long they stay green can be measured (§11.4). lamp_state holds the current colour, since when, and
+  // when the lamp was first seen (before that its colour is unknown, so it is not counted).
+  `ALTER TABLE findings ADD COLUMN missed INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE lamp_state (
+     repo_key TEXT NOT NULL,
+     check_kind TEXT NOT NULL,
+     lamp TEXT NOT NULL,
+     since TEXT NOT NULL,
+     first_seen TEXT NOT NULL,
+     PRIMARY KEY (repo_key, check_kind)
+   );
+   CREATE TABLE lamp_transitions (
+     repo_key TEXT NOT NULL,
+     check_kind TEXT NOT NULL,
+     lamp_from TEXT NOT NULL,
+     lamp_to TEXT NOT NULL,
+     at TEXT NOT NULL
+   );
+   CREATE INDEX lamp_transitions_at ON lamp_transitions(at);
+   CREATE INDEX lamp_transitions_repo ON lamp_transitions(repo_key, check_kind, at);`,
 ]

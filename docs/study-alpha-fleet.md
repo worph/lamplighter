@@ -196,6 +196,14 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 - **R5. Measure jitter.** Record lamp transitions per repository and check, and `gone → open` returns as a decision.
   Show flips per week and time-to-green / time-in-green on Metrics, so "converged" is a number.
 
+> **Built in 0.22.0 (stable lamps).** R4's first half: a review check's finding is gone after two missed full
+> rounds in a row (one for detector-only checks), and a return from gone or fixed records a `reopen`; it comes back
+> `open` to be judged again rather than keeping its earlier judgment, and the re-check against current code is not
+> built. R5 in full: lamp changes are recorded once a minute, and Metrics shows flips, time in green and time to
+> green per check and for the fleet. R2 for `refactor`: its prompt no longer caps the list at five, so every
+> measured result over the standard is reported. Also: a finding being judged by admission no longer dims a lamp
+> (§4.5), only admitted work does, or open findings under `manual` admission.
+
 ### Relevance
 
 - **R6. Default off for churn.** deps `outdated-major` and the build check's pinning rules (DL3007, DL3008, DL3013,

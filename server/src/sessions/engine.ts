@@ -2,7 +2,7 @@ import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { logEvent } from '../events.js'
-import { blockedFindings, getFinding, lastDecision, markProposed, parseJson, reconcile, retryFinding, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
+import { blockedFindings, getFinding, GONE_AFTER_MISSES, lastDecision, markProposed, parseJson, reconcile, retryFinding, unblockFindings, type FindingRow, type Probe } from '../findings/index.js'
 import { applyRules, enqueueArbitration, pendingCount } from '../admission/index.js'
 import { forgeRow } from '../forges/index.js'
 import { commitIdentity, writeAccess } from '../repos/access.js'
@@ -226,13 +226,15 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       // A review weighs the detectors as hints and records what it judged; only a detector-only
       // check's findings stand or fall with what the detectors could look at.
       unchecked: def.agent === 'none' ? det?.unchecked : undefined,
+      // Detectors alone are deterministic: one full round without a finding proves it gone (§6.2).
+      deterministic: def.agent === 'none',
       source: probe ? { kind: 'lead', ref: probe.parent } : undefined,
     })
     applyRules(app, repo, rec.ids)
     const touched = rec.ids.length
       ? (app.db.prepare(`SELECT * FROM findings WHERE id IN (${rec.ids.map(() => '?').join(',')})`).all(...rec.ids) as FindingRow[])
       : []
-    const summary = `${recorded.length} raised · ${rec.created} new · ${rec.reopened} reopened · ${rec.stillDismissed} still dismissed · ${rec.held} still not now · ${rec.gone} gone`
+    const summary = `${recorded.length} raised · ${rec.created} new · ${rec.reopened} reopened · ${rec.stillDismissed} still dismissed · ${rec.held} still not now · ${rec.gone} gone${rec.missed ? ` · ${rec.missed} missed once, kept` : ''}`
     const report = `# ${def.title} — ${scope} round\n\n${repo.key} @ \`${head.slice(0, 10)}\`${probe ? ` (probe for ${probe.parent})` : scope === 'diff' ? ` (since \`${job.base_sha!.slice(0, 10)}\`)` : ''}\n\n${narrative}\n\n## Findings this round\n\n${renderFindings(touched)}\n\n_${summary}_`
     endRound(app, id, { status: 'done', summary, report, usage })
     logEvent(app.db, { code: 'ROUND_DONE', repo: repo.key, message: `${def.kind} ${scope} round: ${summary}`, detail: { round: id } })
@@ -365,10 +367,15 @@ export function retryOneFinding(app: App, id: string, by: string, note?: string)
  * it no longer raises goes `gone` and the lamp clears; what it raises again stays blocked, with
  * its alert, for a person. Without this, a stale finding held its lamp dim until its code changed,
  * which for a finding about code already fixed is never.
+ *
+ * The author's reading counts as the first miss (§6.2): with the confirming round's, a review
+ * check's finding has the two it needs to be gone, so the lamp still clears in one round.
  */
-function verifyAfterNoChange(app: App, repo: RepoRow, def: CheckDef, n: number): void {
+function verifyAfterNoChange(app: App, repo: RepoRow, def: CheckDef, ids: string[]): void {
+  const mark = app.db.prepare('UPDATE findings SET missed = MAX(missed, ?) WHERE id = ?')
+  for (const id of ids) mark.run(GONE_AFTER_MISSES - 1, id)
   const { coalesced } = enqueueRound(app, { repo: repo.key, check: def.kind, scope: 'full', foreground: true, tier: 0, trigger: 'verify' })
-  logEvent(app.db, { code: 'NO_CHANGE_VERIFY', repo: repo.key, message: `${def.kind}: the fix changed nothing for ${n} finding(s); a full round checks whether they still hold${coalesced ? ' (joined a queued round)' : ''}` })
+  logEvent(app.db, { code: 'NO_CHANGE_VERIFY', repo: repo.key, message: `${def.kind}: the fix changed nothing for ${ids.length} finding(s); a full round checks whether they still hold${coalesced ? ' (joined a queued round)' : ''}` })
 }
 
 /**
@@ -499,7 +506,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
       const why = session.done?.status === 'cannot' ? session.done.text : 'the session made no change'
       endRound(app, roundId, { status: 'done', summary: `no change: ${why}`, report: why, usage: result.usage })
       failProposal(app, pid, why)
-      verifyAfterNoChange(app, repo, def, findings.length)
+      verifyAfterNoChange(app, repo, def, findings.map((f) => f.id))
       return true
     }
     const summary = session.done?.text ?? result.text

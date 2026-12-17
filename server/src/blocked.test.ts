@@ -193,7 +193,8 @@ describe('an author that changes nothing', () => {
     const a = finding({ title: 'Doc comments still say the old thing' })
     const job = { id: 'q1', job: 'author', repo_key: 'f~r', check_kind: 'docs', scope: 'full', base_sha: null, head_sha: null, foreground: 1, tier: 0, trigger: 'test', state: 'running', created_at: 'now', started_at: 'now' } as QueueRow
     await runAuthor(app, job)
-    expect(getFinding(db, a)).toMatchObject({ state: 'admitted', blocked_input: 'h' })
+    // The author's "nothing to change" is the first miss, so the confirming round is the second (§6.2).
+    expect(getFinding(db, a)).toMatchObject({ state: 'admitted', blocked_input: 'h', missed: 1 })
     expect(alerts()).toHaveLength(1)
     expect(db.prepare("SELECT job, check_kind, scope, foreground, trigger FROM queue WHERE state = 'queued'").all()).toEqual([
       { job: 'round', check_kind: 'docs', scope: 'full', foreground: 1, trigger: 'verify' },

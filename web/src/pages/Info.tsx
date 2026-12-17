@@ -77,7 +77,7 @@ export default function Info() {
           <Card title="Lamps">
             <ul className="space-y-1.5 text-sm">
               <Lamp state="lit">nothing admitted is left. Findings put aside show as a small count beside it.</Lamp>
-              <Lamp state="dim">work left: admitted findings, or ones not judged yet.</Lamp>
+              <Lamp state="dim">work left: admitted findings, or ones in a fix. A finding still being judged does not change the colour.</Lamp>
               <Lamp state="out">the last round was blocked or failed.</Lamp>
               <Lamp state="unlit">the check never ran on this repository.</Lamp>
               <Lamp state="off">the check is disabled here.</Lamp>

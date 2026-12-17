@@ -31,7 +31,7 @@ export default function Check() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to={`/repos/${encodeURIComponent(key)}`} className="text-xs text-stone-500 hover:underline">← {key}</Link>
-          <h1 className="text-xl font-semibold flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} /> {c.title}</h1>
+          <h1 className="text-xl font-semibold flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} judging={lamp?.judging} /> {c.title}</h1>
           <div className="mt-1 flex flex-wrap gap-1.5 text-xs items-center">
             <Badge>{c.kind}</Badge>
             <Badge>{c.agent === 'none' ? 'detector' : 'LLM review'}</Badge>

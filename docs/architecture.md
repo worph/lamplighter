@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person); stable lamps: a review finding is gone after two missed full rounds, findings being judged do not dim a lamp, `refactor` reports every measured result, and lamp changes are recorded and measured (§6.2, §6.4, §11.4), since **0.22.0, 2026-12-17**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -44,7 +44,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **repo** | one monitored repository on one forge, with a tracked **line** (the branch Lamplighter keeps well: usually the default branch). Identity: `<forge>~<owner>/<name>`, e.g. `github~worph/Touchstone`. `~` for the same reason as Touchstone: it survives `encodeURIComponent`. |
 | **group** | a set of repos that share policy and defaults: typically an org (`yundera`, `nsl`, `worph`). A repo belongs to exactly one group. Settings inherit **default → group → repo**. |
 | **check** | one kind of upkeep: `docs`, `cve`, `deps`, `dead-code`, `refactor`, `quality`, `patterns`, `bugs`, `tests`, `supply-chain`, `build`, `contracts`, `security`. There is no check for a change someone asked for: a request that is not a defect is out of scope (invariant 14, §6.5). Each is a file, `data/checks/<kind>.md` (§5). A check is also **which fixer handles a finding**, not only who found it. |
-| **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted or not yet arbitrated findings), *out* (failing/blocked), *unlit* (never run), *off* (disabled). Deferred and declined findings do not dim a lamp; their count is in the lamp's tooltip; a dim or out lamp shows the work left inside it. The Repos page is a grid of lamps. |
+| **lamp** | the state of one check on one repo: *lit* (nothing admitted is left), *dim* (admitted findings, or findings in a fix; under `manual` admission also `open` ones, which wait on a person), *out* (failing/blocked), *unlit* (never run), *off* (disabled). A finding still being judged by admission (rule or arbiter) does not change the colour, since 0.22.0: a lamp that turned yellow until the arbiter declined would flicker for nothing. Deferred and declined findings do not dim a lamp either; both counts are in the lamp's tooltip; a dim or out lamp shows the work left inside it. The Repos page is a grid of lamps. |
 | **round** | one run of one check against one repo **at one commit**, with a **scope**: `diff` (the commits since the last round) or `full`. A round writes a report and produces findings. It never changes code. |
 | **finding** | one issue raised by a **source** (a round, a forge issue, user feedback), with a **fingerprint** (§6) that survives line moves and re-wording. Lifecycle in §6.2. |
 | **source** | where a finding came from: `round`, `issue` (a forge issue, with its URL) or `feedback` (a person or the MCP asking in Lamplighter). Only `round` exists in 0.8.0 (§6.5). |
@@ -374,8 +374,16 @@ open (raised) ───────┼─ rule / arbiter ─► deferred ──�
                      └─ arbiter ────────► declined ──┼─ person takes ─► admitted
                                                      └─ held fact changed ─► open (judged again)
 any state ── person dismisses ─► dismissed ─(input changed)─► open
-any state ── source no longer reports it ─► gone
+any state ── source no longer reports it ─► gone ── raised again ─► open (a `reopen`, on record)
 ```
+
+- **No longer reports it** (since 0.22.0): a full round of a review check must miss a finding
+  twice in a row (`missed`, `GONE_AFTER_MISSES`) before it is gone, since a model's list is not
+  exactly reproducible and one omission is not evidence; a round that raises it again resets the
+  count. A detector-only check (`agent: none`: cve, deps, supply-chain) is deterministic, so one
+  miss is enough. An author that finds nothing to change counts as the first miss, so the full
+  round it queues still clears the lamp at once. A gone or fixed finding raised again records a
+  `reopen` decision by rule, so a lamp that settles and unsettles can be counted (§11.4).
 
 - **gone** vs **fixed**: *fixed* means a Lamplighter proposal landed; *gone* means someone else
   fixed it, or the code was deleted (or the issue was closed). Both are recorded so the override
@@ -449,10 +457,14 @@ A deferral also names the condition it waits for, and is judged again when that 
 met or its date passes, even if no round raises it (§6.6).
 
 **Failure.** No inference, a timeout, a malformed answer: invariant 6. The candidates stay
-`open` (the lamp is dim, honestly: nothing has been decided), an alert is raised, and nothing is
+`open` (dim under `manual` admission; otherwise the lamp keeps its colour and says it is judging), an alert is raised, and nothing is
 admitted by default. A rule tier still works without inference.
 
-**The lamp** counts admitted and still-`open` findings. Deferred and declined ones are counted
+**The lamp** counts admitted findings and findings in a fix; `open` ones only under `manual`
+admission, where they wait on a person. Under `always` or `arbiter`, an `open` finding is being
+judged: the lamp keeps its colour and says so (`judging`), so a deferral that comes back to be
+judged again does not turn it yellow until the arbiter has spoken (since 0.22.0; until then
+every open finding dimmed it). Deferred and declined ones are counted
 in the lamp's tooltip, and the repo page lists them with their rationale, so *green* cannot be
 reached by deferring quietly. The Repos grid shows the work left inside each dim or out lamp.
 
@@ -1133,7 +1145,7 @@ for the configure tools, and a read-only mode are not built. See [implementation
 
 How good each check's work is, over a window (1 to 365 days, default 30; the page offers 7, 30, 90 and 365), for one repo or the
 fleet: the **Metrics** page, `GET /api/v1/quality?days=&repo=`, and `get_quality` (MCP and chat).
-It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is stored. Per check:
+It is derived from rows Lamplighter keeps anyway (`quality/`), lamp changes aside. Per check:
 
 - **Findings** raised in the window, by the state they are in now, and how many a **person
   dismissed** (the check raised what is not worth fixing) or **took** after admission set them
@@ -1154,6 +1166,13 @@ It is derived from rows Lamplighter keeps anyway (`quality/`); nothing new is st
 - **Tokens** (in + out) spent on review rounds and on fixes (author, repair and validation
   sessions), and fix tokens per landed fix. The arbiter's tokens are reported apart, since they
   belong to no single check.
+- **Lamps** (since 0.22.0), per check and over every lamp in the report: **flips** (green to
+  yellow) and flips per week, **time in green** (the share of the time lit, of the time lit, dim
+  or out), and **time to green** (the median length of a yellow or red spell that ended green).
+  These are the one thing here that is stored for the purpose: the scheduler compares every lamp
+  with the last colour kept (`lamp_state`) once a minute and records each change
+  (`lamp_transitions`, kept 365 days). A lamp's first sight seeds its colour without a change, and
+  time before it is not counted. A steady fleet has flips near zero and time in green near 100%.
 
 This is what the operator tunes check prompts and policy against, and the evidence for moving a
 check's settings (armed, auto-submit, delivery) up or down.

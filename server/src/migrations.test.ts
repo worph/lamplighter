@@ -61,3 +61,23 @@ describe('0.20.0: not now, until (§6.6)', () => {
     db.prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, trigger, created_at, probe) VALUES ('q', 'round', 'f~r', 'bugs', 'diff', 'lead', 'now', '{}')").run()
   })
 })
+
+describe('0.22.0: stable lamps', () => {
+  it('counts no miss on the findings already there, and starts the lamp history empty', () => {
+    const db = new Database(':memory:')
+    for (const sql of MIGRATIONS.slice(0, -1)) db.exec(sql)
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
+    db.prepare(
+      `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, sensitive, input_hash, state, first_round, last_round, created_at, updated_at)
+       VALUES ('f1', 'f~r', 'refactor', 'fp', 'c', 'a', 't', '', 'minor', 0, 'h', 'admitted', 'r0', 'r0', 'now', 'now')`,
+    ).run()
+
+    db.exec(MIGRATIONS[MIGRATIONS.length - 1]!)
+
+    expect(db.prepare('SELECT state, missed FROM findings').get()).toEqual({ state: 'admitted', missed: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM lamp_state').get()).toEqual({ n: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM lamp_transitions').get()).toEqual({ n: 0 })
+  })
+})

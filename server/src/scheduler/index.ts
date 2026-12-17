@@ -8,6 +8,7 @@ import { checkAllForges } from '../repos/access.js'
 import { openAlert, recoverBlockedAlerts, recoverJobAlerts } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
 import { sweepUntil } from '../admission/until.js'
+import { recordLamps } from '../repos/lamps.js'
 import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
 
 /**
@@ -32,6 +33,8 @@ const CI_POLL_MS = 60_000
 const MAX_POLLS_PER_TICK = 20
 /** How often deferrals are checked for what they wait for (§6.6). */
 const UNTIL_SWEEP_MS = 5 * 60_000
+/** How often each lamp's colour is compared with the last one kept, to record its changes (§11.4). */
+const LAMP_RECORD_MS = 60_000
 
 export function enqueueRound(
   app: App,
@@ -163,6 +166,7 @@ export class Scheduler {
   private running = new Map<string, Promise<void>>()
   private lastPrPoll = 0
   private lastUntilSweep = 0
+  private lastLampRecord = 0
   private lastCiPoll = 0
   private lastAuthCheck = 0
   /** The credential re-check in flight, if any: it runs beside the tick, never inside it. */
@@ -249,6 +253,16 @@ export class Scheduler {
       // a fix in flight, the check not armed): start the ones whose gate has since opened.
       const swept = sweepFixes(this.app)
       if (swept.length) logEvent(this.app.db, { code: 'FIXES_SWEPT', message: `fix queued for ${swept.join(', ')}` })
+      // Keep each lamp's colour and its changes, so flips and time in green can be measured (§11.4).
+      if (Date.now() - this.lastLampRecord > LAMP_RECORD_MS) {
+        this.lastLampRecord = Date.now()
+        try {
+          recordLamps(this.app)
+        } catch (err) {
+          // Best effort: a metric must never stop the tick; the next one records the change.
+          logEvent(this.app.db, { level: 'warn', code: 'LAMPS_NOT_RECORDED', message: (err as Error).message })
+        }
+      }
       this.dispatch()
     } finally {
       this.ticking = false

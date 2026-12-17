@@ -12,7 +12,6 @@ import { addCredential, asAnyCredential, assertPinnable, credentialFor, credenti
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
 import { AWAITING_KINDS, blockedAlertCode, getItem, listItems, resolveAlerts, resolveItem } from '../activity/index.js'
-import { checkReason, type Reason } from '../repos/status.js'
 import { blockedFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsFor, settingsDetail, standardsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
@@ -27,14 +26,7 @@ import { confirm, messages, newThread, runTurn } from '../chat/index.js'
 import { VERSION } from '../mcp/index.js'
 import { qualityReport } from '../quality/index.js'
 import { usageSummary } from '../usage/index.js'
-
-type Lamp = 'lit' | 'dim' | 'out' | 'unlit' | 'off'
-
-/**
- * One light per (repo, check): never run, last round broken, work left (raised and not judged yet,
- * admitted, or in a proposal), or clean. What admission put aside does not dim it (§6.4); `later`
- * counts it, so green cannot be reached by deferring quietly.
- */
+import { lamps } from '../repos/lamps.js'
 
 /** One check's effective settings on a repo, and what the repository's own file did to them. */
 function detailView<T = ResolvedSettings>(d: Narrowed<T>) {
@@ -46,31 +38,6 @@ function repoConfigView(json: string | null) {
   const c = repoConfigOf(json)
   if (!c) return null
   return { path: REPO_CONFIG_PATH, sha: c.sha, present: c.checks !== null || !!c.error, checks: c.checks, error: c.error ?? null, unknown: c.unknown ?? [] }
-}
-
-export function lamps(app: App, repoKey: string): Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string; reason: Reason }> {
-  const repo = getRepo(app.db, repoKey)
-  const out: Record<string, { lamp: Lamp; open: number; later: number; last?: string; status?: string; reason: Reason }> = {}
-  for (const def of app.checks.list()) {
-    const last = app.db
-      .prepare("SELECT status, started_at, error FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' ORDER BY started_at DESC LIMIT 1")
-      .get(repoKey, def.kind) as { status: string; started_at: string; error: string | null } | undefined
-    const count = (states: string) =>
-      (app.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE repo_key = ? AND check_kind = ? AND state IN (${states})`).get(repoKey, def.kind) as { n: number }).n
-    const open = count("'open','admitted','proposed'")
-    const later = count("'deferred','declined'")
-    // A running round has no verdict yet: the light is the last finished round's, so a check's first
-    // round shows unlit, not lit with nothing found.
-    const done = last?.status === 'running'
-      ? (app.db
-          .prepare("SELECT status, error FROM rounds WHERE repo_key = ? AND check_kind = ? AND kind = 'round' AND status != 'running' ORDER BY started_at DESC LIMIT 1")
-          .get(repoKey, def.kind) as { status: string; error: string | null } | undefined)
-      : last
-    const enabled = settingsFor(app, repo, def).enabled
-    const lamp: Lamp = !enabled ? 'off' : !done ? 'unlit' : done.status === 'blocked' || done.status === 'failed' ? 'out' : open ? 'dim' : 'lit'
-    out[def.kind] = { lamp, open, later, last: last?.started_at, status: last?.status, reason: checkReason(app, repo, def, lamp, done?.status ?? last?.status, done?.error) }
-  }
-  return out
 }
 
 const forgeInput = z.object({

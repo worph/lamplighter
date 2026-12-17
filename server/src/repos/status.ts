@@ -140,6 +140,8 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
     const f = lastFailure(app, repo.key, def.kind)
     return { blocked: c.blocked, blocked_since: f?.at, blocked_why: f?.why }
   }
+  // Lit while admission judges what a round raised: the colour waits for the verdict (§2, "lamp").
+  if (lamp === 'lit' && c.open) return { code: 'judging', text: `nothing admitted is left; ${c.open} finding(s) being judged: admission (rule or arbiter) decides which become work`, blocked: 0 }
   const notDim = lampReason(lamp, lastStatus, lastError)
   if (notDim) return notDim
 

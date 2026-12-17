@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
-import { anchorPath, fingerprint, reconcile, dismiss, getFinding } from './findings/index.js'
+import { anchorPath, fingerprint, reconcile, dismiss, getFinding, lastDecision } from './findings/index.js'
 import { asOwnBranch, isOwnBranch, ownBranch } from './forges/refs.js'
 import { checkRel } from './sessions/workspace.js'
 import { drift, lockPackages } from './checks/detectors/index.js'
@@ -223,7 +223,8 @@ describe('reconcile', () => {
     db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
     db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
     const rec = (title: string, anchor = 'README.md') => ({ category: 'stale-readme', anchor, title, body: '', severity: 'minor' as const })
-    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo }
+    // Detector-only semantics: one full round without a finding retires it (a review needs two, below).
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo, deterministic: true }
     const r1 = await reconcile(db, { ...base, roundId: 'r1', scope: 'full', commit: c1, recorded: [rec('old command'), rec('other', 'docs/x.md')] })
     expect(r1.created).toBe(2)
     const r2 = await reconcile(db, { ...base, roundId: 'r2', scope: 'full', commit: c1, recorded: [rec('old command, reworded')] })
@@ -265,9 +266,40 @@ describe('reconcile', () => {
     const p = await reconcile(db, { ...base, roundId: 'p1', scope: 'diff', recorded: [rec], source: { kind: 'lead', ref: 'f_parent' } })
     const id = p.ids[0]!
     expect(getFinding(db, id)!.source).toBe('lead')
+    // A review's finding survives one missed full round, and is gone after the second (§6.2).
     const r = await reconcile(db, { ...base, roundId: 'r1', scope: 'full', recorded: [] })
-    expect(r.gone).toBe(1)
+    expect(r).toMatchObject({ gone: 0, missed: 1 })
+    expect(getFinding(db, id)!.state).toBe('open')
+    const r2 = await reconcile(db, { ...base, roundId: 'r2', scope: 'full', recorded: [] })
+    expect(r2.gone).toBe(1)
     expect(getFinding(db, id)!.state).toBe('gone')
+  })
+
+  it("keeps a review's finding through one missed full round; raising it resets the count; its return is recorded", async () => {
+    const repo = tmp()
+    sh(repo, 'init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'v1\n')
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', 'one')
+    const c1 = sh(repo, 'rev-parse', 'HEAD')
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo, commit: c1, scope: 'full' as const }
+    const rec = { category: 'stale-readme', anchor: 'README.md', title: 'old command', body: '', severity: 'minor' as const }
+    const id = (await reconcile(db, { ...base, roundId: 'r1', recorded: [rec] })).ids[0]!
+    expect(await reconcile(db, { ...base, roundId: 'r2', recorded: [] })).toMatchObject({ gone: 0, missed: 1 })
+    // Raised again: the miss is forgotten, so the next miss is a first one again.
+    await reconcile(db, { ...base, roundId: 'r3', recorded: [rec] })
+    expect(getFinding(db, id)!.missed).toBe(0)
+    expect(await reconcile(db, { ...base, roundId: 'r4', recorded: [] })).toMatchObject({ gone: 0, missed: 1 })
+    expect(await reconcile(db, { ...base, roundId: 'r5', recorded: [] })).toMatchObject({ gone: 1, missed: 0 })
+    expect(getFinding(db, id)!.state).toBe('gone')
+    // Coming back from gone is a reopen on record, so lamps that settle and unsettle can be counted.
+    const back = await reconcile(db, { ...base, roundId: 'r6', recorded: [rec] })
+    expect(back.reopened).toBe(1)
+    expect(getFinding(db, id)!.state).toBe('open')
+    expect(lastDecision(db, id)).toMatchObject({ decision: 'reopen', by: 'rule', rationale: 'Raised again after it was gone.' })
   })
 })
 

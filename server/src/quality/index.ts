@@ -7,6 +7,7 @@ import { IN_FLIGHT, type ProposalState } from '../delivery/index.js'
 import type { RepoRow } from '../repos/registry.js'
 import type { UntilKind } from '../findings/index.js'
 import { capacityMet, heldFindings, kindOf, metCondition } from '../admission/until.js'
+import { lampMetrics, type LampMetrics } from './lamps.js'
 
 /**
  * How good the work of each check is (architecture §11.4): what its findings became, what its
@@ -94,6 +95,8 @@ export interface CheckQuality {
   followed_up: { checked: number; touched: number }
   /** Model tokens (in + out) spent in the window. */
   tokens: { review: number; fix: number; per_landed: number | null }
+  /** How steady the check's lamps were: flips, time in green, time to green (§11.4). */
+  lamps: LampMetrics
 }
 
 export interface FollowUp {
@@ -112,6 +115,8 @@ export interface QualityReport {
   repo: string | null
   follow_up_days: number
   checks: CheckQuality[]
+  /** The same lamp metrics over every lamp in the report (the fleet, or the one repo). */
+  lamps: LampMetrics
   /** Tokens the per-repo arbiter spent deciding admission (not one check's). */
   admission_tokens: number
   follow_ups: FollowUp[]
@@ -166,6 +171,7 @@ function empty(check: string): CheckQuality {
     repaired: { total: 0, landed: 0 },
     followed_up: { checked: 0, touched: 0 },
     tokens: { review: 0, fix: 0, per_landed: null },
+    lamps: { flips: 0, flips_per_week: 0, time_in_green: null, time_to_green_hours: null },
   }
 }
 
@@ -397,7 +403,7 @@ async function followUps(app: App, w: Window, ps: ProposalLite[], row: Row): Pro
 
 /** Whether a check did anything in the window worth a line in the report. */
 const active = (r: CheckQuality) =>
-  r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken || Object.keys(r.waiting).length
+  r.findings.raised || r.proposals.total || r.tokens.review || r.tokens.fix || r.person.dismissed || r.person.taken || Object.keys(r.waiting).length || r.lamps.flips
 
 export async function qualityReport(app: App, opts: { days?: number; repo?: string; at?: Date } = {}): Promise<QualityReport> {
   const days = Math.max(1, Math.min(365, Math.floor(opts.days ?? 30)))
@@ -418,6 +424,8 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
   tallyProposals(app, ps, row)
   const admission = tallyTokens(app, w, row)
   const follow = await followUps(app, w, ps, row)
+  const steady = lampMetrics(app.db, w)
+  for (const [check, m] of steady.checks) row(check).lamps = m
 
   for (const r of rows.values()) {
     r.lean_warning = r.person.taken >= LEAN_WARN_MIN && r.person.taken > r.set_aside * LEAN_WARN_SHARE
@@ -432,6 +440,7 @@ export async function qualityReport(app: App, opts: { days?: number; repo?: stri
     repo: w.repo,
     follow_up_days: FOLLOW_UP_DAYS,
     checks: checksOut,
+    lamps: steady.fleet,
     admission_tokens: admission,
     follow_ups: follow.list.reverse(),
     follow_up_errors: follow.errors,

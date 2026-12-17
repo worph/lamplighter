@@ -11,6 +11,7 @@ import { openDb } from './db/index.js'
 import { Mirrors } from './repos/mirror.js'
 import type { RepoRow } from './repos/registry.js'
 import { changedLines, failureKind, patchFiles, qualityReport } from './quality/index.js'
+import { lampMetrics } from './quality/lamps.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-quality-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -241,5 +242,42 @@ describe('the quality report', () => {
     // Header lines and lines with no letter or digit are not tracked.
     expect([...changedLines(`${patch('a.ts')}+}\n+  \n`, '+')]).toEqual(['fixed line in a.ts'])
     expect([...changedLines(patch('a.ts'), '-')]).toEqual(['old line'])
+  })
+})
+
+describe('lamp metrics (§11.4)', () => {
+  it('counts flips, time in green and time to green from the lamp changes kept', () => {
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    const at = new Date('2026-12-15T00:00:00.000Z')
+    const t = (day: number, hour = 0) => new Date(Date.UTC(2026, 11, day, hour)).toISOString()
+    const state = db.prepare('INSERT INTO lamp_state (repo_key, check_kind, lamp, since, first_seen) VALUES (?, ?, ?, ?, ?)')
+    const change = db.prepare('INSERT INTO lamp_transitions (repo_key, check_kind, lamp_from, lamp_to, at) VALUES (?, ?, ?, ?, ?)')
+    // docs on a: green before the window, then twice yellow for 12 h, green at the end.
+    state.run('a', 'docs', 'lit', t(10, 12), t(1))
+    change.run('a', 'docs', 'lit', 'dim', t(9))
+    change.run('a', 'docs', 'dim', 'lit', t(9, 12))
+    change.run('a', 'docs', 'lit', 'dim', t(10))
+    change.run('a', 'docs', 'dim', 'lit', t(10, 12))
+    // deps on a: dim from before the window to its end, never green in it.
+    state.run('a', 'deps', 'dim', t(1), t(1))
+    change.run('a', 'deps', 'lit', 'dim', t(1))
+    // refactor on a: first seen inside the window, never changed: green the whole time seen.
+    state.run('a', 'refactor', 'lit', t(12), t(12))
+    // A lamp first seen after the report's end is not counted.
+    state.run('a', 'cve', 'dim', t(20), t(20))
+
+    const { checks, fleet } = lampMetrics(db, { since: t(8), at, repo: null })
+    // Window: 7 days. docs: 2 flips; dim 24 h out of 168 h; two spells of 12 h.
+    expect(checks.get('docs')).toEqual({ flips: 2, flips_per_week: 2, time_in_green: Math.round((144 / 168) * 1000) / 1000, time_to_green_hours: 12 })
+    expect(checks.get('deps')).toEqual({ flips: 0, flips_per_week: 0, time_in_green: 0, time_to_green_hours: null })
+    expect(checks.get('refactor')).toMatchObject({ time_in_green: 1 })
+    expect(checks.has('cve')).toBe(false)
+    // Fleet: lit 144 (docs) + 72 (refactor) of 168 + 168 + 72 observed.
+    expect(fleet).toEqual({ flips: 2, flips_per_week: 2, time_in_green: Math.round((216 / 408) * 1000) / 1000, time_to_green_hours: 12 })
+    // A dim spell begun before the window counts its whole length once it ends lit inside it.
+    change.run('a', 'deps', 'dim', 'lit', t(14))
+    expect(lampMetrics(db, { since: t(8), at, repo: null }).checks.get('deps')!.time_to_green_hours).toBe(13 * 24)
+    // Narrowed to another repo: nothing.
+    expect(lampMetrics(db, { since: t(8), at, repo: 'b' }).fleet).toEqual({ flips: 0, flips_per_week: 0, time_in_green: null, time_to_green_hours: null })
   })
 })

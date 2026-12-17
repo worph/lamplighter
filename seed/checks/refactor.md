@@ -1,7 +1,7 @@
 ---
 kind: refactor
 title: Complexity and duplication
-revision: 2
+revision: 3
 scopes: [full]
 agent: review
 record: hinted        # only what the detectors measured over the standard (§5.5): the check converges
@@ -51,8 +51,8 @@ Confirm each result in the code before recording it. Leave a measured one, and s
 report, when the complexity or the copy is the honest shape of the problem: a parser or a state
 machine whose branches are the grammar, a table of cases, generated code, a copy that must stay
 apart because the two sides will change for different reasons (two API versions, a vendored
-file). Report at most five, those whose fix makes the code easiest to change, each with the fix
-in one or two sentences.
+file). Report every other measured result, each with the fix in one or two sentences: the
+scanners' list is the whole list, and what is left out of one round comes back as new in the next.
 
 When fixing: behaviour must not change. Reduce complexity along the seams the function already
 has: a guard clause instead of nesting, a named helper for a block that does one job, a lookup
