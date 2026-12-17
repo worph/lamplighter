@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
-import { anchorPath, fingerprint, reconcile, dismiss, getFinding, lastDecision } from './findings/index.js'
+import { anchorPath, fingerprint, reconcile, decide, dismiss, getFinding, lastDecision } from './findings/index.js'
 import { asOwnBranch, isOwnBranch, ownBranch } from './forges/refs.js'
 import { checkRel } from './sessions/workspace.js'
 import { drift, lockPackages } from './checks/detectors/index.js'
@@ -300,6 +300,29 @@ describe('reconcile', () => {
     expect(back.reopened).toBe(1)
     expect(getFinding(db, id)!.state).toBe('open')
     expect(lastDecision(db, id)).toMatchObject({ decision: 'reopen', by: 'rule', rationale: 'Raised again after it was gone.' })
+  })
+
+  it('forgets the misses of a deferral raised again on the same facts', async () => {
+    const repo = tmp()
+    sh(repo, 'init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'v1\n')
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', 'one')
+    const c1 = sh(repo, 'rev-parse', 'HEAD')
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo, commit: c1, scope: 'full' as const }
+    const rec = { category: 'stale-readme', anchor: 'README.md', title: 'old command', body: '', severity: 'minor' as const }
+    const id = (await reconcile(db, { ...base, roundId: 'r1', recorded: [rec] })).ids[0]!
+    // Deferred on this input and revision: raising it again holds the deferral (invariant 12).
+    decide(db, { id, decision: 'defer', by: 'arbiter', actor: 'arbiter', rationale: 'later', checkRevision: 1 })
+    expect(await reconcile(db, { ...base, roundId: 'r2', recorded: [] })).toMatchObject({ gone: 0, missed: 1 })
+    expect(await reconcile(db, { ...base, roundId: 'r3', recorded: [rec] })).toMatchObject({ held: 1, reopened: 0 })
+    expect(getFinding(db, id)!.missed).toBe(0)
+    // So the next miss is a first one again, and the deferral is not retired.
+    expect(await reconcile(db, { ...base, roundId: 'r4', recorded: [] })).toMatchObject({ gone: 0, missed: 1 })
+    expect(getFinding(db, id)!.state).toBe('deferred')
   })
 })
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { addItem, listItems, openAlert, openCount, recoverJobAlerts, resolveAlerts, resolveItem } from './activity/index.js'
-import { lamps, recordLamps } from './repos/lamps.js'
+import { lamps, recordLamps, trimLampHistory } from './repos/lamps.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
@@ -423,5 +423,16 @@ describe('lamp history (§11.4)', () => {
       { check_kind: 'docs', lamp_from: 'dim', lamp_to: 'lit', at: '2026-12-03T00:00:00.000Z' },
     ])
     expect(db.prepare("SELECT lamp, since FROM lamp_state WHERE check_kind = 'docs'").get()).toEqual({ lamp: 'lit', since: '2026-12-03T00:00:00.000Z' })
+  })
+
+  it('deletes changes older than a year and keeps the rest', () => {
+    const { app, db } = setup()
+    const at = Date.parse('2026-12-01T00:00:00.000Z')
+    const daysBefore = (days: number) => new Date(at - days * 86_400_000).toISOString()
+    const log = db.prepare("INSERT INTO lamp_transitions (repo_key, check_kind, lamp_from, lamp_to, at) VALUES ('f~r', 'docs', 'lit', 'dim', ?)")
+    log.run(daysBefore(366))
+    log.run(daysBefore(364))
+    expect(trimLampHistory(app, at)).toBe(1)
+    expect(transitions(app)).toEqual([{ check_kind: 'docs', lamp_from: 'lit', lamp_to: 'dim', at: daysBefore(364) }])
   })
 })
