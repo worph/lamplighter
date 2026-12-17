@@ -39,7 +39,6 @@ function def<S extends z.ZodTypeAny>(d: ToolDef<S>): ToolDef<S> {
   return d
 }
 
-/** A deferral's `until` must name exactly one condition the backend can check (§6.6). */
 /** Throws unless a decline's duplicate_of names another live, non-duplicate finding of the same check. */
 function checkDuplicate(brief: ArbiterBrief, c: { check: string }, d: { finding_id: string; decision: string; duplicate_of: string }): void {
   if (d.decision !== 'decline') throw new ToolInputError('only a decline names duplicate_of: a duplicate is declined, and follows its twin')
@@ -58,6 +57,7 @@ function checkLead(brief: ArbiterBrief, d: { decision: string; lead: { check: st
   if (!cats.includes(d.lead.category)) throw new ToolInputError(`lead.category must be one of: ${cats.join(', ')}`)
 }
 
+/** A deferral's `until` must name exactly one condition the backend can check (§6.6). */
 function checkUntil(brief: ArbiterBrief, self: string, u: Until | undefined): Until {
   const named = u ? (['lands', 'capacity', 'person', 'date'] as const).filter((k) => u[k] !== undefined) : []
   if (named.length !== 1) {
