@@ -94,11 +94,13 @@ export function recordLamps(app: App, at = now()): number {
   return changes
 }
 
+const DAY_MS = 86_400_000
+
 /** The longest window the quality report reads (`get_quality`'s `days`, at most 365). */
 export const LAMP_HISTORY_DAYS = 365
 
 /** Retention: lamp changes older than the longest window a report can ask for are deleted. */
 export function trimLampHistory(app: Pick<App, 'db'>, at = Date.now()): number {
-  const before = new Date(at - LAMP_HISTORY_DAYS * 86_400_000).toISOString()
+  const before = new Date(at - LAMP_HISTORY_DAYS * DAY_MS).toISOString()
   return app.db.prepare('DELETE FROM lamp_transitions WHERE at < ?').run(before).changes
 }
