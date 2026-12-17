@@ -129,6 +129,14 @@ read than about how much is right.
   superseded versions, so these builds break at the next point release, and until then curl and openssl are frozen
   against security fixes.
 
+  These pins were a person's choice, not the arbiter's alone. Since 0.20.0 (a3e80c5, 2026-12-14) the arbiter defers
+  `unreproducible-build` with `until: person` and the fleet question "Pin base images and packages?". A person
+  answered it on 2026-12-15 (decision d_mxp3joj7nnlgkh): pin exact versions and base images to tag and digest,
+  **with Renovate keeping them current**. The arbiter then admitted the pins on that answer, and its rationale for
+  nextcloud-mcp includes "add a renovate.json". Only telegram-mcp got one: no other alpha repository has a Renovate
+  or Dependabot config. The fixes carried out half of the answer, and validation passed them. The defect is
+  that the person's guidance was not carried out in full, not that the arbiter pinned on its own.
+
 **Form:** a one-line Dockerfile change carries a 30-line commit message; a repair commit keeps the first attempt's
 subject ("Document at-most-once delivery…" is, in its second commit, a code change).
 
@@ -141,8 +149,11 @@ subject ("Document at-most-once delivery…" is, in its second commit, a code ch
 - **Nothing watches `main` after a push.** browser-mcp: every image build since *Move Node.js 20 to 26* (f584df1,
   2026-12-15) hit the 6-hour job limit and was cancelled; nine more commits landed on top, with no alert. The
   timing points at the Node 26 move; the logs were not read.
-- **The arbiter guards the wrong infrastructure:** it defers "add a `pull_request` CI trigger" everywhere as the
-  maintainer's call, while version pins go straight to `main`.
+- **The CI question never reached a person.** The `missing-ci` findings ("add a `pull_request` trigger") were
+  deferred on 2026-12-11/12 with a plain date (`until: 2027-01-10/11`), before 0.20.0 taught the arbiter to defer
+  them with `until: person` and the question "Run CI on pull requests?". The pinning findings were reopened
+  (a person took a similar one) and so reached the new question; the CI ones were not, and the question list is
+  empty. So pins went through a person's answer while the CI choice has not been put to one.
 
 For the goal in §1 this is a hidden red: a repository whose build is broken shows green.
 
@@ -160,6 +171,7 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 | 12-16 | deps majors, apt pins | Agreed: cve updates dependencies over time; this can default to off. | R6. |
 | 12-16 | refactor | Not picky: complexity is a real metric (cf. SonarQube). | The metric drives the lamp (R1); only the cap and diff size change (R2, R7). |
 | 12-17 | Priority | The top priority is relevance and convergence to a standard green, without jitter. | This rewrite: §1, §4, and R1–R5 first. |
+| 12-17 | Pins (Lamplighter's own docs fix, df82aa1) | The arbiter has deferred pinning to a person since 0.20.0; the study had not checked whether the pins landed before or despite that. | Checked: after it, on a person's answer that also asked for Renovate, which only telegram-mcp got (§5, §6, R6, R6b, R9). |
 | 12-17 | Gates | Make every check gate- and metric-centred: CVE present, complexity, and LLM-evaluated gates such as a doc-alignment score. | §10. |
 
 ## 9. Recommendations, in order
@@ -188,7 +200,11 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 
 - **R6. Default off for churn.** deps `outdated-major` and the build check's pinning rules (DL3007, DL3008, DL3013,
   DL3016, DL3018) disabled by default; `eol-runtime` stays and prefers the nearest supported LTS; cve carries
-  security updates. A dated deferral does not come back unless its finding's input changed.
+  security updates. A dated deferral does not come back unless its finding's input changed. For the fleet as it is,
+  this means revisiting the 2026-12-15 answer to "Pin base images and packages?" (§5): either unpin, or keep the
+  pins and add the Renovate config the answer asked for to the repositories that lack it.
+- **R6b. A person's guidance is carried out in full, or the fix fails.** Validation checks the fix against the
+  answer it was admitted on (here: "with Renovate keeping them current"), not only against the finding.
 - **R7. Reviewable changes.** One refactor finding per proposal (or a line budget); magic-value findings batched
   fleet-wide or advisory only; a repair commit gets its own subject; shorter commit messages (the reasoning lives
   in the round report).
@@ -198,8 +214,9 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 - **R8. Watch `main` after a push.** A failed or overrunning run raises an Activity alert, pauses pushes to that
   repository and offers the revert; a broken build puts the lamps out, so a red is never shown as green.
 - **R9. CI in the flow where it exists.** Show on the lamp when the repository's CI never runs on Lamplighter's
-  branches; make the PR-trigger finding admissible; build Dockerfile changes in the sandbox (Docker through the
-  socket proxy, `libatomic` in the image).
+  branches; put "Run CI on pull requests?" to a person by moving the date-deferred `missing-ci` findings (and other
+  person-only categories deferred before 0.20.0) to `until: person`; build Dockerfile changes in the sandbox (Docker
+  through the socket proxy, `libatomic` in the image).
 
 ### Now
 
