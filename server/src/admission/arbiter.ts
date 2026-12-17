@@ -3,11 +3,11 @@ import { newId } from '../db/index.js'
 import { logEvent } from '../events.js'
 import { BLOCKED_SQL, decide, DecisionError, decisionsOf, getFinding, lastDecision, untilKind, type FindingRow } from '../findings/index.js'
 import { MAX_WAIT_DAYS, queueProbe, withBackstop } from './until.js'
-import { getGroup, getRepo, settingsFor } from '../repos/registry.js'
+import { getGroup, getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { openCount } from '../activity/index.js'
 import { IN_FLIGHT_SQL } from '../delivery/index.js'
 import { arbiterPrompt } from '../sessions/prompt.js'
-import type { Session } from '../sessions/session.js'
+import type { ArbiterDecision, Session } from '../sessions/session.js'
 import { LocalWorkspace } from '../sessions/workspace.js'
 import { drive, endRound, infraAlert, insertRound, isInfra, maybePropose, type QueueRow } from '../sessions/engine.js'
 import { ALL_CHECKS, precedents } from './index.js'
@@ -70,44 +70,12 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
     })
     const result = await drive(app, session, prompt, id)
     const made = session.arbiter!.decisions
-    const applied: string[] = []
-    const admitted = new Set<string>()
-    for (const d of made) {
-      const f = candidates.find((c) => c.id === d.finding_id)!
-      const def = app.checks.get(f.check_kind)
-      try {
-        decide(app.db, {
-          id: d.finding_id, decision: d.decision, by: 'arbiter', actor: 'arbiter', rationale: d.rationale, precedents: d.precedents,
-          session: id, checkRevision: def?.revision,
-          until: d.until ? withBackstop(d.until, def ? settingsFor(app, repo, def).cadence_days : MAX_WAIT_DAYS) : undefined,
-          lead: d.lead, duplicateOf: d.duplicate_of,
-        })
-        if (d.lead) queueProbe(app, repo, f, d.lead)
-      } catch (err) {
-        // A person or a newer round moved it meanwhile: theirs stands.
-        if (err instanceof DecisionError) continue
-        throw err
-      }
-      const extra = [d.until && `until ${untilKind(d.until)}`, d.duplicate_of && `duplicate of ${d.duplicate_of}`, d.lead && `lead: ${d.lead.claim}`].filter(Boolean).join(' · ')
-      applied.push(`- **${d.decision}** [${f.id}] ${f.title} (${f.check_kind}) — ${d.rationale}${extra ? ` _(${extra})_` : ''}`)
-      if (d.decision === 'admit') admitted.add(f.check_kind)
-    }
+    const { applied, admitted } = applyDecisions(app, repo, id, candidates, made)
     const undecided = candidates.filter((c) => !made.some((d) => d.finding_id === c.id))
     const count = (k: string) => made.filter((d) => d.decision === k).length
     const summary = `${count('admit')} admitted · ${count('defer')} not now · ${count('decline')} declined${undecided.length ? ` · ${undecided.length} undecided` : ''}`
     const narrative = session.done?.status === 'cannot' ? `**The arbiter could not decide:** ${session.done.text}` : (session.done?.text ?? result.text)
-    const report = [
-      `# Admission — ${repo.key}`,
-      '',
-      narrative,
-      '',
-      '## Decisions',
-      '',
-      applied.join('\n') || '_None._',
-      ...(undecided.length ? ['', '## Left open (judged next time)', '', ...undecided.map((f) => `- [${f.id}] ${f.title} (${f.check_kind})`)] : []),
-      '',
-      `_${summary}_`,
-    ].join('\n')
+    const report = admissionReport(repo, narrative, applied, undecided, summary)
     endRound(app, id, { status: 'done', summary, report, usage: result.usage })
     logEvent(app.db, { code: 'ARBITRATED', repo: repo.key, message: `admission: ${summary}`, detail: { round: id } })
     for (const kind of admitted) {
@@ -125,4 +93,50 @@ export async function runArbitration(app: App, job: QueueRow): Promise<string | 
     if (session) app.sessions.close(session)
     if (worktree) await app.mirrors.removeWorktree(repo, worktree)
   }
+}
+
+/**
+ * Apply the arbiter's decisions, each as the arbiter's own (with the backstop on a deferral and a
+ * probe for a lead). Returns the report's line for each one applied and the checks that gained work.
+ */
+function applyDecisions(app: App, repo: RepoRow, id: string, candidates: FindingRow[], made: ArbiterDecision[]): { applied: string[]; admitted: Set<string> } {
+  const applied: string[] = []
+  const admitted = new Set<string>()
+  for (const d of made) {
+    const f = candidates.find((c) => c.id === d.finding_id)!
+    const def = app.checks.get(f.check_kind)
+    try {
+      decide(app.db, {
+        id: d.finding_id, decision: d.decision, by: 'arbiter', actor: 'arbiter', rationale: d.rationale, precedents: d.precedents,
+        session: id, checkRevision: def?.revision,
+        until: d.until ? withBackstop(d.until, def ? settingsFor(app, repo, def).cadence_days : MAX_WAIT_DAYS) : undefined,
+        lead: d.lead, duplicateOf: d.duplicate_of,
+      })
+      if (d.lead) queueProbe(app, repo, f, d.lead)
+    } catch (err) {
+      // A person or a newer round moved it meanwhile: theirs stands.
+      if (err instanceof DecisionError) continue
+      throw err
+    }
+    const extra = [d.until && `until ${untilKind(d.until)}`, d.duplicate_of && `duplicate of ${d.duplicate_of}`, d.lead && `lead: ${d.lead.claim}`].filter(Boolean).join(' · ')
+    applied.push(`- **${d.decision}** [${f.id}] ${f.title} (${f.check_kind}) — ${d.rationale}${extra ? ` _(${extra})_` : ''}`)
+    if (d.decision === 'admit') admitted.add(f.check_kind)
+  }
+  return { applied, admitted }
+}
+
+/** The admission report: the arbiter's narrative, the decisions applied, and what it left open. */
+function admissionReport(repo: RepoRow, narrative: string, applied: string[], undecided: FindingRow[], summary: string): string {
+  return [
+    `# Admission — ${repo.key}`,
+    '',
+    narrative,
+    '',
+    '## Decisions',
+    '',
+    applied.join('\n') || '_None._',
+    ...(undecided.length ? ['', '## Left open (judged next time)', '', ...undecided.map((f) => `- [${f.id}] ${f.title} (${f.check_kind})`)] : []),
+    '',
+    `_${summary}_`,
+  ].join('\n')
 }

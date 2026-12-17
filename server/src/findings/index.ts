@@ -230,14 +230,7 @@ export async function reconcile(
   for (const f of args.recorded) {
     const fp = fingerprint(args.check, f.category, f.anchor)
     const hash = await inputHash(args.worktree, args.commit, f.anchor)
-    let existing: FindingRow | undefined
-    if (f.existing_id) {
-      const byId = getFinding(db, f.existing_id)
-      if (byId && byId.repo_key === args.repo && byId.check_kind === args.check) existing = byId
-    }
-    existing ??= db.prepare('SELECT * FROM findings WHERE repo_key = ? AND check_kind = ? AND fingerprint = ?').get(args.repo, args.check, fp) as
-      | FindingRow
-      | undefined
+    const existing = matchFinding(db, args.repo, args.check, f.existing_id, fp)
     if (!existing) {
       const id = newId('f')
       db.prepare(
@@ -260,14 +253,7 @@ export async function reconcile(
         state, f.title, f.body, f.severity, hash, args.roundId, state, t, existing.id,
       )
     if (existing.state === 'dismissed' || existing.state === 'deferred' || existing.state === 'declined') {
-      const d = lastDecision(db, existing.id)
-      const why = !d || d.input_hash !== hash
-        ? 'what it is about changed'
-        : existing.state !== 'dismissed' && d.check_revision < args.revision
-          ? 'the check was revised'
-          : existing.state !== 'dismissed' && Date.now() - Date.parse(d.at) > args.cadenceDays * DAY_MS
-            ? "the check's cadence passed"
-            : undefined
+      const why = reopenReason(existing, lastDecision(db, existing.id), hash, args)
       if (!why) {
         db.prepare('UPDATE findings SET last_round = ?, missed = 0 WHERE id = ?').run(args.roundId, existing.id)
         if (existing.state === 'dismissed') r.stillDismissed++
@@ -289,25 +275,50 @@ export async function reconcile(
       r.reopened++
     } else r.updated++
   }
-  if (args.scope === 'full') {
-    const seen = new Set(r.ids)
-    const unchecked = new Set(args.unchecked ?? [])
-    const left = db
-      .prepare("SELECT id, anchor, missed FROM findings WHERE repo_key = ? AND check_kind = ? AND source IN ('round','lead') AND state IN ('open','admitted','deferred','declined')")
-      .all(args.repo, args.check) as { id: string; anchor: string; missed: number }[]
-    for (const { id, anchor, missed } of left) {
-      // Not raised because it could not be looked at (invariant 6) is not gone.
-      if (seen.has(id) || unchecked.has(anchor)) continue
-      if (args.deterministic || missed + 1 >= GONE_AFTER_MISSES) {
-        db.prepare("UPDATE findings SET state = 'gone', missed = ?, updated_at = ? WHERE id = ?").run(missed + 1, t, id)
-        r.gone++
-      } else {
-        db.prepare('UPDATE findings SET missed = ? WHERE id = ?').run(missed + 1, id)
-        r.missed++
-      }
+  if (args.scope === 'full') retireMissing(db, args, new Set(r.ids), t, r)
+  return r
+}
+
+/** The finding a recorded one is: the one the model named, if it is this repo's and check's, else the one with its fingerprint. */
+function matchFinding(db: Db, repo: string, check: string, existingId: string | undefined, fp: string): FindingRow | undefined {
+  const byId = existingId ? getFinding(db, existingId) : undefined
+  if (byId && byId.repo_key === repo && byId.check_kind === check) return byId
+  return db.prepare('SELECT * FROM findings WHERE repo_key = ? AND check_kind = ? AND fingerprint = ?').get(repo, check, fp) as FindingRow | undefined
+}
+
+/**
+ * Why a put-aside finding raised again is open again, or undefined when its decision stands: a
+ * dismissal holds while its input holds (invariant 7); a deferral or decline also yields to the
+ * check's revision and to its cadence (invariant 12).
+ */
+function reopenReason(existing: FindingRow, d: DecisionRow | undefined, hash: string, args: { revision: number; cadenceDays: number }): string | undefined {
+  if (!d || d.input_hash !== hash) return 'what it is about changed'
+  if (existing.state === 'dismissed') return undefined
+  if (d.check_revision < args.revision) return 'the check was revised'
+  if (Date.now() - Date.parse(d.at) > args.cadenceDays * DAY_MS) return "the check's cadence passed"
+  return undefined
+}
+
+/**
+ * The full-round sweep (§6.2): what a round raised and this full round did not is gone, at once for
+ * a detector-only check and after `GONE_AFTER_MISSES` full rounds in a row for a review.
+ */
+function retireMissing(db: Db, args: { repo: string; check: string; unchecked?: string[]; deterministic?: boolean }, seen: Set<string>, t: string, r: ReconcileResult): void {
+  const unchecked = new Set(args.unchecked ?? [])
+  const left = db
+    .prepare("SELECT id, anchor, missed FROM findings WHERE repo_key = ? AND check_kind = ? AND source IN ('round','lead') AND state IN ('open','admitted','deferred','declined')")
+    .all(args.repo, args.check) as { id: string; anchor: string; missed: number }[]
+  for (const { id, anchor, missed } of left) {
+    // Not raised because it could not be looked at (invariant 6) is not gone.
+    if (seen.has(id) || unchecked.has(anchor)) continue
+    if (args.deterministic || missed + 1 >= GONE_AFTER_MISSES) {
+      db.prepare("UPDATE findings SET state = 'gone', missed = ?, updated_at = ? WHERE id = ?").run(missed + 1, t, id)
+      r.gone++
+    } else {
+      db.prepare('UPDATE findings SET missed = ? WHERE id = ?').run(missed + 1, id)
+      r.missed++
     }
   }
-  return r
 }
 
 export interface DecisionInput {

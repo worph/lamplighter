@@ -16,38 +16,89 @@ const KIND: Record<ActivityItem['kind'], { label: string; tone: 'amber' | 'blue'
   alert: { label: 'alert', tone: 'red' },
 }
 
+/** Items about a proposal: their title links to it, and an open one shows its actions. */
+const PROPOSAL_KINDS: ActivityItem['kind'][] = ['proposal-ready', 'branch-open', 'pr-open', 'pushed', 'held']
+/** Items acknowledged with a note. */
+const NOTE_KINDS: ActivityItem['kind'][] = ['report', 'alert', 'pushed']
+
+/** Delivery auto judged a validated fix an overhaul: the report is the proposal, not a round. */
+const isOverhaul = (item: ActivityItem) => item.kind === 'report' && item.ref_kind === 'proposal'
+
+/** The item's title, linked to what it is about: its proposal, or the round a report came from. */
+function itemTitle(item: ActivityItem, isProposal: boolean, overhaul: boolean) {
+  if ((isProposal || overhaul) && item.ref_id) return <Link className="hover:underline" to={`/proposals/${item.ref_id}`}>{item.title}</Link>
+  if (item.kind === 'report' && item.ref_id) return <Link className="hover:underline" to={`/rounds/${item.ref_id}`}>{item.title}</Link>
+  return item.title
+}
+
+/** Whether an alert is about a failed fix, and whether it is the blocked-findings one. */
+function failedFixOf(item: ActivityItem): { failedFix: boolean; blockedAlert: boolean } {
+  const blocked = !!item.ref_id?.startsWith('blocked.')
+  // A failed fix blocked its findings until their code changes: Retry is the way forward (it closes the alert).
+  const failedFix = item.kind === 'alert' && !!item.repo_key && !!item.check_kind && (item.title === 'A author job failed' || blocked)
+  // A blocked-findings alert can also dismiss them: won't fix, the note is the reason.
+  return { failedFix, blockedAlert: failedFix && blocked }
+}
+
 /**
- * One Activity item as a single row on desktop: kind, title, repo, age, then its actions on the
- * right. The body opens under the row on demand; on narrow screens the row wraps.
+ * The note form of an open report, alert or push: mark it seen or read, and for a failed fix,
+ * Retry; an overhaul or a blocked-findings alert can also Dismiss its findings.
  */
-export function Item({ item }: { item: ActivityItem }) {
+function ItemActions({ item, onDone }: { item: ActivityItem; onDone: () => void }) {
   const qc = useQueryClient()
-  const isProposal = ['proposal-ready', 'branch-open', 'pr-open', 'pushed', 'held'].includes(item.kind)
-  const p = useQuery({ queryKey: ['proposal', item.ref_id], queryFn: () => api.proposal(item.ref_id!), enabled: isProposal && item.state === 'open' && !!item.ref_id })
   const [note, setNote] = useState('')
-  const [open, setOpen] = useState(false)
   const ack = useMutation({ mutationFn: () => api.resolveItem(item.id, note || undefined), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['activity'] }); void qc.invalidateQueries({ queryKey: ['repo'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) } })
+  const overhaul = isOverhaul(item)
+  const { failedFix, blockedAlert } = failedFixOf(item)
+  const dismiss = useMutation({
+    mutationFn: () => (blockedAlert ? api.dismissBlocked(item.repo_key!, item.check_kind!, note) : api.dismissReport(item.ref_id!, note)),
+    onSuccess: onDone,
+  })
+  const retry = useMutation({ mutationFn: () => api.retryCheck(item.repo_key!, item.check_kind!, note), onSuccess: onDone })
+  const busy = ack.isPending || dismiss.isPending || retry.isPending
+  return (
+    <>
+      <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
+        <input className={`${inputCls} !w-36`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate()} title="Make the findings this failed fix blocked eligible again and ask for a fix now; the note goes to the next author. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
+        <Button type="submit" variant={failedFix ? 'ghost' : undefined} disabled={busy}
+          title={overhaul ? 'Keep its findings as known work (blocked until their code changes)' : failedFix ? 'Close the alert; its findings stay blocked until their code changes' : undefined}>
+          {item.kind === 'report' && !overhaul ? 'Mark read' : 'Mark seen'}
+        </Button>
+        {(overhaul || blockedAlert) && <Button type="button" variant="danger" disabled={busy || (blockedAlert && note.trim().length < 3)} onClick={() => dismiss.mutate()} title="Won't fix: dismiss its findings (the note is the reason) until their code changes">Dismiss</Button>}
+      </form>
+      {dismiss.error && <ErrorNote error={dismiss.error} />}
+      {retry.error && <ErrorNote error={retry.error} />}
+    </>
+  )
+}
+
+/** The actions of an open item, on the right of its row: its proposal's, then the note form. */
+function OpenItemActions({ item, isProposal }: { item: ActivityItem; isProposal: boolean }) {
+  const qc = useQueryClient()
+  const p = useQuery({ queryKey: ['proposal', item.ref_id], queryFn: () => api.proposal(item.ref_id!), enabled: isProposal && item.state === 'open' && !!item.ref_id })
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['activity'] })
     void qc.invalidateQueries({ queryKey: ['overview'] })
     void qc.invalidateQueries({ queryKey: ['repo'] })
     void qc.invalidateQueries({ queryKey: ['proposal', item.ref_id] })
   }
-  // Delivery auto judged a validated fix an overhaul: the report is the proposal, not a round.
-  const overhaul = item.kind === 'report' && item.ref_kind === 'proposal'
-  // A failed fix blocked its findings until their code changes: Retry is the way forward (it closes the alert).
-  const failedFix = item.kind === 'alert' && !!item.repo_key && !!item.check_kind && (item.title === 'A author job failed' || !!item.ref_id?.startsWith('blocked.'))
-  // A blocked-findings alert can also dismiss them: won't fix, the note is the reason.
-  const blockedAlert = failedFix && !!item.ref_id?.startsWith('blocked.')
-  const dismiss = useMutation({
-    mutationFn: () => (blockedAlert ? api.dismissBlocked(item.repo_key!, item.check_kind!, note) : api.dismissReport(item.ref_id!, note)),
-    onSuccess: done,
-  })
-  const retry = useMutation({ mutationFn: () => api.retryCheck(item.repo_key!, item.check_kind!, note), onSuccess: done })
-  const busy = ack.isPending || dismiss.isPending || retry.isPending
-  const title = (isProposal || overhaul) && item.ref_id
-    ? <Link className="hover:underline" to={`/proposals/${item.ref_id}`}>{item.title}</Link>
-    : item.kind === 'report' && item.ref_id ? <Link className="hover:underline" to={`/rounds/${item.ref_id}`}>{item.title}</Link> : item.title
+  return (
+    <div className="shrink-0 flex items-center gap-2 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-xs [&_input]:py-0.5 [&_input]:text-xs">
+      {isProposal && p.data && <ProposalActions p={p.data} onDone={done} />}
+      {NOTE_KINDS.includes(item.kind) && <ItemActions item={item} onDone={done} />}
+    </div>
+  )
+}
+
+/**
+ * One Activity item as a single row on desktop: kind, title, repo, age, then its actions on the
+ * right. The body opens under the row on demand; on narrow screens the row wraps.
+ */
+export function Item({ item }: { item: ActivityItem }) {
+  const isProposal = PROPOSAL_KINDS.includes(item.kind)
+  const [open, setOpen] = useState(false)
+  const title = itemTitle(item, isProposal, isOverhaul(item))
   return (
     <li className="py-1.5">
       <div className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 text-sm">
@@ -61,24 +112,7 @@ export function Item({ item }: { item: ActivityItem }) {
         {item.repo_key && <Link className="shrink-0 max-w-[16rem] truncate text-xs text-stone-500 hover:underline" to={`/repos/${encodeURIComponent(item.repo_key)}`}>{item.repo_key}</Link>}
         <span className="shrink-0 text-xs text-stone-400" title={item.created_at}>{ago(item.created_at)}</span>
         {item.state === 'resolved' && <span className="shrink-0 max-w-[16rem] truncate" title={item.reason ?? undefined}><Badge>{item.resolution}{item.reason ? `: ${item.reason}` : ''}</Badge></span>}
-        {item.state === 'open' && (
-          <div className="shrink-0 flex items-center gap-2 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-xs [&_input]:py-0.5 [&_input]:text-xs">
-            {isProposal && p.data && <ProposalActions p={p.data} onDone={done} />}
-            {(item.kind === 'report' || item.kind === 'alert' || item.kind === 'pushed') && (
-              <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
-                <input className={`${inputCls} !w-36`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-                {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate()} title="Make the findings this failed fix blocked eligible again and ask for a fix now; the note goes to the next author. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
-                <Button type="submit" variant={failedFix ? 'ghost' : undefined} disabled={busy}
-                  title={overhaul ? 'Keep its findings as known work (blocked until their code changes)' : failedFix ? 'Close the alert; its findings stay blocked until their code changes' : undefined}>
-                  {item.kind === 'report' && !overhaul ? 'Mark read' : 'Mark seen'}
-                </Button>
-                {(overhaul || blockedAlert) && <Button type="button" variant="danger" disabled={busy || (blockedAlert && note.trim().length < 3)} onClick={() => dismiss.mutate()} title="Won't fix: dismiss its findings (the note is the reason) until their code changes">Dismiss</Button>}
-              </form>
-            )}
-            {dismiss.error && <ErrorNote error={dismiss.error} />}
-            {retry.error && <ErrorNote error={retry.error} />}
-          </div>
-        )}
+        {item.state === 'open' && <OpenItemActions item={item} isProposal={isProposal} />}
       </div>
       {open && item.body && <p className="mt-1 ml-1 text-xs text-stone-600 dark:text-stone-400 whitespace-pre-wrap">{item.body}</p>}
     </li>
