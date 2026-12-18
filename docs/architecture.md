@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person); stable lamps: a review finding is gone after two missed full rounds, findings being judged do not dim a lamp, `refactor` reports every measured result, and lamp changes are recorded and measured (§6.2, §6.4, §11.4), since **0.22.0, 2026-12-17** (0.22.1: Node 26 in the sandbox, per-session mise defaults, a `sandbox.toolchain` alert, and no approval item for a fix waiting only on the delivery cap). Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person); stable lamps: a review finding is gone after two missed full rounds, findings being judged do not dim a lamp, `refactor` reports every measured result, and lamp changes are recorded and measured (§6.2, §6.4, §11.4), since **0.22.0, 2026-12-17** (0.22.1: Node 26 in the sandbox, per-session mise defaults, a `sandbox.toolchain` alert, and no approval item for a fix waiting only on the delivery cap); less churn: new majors and version pins are standards off by default, a runtime moves to the nearest supported release, and a deferral waiting only for a date comes back only on new facts (§5.5, §6.6), since **0.23.0, 2026-12-18**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -314,10 +314,12 @@ and then the checks that measure it have nothing left to do.
 standards:
   complexity_max: 15          # cyclomatic complexity per function (lizard): refactor above it
   duplication_min_tokens: 100 # a copied block this long or longer is duplication (jscpd)
-  major_lag: 1                # majors a dependency may be behind its latest before it must move
+  majors_required: false      # deps follows new majors (off: cve moves what a vulnerability needs)
+  major_lag: 1                # with majors_required: majors a dependency may be behind its latest
   runtime_eol_days: 90        # report a runtime this many days before its end of life
   ci_required: true           # a repository with tests or a build runs them in CI
   tests_required: true        # a repository with code has tests
+  pins_required: false        # build asks Dockerfiles to pin package versions and avoid latest
 ```
 
 - **Resolution**: defaults, then `config.yaml`, then the group, then the repo (`standards` in their
@@ -331,15 +333,23 @@ standards:
   and jscpd (copied blocks, anchor `<file>#clone:<other file>`); `deps` compares majors with
   `major_lag` (below 1.0 a minor counts as a major) and looks every runtime the repository names
   (engines, version files, `go.mod`, Dockerfile `FROM`, compose `image:`, CI versions) up on
-  endoflife.date. Validation re-runs the same detectors on base and proposal (§7.3), so an
-  addressed function must end under the limit and nothing new may cross it.
+  endoflife.date, naming as the target the **nearest** release after the current one that is
+  supported past the window, LTS where the runtime has LTS (since 0.23.0; before, the
+  newest). Validation re-runs the same detectors on base and proposal (§7.3), so an addressed
+  function must end under the limit and nothing new may cross it.
 - **`record: hinted`** (check frontmatter): a review may record a finding only where a detector
   raised one that round; anything else is listed in the report as not measured, and dropped. This
   is what makes `refactor` converge instead of producing opinions forever. When the sandbox is
   off its detectors cannot run: the round spends no session and retires nothing (invariant 6).
 - **Switches**: `ci_required: false` drops `build/missing-ci`, and `tests_required: false` the
   "no tests at all" finding (`tests/untested-critical-path` on a manifest), whatever a review
-  recorded. The prompts of `refactor`, `deps`, `build` and `tests` carry the repo's standard.
+  recorded. Two switches are **off by default** (since 0.23.0, the alpha-fleet study's R6:
+  churn that moved lamps without the code moving): `majors_required: false` drops
+  `deps/outdated-major` (cve moves a dependency a vulnerability needs moved, `eol-runtime` moves
+  runtimes), and `pins_required: false` drops every `build` finding anchored on hadolint's pinning
+  rules (`<path>#DL3007`, DL3008, DL3013, DL3016, DL3018); the build review is not shown those
+  hints. Validation's re-scan (§7.3) applies the same switches, so neither counts as introduced.
+  The prompts of `refactor`, `deps`, `build` and `tests` carry the repo's standard.
 - **Scope in every prompt**: the reviewer, the arbiter, the author and the validator each get
   invariant 14 in the words their role needs (`scopeBlock`): the arbiter declines what only an
   out-of-scope change would fix, and the validator rejects a change that adds or removes a
@@ -553,11 +563,13 @@ but nothing came back to them afterwards:
 | `{ lands: [ids] }` | it waits for other findings' fix (the two would conflict, or one changes what the other must do) | every cited finding is `fixed`, `gone` or `dismissed`, or its proposal is rejected | delivery, where a proposal ends and a finding changes state |
 | `{ capacity: true }` | it is wanted, but not on top of the current backlog | the repo's backlog moved since the deferral (a proposal ended, a finding settled, a person resolved an item) and it now has nothing admitted or proposed and is under its attention cap (§8.3). Findings a failed fix blocked are not backlog: they wait on a person (since 0.21.3; before, one blocked finding held every capacity deferral of its repo to the backstop date, and the backlog was looked at once a day) | the scheduler tick that already runs `fixGate` |
 | `{ person: { question, options[], recommended, why } }` | a choice between behaviours that only a person makes (invariant 14) | a person answers (2) | the UI, the chat |
-| `{ date }` | anything else, and every deferral as a backstop | the date passes | a daily sweep |
+| `{ date }` | anything else, and every deferral as a backstop | the date passes. Alone (since 0.23.0, R6), only if the finding's input or its check's revision moved since the decision: judging the same facts again moves a lamp for nothing. As the backstop behind another condition it fires on the date | a daily sweep |
 
 - **The date.** Every arbiter deferral gets a `date`, by default the check's `cadence_days`
   capped at 30. It is a sweep, independent of rounds: today a decision's age counts only when a
-  round raises the finding again (§6.4).
+  round raises the finding again (§6.4). A deferral that waits only for its date is not revived
+  by age, neither by the sweep nor by a round raising it again after the cadence: only a changed
+  input or check revision brings it back (since 0.23.0).
 - **Reopening** goes through the existing `reopenHeld`. The `reopen` decision's rationale names
   the met condition (*"f_x landed"*), and the arbiter sees the old deferral as a precedent marked
   *condition met*. Deferring again on the same grounds then has to say why, as the old rationale

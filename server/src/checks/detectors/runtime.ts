@@ -202,15 +202,22 @@ function eolOf(c: Cycle): string | null | 'past' {
   return c.eol
 }
 
-/** The release to move to: the newest still supported past the window, an LTS one where the product has LTS. */
-export function target(cycles: Cycle[], horizon: string): Cycle | undefined {
-  const supported = cycles.filter((c) => {
+/**
+ * The release to move to (study R6): the nearest one after `current` still supported past the
+ * window, an LTS one where the product has LTS. The smallest step closes the finding with the
+ * least risk: Node 20 goes to 22 while 22 has life left, not straight to the newest. endoflife.date
+ * lists cycles newest first, so "after" is "earlier in the list".
+ */
+export function target(cycles: Cycle[], horizon: string, current?: Cycle): Cycle | undefined {
+  const at = current ? cycles.indexOf(current) : -1
+  const newer = at > 0 ? cycles.slice(0, at) : cycles
+  const supported = newer.filter((c) => {
     const e = eolOf(c)
     return e === null || (e !== 'past' && e > horizon)
   })
   const today = horizon.slice(0, 10)
   const isLts = (c: Cycle) => c.lts === true || (typeof c.lts === 'string' && c.lts <= today)
-  return supported.find(isLts) ?? supported[0]
+  return supported.filter(isLts).at(-1) ?? supported.at(-1)
 }
 
 function addDays(day: string, n: number): string {
@@ -268,12 +275,12 @@ export async function runtimeEol(worktree: string, o: { days: number; today?: st
   const findings: RecordedFinding[] = [...worst.entries()].map(([anchor, { ref, cycle, eol }]) => {
     const past = eol === 'past' || eol <= today
     const when = eol === 'past' ? 'is past its end of life' : past ? `reached its end of life on ${eol}` : `reaches its end of life on ${eol}`
-    const to = target(cycles.get(ref.product)!, horizon)
+    const to = target(cycles.get(ref.product)!, horizon, cycle)
     return {
       category: 'eol-runtime',
       anchor,
       title: `${ref.product} ${cycle.cycle} in ${ref.file} ${when}`,
-      body: `${ref.file} names ${ref.product} ${ref.version} (release ${cycle.cycle}), which ${when}.${to ? ` The newest supported release${to.lts ? ' with long-term support' : ''} is ${to.cycle}.` : ''} Source: https://endoflife.date/${ref.product}`,
+      body: `${ref.file} names ${ref.product} ${ref.version} (release ${cycle.cycle}), which ${when}.${to ? ` The nearest release supported past the next ${o.days} days${to.lts ? ' with long-term support' : ''} is ${to.cycle}.` : ''} Source: https://endoflife.date/${ref.product}`,
       severity: past ? 'major' : 'minor',
     }
   })

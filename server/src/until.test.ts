@@ -42,7 +42,10 @@ function setup() {
     return id
   }
   const put = (id: string, until?: Until, extra: { rationale?: string; precedents?: string[]; decision?: 'defer' | 'decline'; duplicateOf?: string; by?: 'arbiter' | 'rule' } = {}) =>
-    decide(db, { id, decision: extra.decision ?? 'defer', by: extra.by ?? 'arbiter', actor: 'arbiter', rationale: extra.rationale ?? 'Not now, for a reason.', until, precedents: extra.precedents, duplicateOf: extra.duplicateOf })
+    decide(db, {
+      id, decision: extra.decision ?? 'defer', by: extra.by ?? 'arbiter', actor: 'arbiter', rationale: extra.rationale ?? 'Not now, for a reason.', until, precedents: extra.precedents, duplicateOf: extra.duplicateOf,
+      checkRevision: app.checks.get(getFinding(db, id)!.check_kind)?.revision,
+    })
   const set = (id: string, state: string, more: Record<string, unknown> = {}) => {
     const cols = Object.keys(more).map((k) => `, ${k} = ?`).join('')
     db.prepare(`UPDATE findings SET state = ?, updated_at = ?${cols} WHERE id = ?`).run(state, later(), ...Object.values(more), id)
@@ -73,14 +76,38 @@ describe('not now, until (§6.6)', () => {
     expect(sweepUntil(app)).toBe(0)
   })
 
-  it('date: judged again once it passes', () => {
-    const { app, finding, put, state } = setup()
+  it('date: judged again once it passes, only if what it is about changed since (R6)', () => {
+    const { app, db, finding, put, set, state } = setup()
     const past = finding()
     const future = finding()
     put(past, { date: '2020-01-01' })
     put(future, { date: '2099-01-01' })
+    // Same input, same revision: judging it again would only move a lamp with no change.
+    expect(sweepUntil(app)).toBe(0)
+    expect(metNotJudged(app)).toBe(0)
+    set(past, 'deferred', { input_hash: 'h2' })
+    set(future, 'deferred', { input_hash: 'h2' })
     expect(sweepUntil(app)).toBe(1)
     expect([state(past), state(future)]).toEqual(['open', 'deferred'])
+    expect(decisionsOf(db, past)[0]!.rationale).toMatch(/what it is about changed since/)
+  })
+
+  it('date: the check revised since counts as a change', () => {
+    const { app, db, finding, put, state } = setup()
+    const f = finding()
+    put(f, { date: '2020-01-01' })
+    db.prepare('UPDATE decisions SET check_revision = check_revision - 1 WHERE finding_id = ?').run(f)
+    expect(sweepUntil(app)).toBe(1)
+    expect(state(f)).toBe('open')
+  })
+
+  it('date: as the backstop behind another condition, it still fires on its own', () => {
+    const { app, finding, put, state } = setup()
+    const f = finding({ repo_key: 'f~s' })
+    // A capacity deferral whose backlog never moved would otherwise wait for ever.
+    put(f, { capacity: true, date: '2020-01-01' })
+    expect(sweepUntil(app)).toBe(1)
+    expect(state(f)).toBe('open')
   })
 
   it('capacity: judged again as soon as the backlog it sat behind clears, not a day later', () => {

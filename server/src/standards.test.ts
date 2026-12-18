@@ -50,7 +50,7 @@ describe('standards (§5.5)', () => {
   const defaults = configSchema.parse({}).standards
 
   it('have finite defaults', () => {
-    expect(defaults).toEqual({ complexity_max: 15, duplication_min_tokens: 100, major_lag: 1, runtime_eol_days: 90, ci_required: true, tests_required: true })
+    expect(defaults).toEqual({ complexity_max: 15, duplication_min_tokens: 100, majors_required: false, major_lag: 1, runtime_eol_days: 90, ci_required: true, tests_required: true, pins_required: false })
   })
 
   it('resolve config → group → repo, and the repository file may only relax them', () => {
@@ -82,6 +82,29 @@ describe('standards (§5.5)', () => {
     const n = narrowStandards(defaults, { complexity_max: 10, duplication_min_tokens: 200, runtime_eol_days: 30, tests_required: false })
     expect(n.settings).toMatchObject({ complexity_max: 15, duplication_min_tokens: 200, runtime_eol_days: 30, tests_required: false })
     expect(n.ignored.map((i) => i.key)).toEqual(['complexity_max'])
+    // R6's switches: a repository can turn majors and pins off, not on.
+    const strict = { ...defaults, majors_required: true, pins_required: true }
+    expect(narrowStandards(strict, { majors_required: false, pins_required: false }).settings).toMatchObject({ majors_required: false, pins_required: false })
+    expect(narrowStandards(defaults, { majors_required: true, pins_required: true }).ignored.map((i) => i.key)).toEqual(['majors_required', 'pins_required'])
+  })
+
+  it('leave majors and pins out by default (study R6)', () => {
+    const f = (category: string, anchor: string) => ({ category, anchor, title: category, body: '', severity: 'minor' as const })
+    const deps = [f('outdated-major', 'npm:a'), f('outdated-minor', 'npm:b'), f('eol-runtime', 'package.json#nodejs')]
+    const d = applyStandards('deps', deps, defaults)
+    expect(d.kept.map((x) => x.category)).toEqual(['outdated-minor', 'eol-runtime'])
+    expect(d.dropped[0]!.why).toMatch(/majors are not followed/)
+    expect(applyStandards('deps', deps, { ...defaults, majors_required: true }).kept).toHaveLength(3)
+
+    const build = [f('unreproducible-build', 'Dockerfile#DL3008'), f('unreproducible-build', 'api/Dockerfile#dl3018'), f('unreproducible-build', 'Dockerfile#DL3007'), f('dockerfile-issue', 'Dockerfile#DL3002'), f('unreproducible-build', '.github/workflows/ci.yml')]
+    expect(applyStandards('build', build, defaults).kept.map((x) => x.anchor)).toEqual(['Dockerfile#DL3002', '.github/workflows/ci.yml'])
+    expect(applyStandards('build', build, { ...defaults, pins_required: true }).kept).toHaveLength(5)
+
+    const tell = (s: typeof defaults, kind: string) => standardsBlock(s, kind)
+    expect(tell(defaults, 'deps')).toMatch(/New majors are not followed/)
+    expect(tell({ ...defaults, majors_required: true }, 'deps')).toMatch(/up to 1 major version behind/)
+    expect(tell(defaults, 'build')).toMatch(/Version pins are not required/)
+    expect(tell({ ...defaults, pins_required: true }, 'build')).toMatch(/Versions are pinned/)
   })
 
   it('gate what the standard does not ask for', () => {
@@ -96,7 +119,7 @@ describe('standards (§5.5)', () => {
 
   it('reach the prompts of the checks that measure them', () => {
     const deps = { ...check, kind: 'deps' } as CheckDef
-    const p = roundPrompt({ repo, check: deps, worktree: tmp(), scope: 'full', head: 'a'.repeat(40), groupPolicy: '', existing: [], standards: { ...defaults, major_lag: 2 } })
+    const p = roundPrompt({ repo, check: deps, worktree: tmp(), scope: 'full', head: 'a'.repeat(40), groupPolicy: '', existing: [], standards: { ...defaults, majors_required: true, major_lag: 2 } })
     expect(p).toContain('## The standard this repository is held to')
     expect(p).toContain('up to 2 major versions behind')
     expect(standardsBlock(defaults, 'docs')).toBe('')
@@ -251,7 +274,8 @@ describe('runtime-eol (§5.5)', () => {
     expect(r.findings.map((f) => `${f.anchor} ${f.severity}`)).toEqual(['Dockerfile#debian major', 'Dockerfile#nodejs major', 'Dockerfile#python major', 'package.json#nodejs minor'])
     const n = r.findings.find((f) => f.anchor === 'Dockerfile#nodejs')!
     expect(n.title).toBe('nodejs 18 in Dockerfile reached its end of life on 2025-04-30')
-    expect(n.body).toMatch(/newest supported release with long-term support is 26/)
+    // R6: the nearest LTS past the window (22 ends inside it), not the newest.
+    expect(n.body).toMatch(/nearest release supported past the next 90 days with long-term support is 24/)
     // 22 ends 2027-02-10, inside 90 days; 24 does not.
     expect(r.findings.find((f) => f.anchor === 'package.json#nodejs')!.title).toMatch(/reaches its end of life on 2027-02-10/)
     expect((await runtimeEol(fixture(), { days: 30, today: '2026-12-14', fetchImpl: eol() })).findings.map((f) => f.anchor)).not.toContain('package.json#nodejs')
@@ -264,8 +288,21 @@ describe('runtime-eol (§5.5)', () => {
     expect(r.notes.join(' ')).toMatch(/endoflife.date failed: nodejs/)
   })
 
-  it('pick the newest supported release past the window, an LTS one where there is LTS', () => {
-    expect(target(node, '2027-03-14')?.cycle).toBe('26')
-    expect(target([{ cycle: '27', lts: false, eol: '2027-06-01' }, ...node], '2027-03-14')?.cycle).toBe('26')
+  it('pick the nearest supported release after the current one past the window, an LTS one where there is LTS (R6)', () => {
+    const n18 = node.find((c) => c.cycle === '18')!
+    const n22 = node.find((c) => c.cycle === '22')!
+    // From 18: 22 still has life past 2026-11-01, so the smallest step is 22.
+    expect(target(node, '2026-11-01', n18)?.cycle).toBe('22')
+    // From 18 or 22 once 22 ends inside the window: 24, the oldest LTS left, not 26.
+    expect(target(node, '2027-03-14', n18)?.cycle).toBe('24')
+    expect(target(node, '2027-03-14', n22)?.cycle).toBe('24')
+    // A non-LTS release (25) is never the target while an LTS one is supported.
+    expect(target([{ cycle: '27', lts: false, eol: '2027-06-01' }, ...node], '2026-03-14', n22)?.cycle).toBe('24')
+    // No LTS on the product: the oldest supported release after the current one.
+    const py = [{ cycle: '3.14', eol: '2030-10-31' }, { cycle: '3.13', eol: '2029-10-31' }, { cycle: '3.10', eol: '2026-10-31' }, { cycle: '3.9', eol: '2025-10-31' }]
+    expect(target(py, '2027-03-14', py[3])?.cycle).toBe('3.13')
+    // Never backwards: an older release still supported is not a target.
+    const ubuntu = [{ cycle: '24.04', lts: true, eol: '2029-04-25' }, { cycle: '23.10', lts: false, eol: '2024-07-11' }, { cycle: '22.04', lts: true, eol: '2027-04-01' }]
+    expect(target(ubuntu, '2026-12-14', ubuntu[1])?.cycle).toBe('24.04')
   })
 })

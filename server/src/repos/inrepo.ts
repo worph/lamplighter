@@ -151,10 +151,12 @@ export function narrowStandards(operator: Standards, repo: StandardsPatch | unde
   const higher = (v: number, o: number) => v > o
   take('complexity_max', repo.complexity_max, higher)
   take('duplication_min_tokens', repo.duplication_min_tokens, higher)
+  take('majors_required', repo.majors_required, (v) => !v)
   take('major_lag', repo.major_lag, higher)
   take('runtime_eol_days', repo.runtime_eol_days, (v, o) => v < o)
   take('ci_required', repo.ci_required, (v) => !v)
   take('tests_required', repo.tests_required, (v) => !v)
+  take('pins_required', repo.pins_required, (v) => !v)
   return { settings: out, applied, ignored }
 }
 

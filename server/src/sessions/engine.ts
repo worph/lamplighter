@@ -259,6 +259,9 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       endRound(app, id, { status: 'done', summary, report: `# ${def.title}\n\n${summary}. Known findings are kept as they are.` })
       return id
     }
+    // A review is not shown hints its repo's standard does not ask for (hadolint's pinning rules
+    // without pins_required, R6): it would only spend the session on findings the gate drops.
+    if (det && def.agent !== 'none') det.findings = applyStandards(def.kind, det.findings, standardsFor(app, repo)).kept
     if (def.agent === 'none') {
       recorded = det!.findings
       narrative = det!.notes.map((n) => `- ${n}`).join('\n')

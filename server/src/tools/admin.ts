@@ -288,7 +288,7 @@ export const ADMIN_TOOLS: AdminTool[] = [
   tool({
     name: 'set_standards', title: 'Set standards', scope: 'both',
     description:
-      'Change the standard repositories are held to (§5.5), for the fleet, a group or one repo: complexity_max (cyclomatic per function), duplication_min_tokens, major_lag (majors a dependency may be behind), runtime_eol_days (warn this long before a runtime’s end of life), ci_required, tests_required. On a group or repo, a key set to null goes back to the level above.',
+      'Change the standard repositories are held to (§5.5), for the fleet, a group or one repo: complexity_max (cyclomatic per function), duplication_min_tokens, majors_required (deps follows new majors; off by default, cve moves what a vulnerability needs), major_lag (with majors_required: majors a dependency may be behind), runtime_eol_days (warn this long before a runtime’s end of life), ci_required, tests_required, pins_required (build asks Dockerfiles to pin package versions and avoid latest; off by default). On a group or repo, a key set to null goes back to the level above.',
     schema: z.object({
       level: z.enum(['global', 'group', 'repo']),
       id: z.string().optional(),

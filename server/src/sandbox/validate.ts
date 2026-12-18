@@ -1,5 +1,6 @@
 import { openAlert, resolveAlerts } from '../activity/index.js'
 import type { CheckDef } from '../checks/index.js'
+import { applyStandards } from '../checks/standards.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
 import { standardsFor, type RepoRow } from '../repos/registry.js'
@@ -215,8 +216,10 @@ async function scanAt(app: App, repo: RepoRow, sha: string, checks: CheckDef[]) 
       /** `check|anchor` of what a detector could not look at on this commit. */
       const unchecked = new Set<string>()
       for (const c of checks) {
-        const r = await detect(c, worktree, ws, rt ? { rt, cfg: app.config.current.sandbox } : undefined, standardsFor(app, repo))
-        for (const f of r.findings) found.set(`${c.kind}|${f.category}|${f.anchor}`, f.title)
+        const standards = standardsFor(app, repo)
+        const r = await detect(c, worktree, ws, rt ? { rt, cfg: app.config.current.sandbox } : undefined, standards)
+        // What the standard does not ask for (a pin, a new major: R6) is neither introduced nor unfixed.
+        for (const f of applyStandards(c.kind, r.findings, standards).kept) found.set(`${c.kind}|${f.category}|${f.anchor}`, f.title)
         for (const a of r.unchecked ?? []) unchecked.add(`${c.kind}|${a}`)
         notes.push(...r.notes)
       }

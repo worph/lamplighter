@@ -468,7 +468,7 @@ function StandardsNote({ s }: { s: RepoDetail['standards'] }) {
   return (
     <div className="text-xs text-stone-500 mt-3">
       <div>
-        Standard: complexity ≤ {v.complexity_max} · duplication from {v.duplication_min_tokens} tokens · majors behind ≤ {v.major_lag} · runtimes moved {v.runtime_eol_days} days before end of life · CI {v.ci_required ? 'required' : 'not required'} · tests {v.tests_required ? 'required' : 'not required'}
+        Standard: complexity ≤ {v.complexity_max} · duplication from {v.duplication_min_tokens} tokens · {v.majors_required ? `majors behind ≤ ${v.major_lag}` : 'majors not followed'} · runtimes moved {v.runtime_eol_days} days before end of life · CI {v.ci_required ? 'required' : 'not required'} · tests {v.tests_required ? 'required' : 'not required'} · pins {v.pins_required ? 'required' : 'not required'}
       </div>
       {s.repo_applied.length > 0 && <div>relaxed by .lamplighter: {s.repo_applied.join(', ')}</div>}
       {s.repo_ignored.length > 0 && <div className="text-amber-700 dark:text-amber-400">ignored from .lamplighter: {s.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}

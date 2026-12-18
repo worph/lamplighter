@@ -10,7 +10,8 @@ import { reopenHeld } from './index.js'
 
 /**
  * Not now, until (§6.6, D13): every deferral names what it waits for, and comes back to the arbiter
- * when that happens, whether or not a round raises it again. One sweep checks every condition, so
+ * when that happens, whether or not a round raises it again. A deferral that waits only for a date
+ * comes back then only if its input or its check moved (R6). One sweep checks every condition, so
  * it does not matter which path moved the finding it waited for (a landing, a gone sweep, a
  * dismissal, a rejected fix). It also moves duplicates with their twin.
  */
@@ -37,19 +38,34 @@ export interface Held {
   precedents: string[]
   until?: Until
   at: string
+  /** The finding's input and its check's revision when it was put aside. */
+  input: string
+  revision: number
+}
+
+/**
+ * Whether what a held finding is about moved since it was put aside: its input (the files it
+ * anchors to) or its check's revision. A deferral that waits only for a date comes back on that
+ * date only if so (study R6): judging the same thing again on the same input defers it again, or
+ * admits what was deferred for no new reason, and either way a lamp moves with no change.
+ */
+export function inputMoved(app: App, h: Held): boolean {
+  return h.f.input_hash !== h.input || (app.checks.get(h.f.check_kind)?.revision ?? 0) > h.revision
 }
 
 /** Deferred and declined findings with their latest decision. */
 export function heldFindings(app: App, repo?: string): Held[] {
   const rows = app.db
     .prepare(
-      `SELECT f.*, d.by AS d_by, d.decision AS d_decision, d.rationale AS d_rationale, d.precedents AS d_precedents, d.until AS d_until, d.at AS d_at
+      `SELECT f.*, d.by AS d_by, d.decision AS d_decision, d.rationale AS d_rationale, d.precedents AS d_precedents, d.until AS d_until, d.at AS d_at,
+              d.input_hash AS d_input, d.check_revision AS d_revision
          FROM findings f JOIN decisions d ON d.id = (SELECT id FROM decisions WHERE finding_id = f.id ORDER BY at DESC, rowid DESC LIMIT 1)
         WHERE f.state IN ('deferred','declined') ${repo ? 'AND f.repo_key = ?' : ''}`,
     )
-    .all(...(repo ? [repo] : [])) as (FindingRow & { d_by: string; d_decision: string; d_rationale: string; d_precedents: string; d_until: string | null; d_at: string })[]
-  return rows.map(({ d_by, d_decision, d_rationale, d_precedents, d_until, d_at, ...f }) => ({
+    .all(...(repo ? [repo] : [])) as (FindingRow & { d_by: string; d_decision: string; d_rationale: string; d_precedents: string; d_until: string | null; d_at: string; d_input: string; d_revision: number })[]
+  return rows.map(({ d_by, d_decision, d_rationale, d_precedents, d_until, d_at, d_input, d_revision, ...f }) => ({
     f, by: d_by, decision: d_decision, rationale: d_rationale, precedents: parseJson<string[]>(d_precedents) ?? [], until: parseJson<Until>(d_until), at: d_at,
+    input: d_input, revision: d_revision,
   }))
 }
 
@@ -128,7 +144,12 @@ export function metCondition(app: App, h: Held, opts: { at?: number; capacity?: 
     if (s && SETTLED.has(s.state) && s.updated_at > h.at) return `A finding its decision cited is ${s.state} since (${id}).`
   }
   if (u?.capacity && opts.capacity?.(h.f.repo_key, h.at)) return 'The backlog it waited for has cleared.'
-  if (u?.date && Date.parse(`${u.date}T00:00:00Z`) <= at) return `Its date (${u.date}) passed.`
+  if (u?.date && Date.parse(`${u.date}T00:00:00Z`) <= at) {
+    // The date as a backstop behind another condition still fires: that condition may never be
+    // noticed (a capacity deferral made while nothing moved). Alone, it needs the input to have moved.
+    if (untilKind(u) !== 'date') return `Its date (${u.date}) passed.`
+    if (inputMoved(app, h)) return `Its date (${u.date}) passed, and what it is about changed since.`
+  }
   return undefined
 }
 

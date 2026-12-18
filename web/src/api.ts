@@ -200,10 +200,12 @@ export interface CiConfig {
 export interface Standards {
   complexity_max: number
   duplication_min_tokens: number
+  majors_required: boolean
   major_lag: number
   runtime_eol_days: number
   ci_required: boolean
   tests_required: boolean
+  pins_required: boolean
 }
 
 /** Delivery auto: the validator's verdict, the mode it resolved to, and the size cap when it applied. */

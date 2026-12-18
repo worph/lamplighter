@@ -111,10 +111,18 @@ export const standardsSchema = z.object({
   // The floor matches jscpd's `--min-tokens 30` in seed/checks/refactor.md: jscpd reports clones from
   // that size up and detect filters them to this standard, so a lower standard would find nothing more.
   duplication_min_tokens: z.number().int().min(30).max(10000).default(100),
+  // Off by default (alpha-fleet study R6): a new major is churn. The cve check moves a dependency
+  // when a vulnerability needs it, and eol-runtime moves runtimes. On, `major_lag` says how far
+  // behind is too far.
+  majors_required: z.boolean().default(false),
   major_lag: z.number().int().min(0).max(20).default(1),
   runtime_eol_days: z.number().int().min(0).max(3650).default(90),
   ci_required: z.boolean().default(true),
   tests_required: z.boolean().default(true),
+  // Off by default (R6): exact package pins and `latest` in a Dockerfile (hadolint's PIN_RULES)
+  // break when the distribution drops the version, and freeze packages against security fixes,
+  // unless something such as Renovate keeps them current.
+  pins_required: z.boolean().default(false),
 })
 export type Standards = z.infer<typeof standardsSchema>
 export const standardsPatchSchema = z.object(standardsSchema.shape).partial().strict()
@@ -185,10 +193,12 @@ ci:                          # the repository's own CI as the last gate: push th
 standards:                   # what "up to standard" means; groups and repos override, a repo's own file may only relax
   complexity_max: 15         # cyclomatic complexity per function (lizard): above it, refactor
   duplication_min_tokens: 100 # a copied block this long or longer is duplication (jscpd)
-  major_lag: 1               # majors a dependency may be behind its latest before it must move
+  majors_required: false     # deps: follow new majors (off: cve moves a dependency when a vulnerability needs it)
+  major_lag: 1               # with majors_required: majors a dependency may be behind its latest before it must move
   runtime_eol_days: 90       # report a runtime (Node, Python, Go, a base image) this many days before its end of life
   ci_required: true          # a repository with tests or a build must run them in CI
   tests_required: true       # a repository with code must have tests
+  pins_required: false       # build: Dockerfiles pin package versions, never \`latest\` (only with Renovate or similar keeping pins current)
 
 # Per-check overrides of the defaults in checks/<kind>.md. Group and repo settings override these.
 checks: {}

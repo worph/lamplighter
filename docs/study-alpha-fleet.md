@@ -211,6 +211,18 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
   security updates. A dated deferral does not come back unless its finding's input changed. For the fleet as it is,
   this means revisiting the 2026-12-15 answer to "Pin base images and packages?" (§5): either unpin, or keep the
   pins and add the Renovate config the answer asked for to the repositories that lack it.
+
+> **Built in 0.23.0 (R6).** Two switches in the standard (architecture §5.5), both off by default:
+> `majors_required` (off drops `deps/outdated-major`) and `pins_required` (off drops `build` findings
+> anchored on DL3007, DL3008, DL3013, DL3016 or DL3018, hides those hadolint hints from the review, and
+> tells it not to add pins). A repository can turn either off in its own file, not on. Validation's
+> re-scan applies them too. `eol-runtime` names the nearest release after the current one that is
+> supported past the window, LTS where there is LTS (Node 18 goes to 22 while 22 has life left, not
+> to 26). A deferral that waits only for a date comes back only if its input or check revision moved,
+> both in the sweep and when a round raises it again after the cadence; a date behind another
+> condition still works as the backstop. Seeds: deps revision 5, build revision 2. **Not done:**
+> the fleet's existing pins. That stays a person's call on the 2026-12-15 answer: unpin, or keep
+> them and add Renovate.
 - **R6b. A person's guidance is carried out in full, or the fix fails.** Validation checks the fix against the
   answer it was admitted on (here: "with Renovate keeping them current"), not only against the finding.
 - **R7. Reviewable changes.** One refactor finding per proposal (or a line budget); magic-value findings batched

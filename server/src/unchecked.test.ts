@@ -36,7 +36,8 @@ function setup() {
   db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r',?,'main','now')").run(origin)
   const repo = db.prepare("SELECT * FROM repos WHERE key = 'f~r'").get() as RepoRow
   const seed = fileURLToPath(new URL('../../seed', import.meta.url))
-  const app = { db, config: { current: configSchema.parse({}) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), sessions: new SessionRegistry(), kick: () => {} } as unknown as App
+  // These fixtures are about majors; the standard follows them only when asked (R6).
+  const app = { db, config: { current: configSchema.parse({ standards: { majors_required: true } }) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), sessions: new SessionRegistry(), kick: () => {} } as unknown as App
   return { app, db, repo, head }
 }
 

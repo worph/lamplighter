@@ -295,6 +295,10 @@ function reopenReason(existing: FindingRow, d: DecisionRow | undefined, hash: st
   if (!d || d.input_hash !== hash) return 'what it is about changed'
   if (existing.state === 'dismissed') return undefined
   if (d.check_revision < args.revision) return 'the check was revised'
+  // A deferral that waits only for a date is not revived by age alone (study R6): on the same
+  // input and revision, judging it again only moves a lamp with no change in the repository.
+  const u = d.until ? (JSON.parse(d.until) as Until) : undefined
+  if (existing.state === 'deferred' && u && untilKind(u) === 'date') return undefined
   if (Date.now() - Date.parse(d.at) > args.cadenceDays * DAY_MS) return "the check's cadence passed"
   return undefined
 }

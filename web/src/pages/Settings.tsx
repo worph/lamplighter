@@ -202,12 +202,14 @@ function StandardsCard({ s }: { s: SettingsView }) {
       <div className="grid gap-3 md:grid-cols-4">
         {num('complexity_max', 'Complexity, at most', 'cyclomatic, per function (lizard): refactor above it')}
         {num('duplication_min_tokens', 'Duplication from (tokens)', 'a copied block this long is duplication (jscpd)')}
-        {num('major_lag', 'Majors behind, at most', 'deps: minors are followed; a major moves once this many behind')}
+        {num('major_lag', 'Majors behind, at most', 'deps, with “Follow new majors”: a major moves once this many behind')}
         {num('runtime_eol_days', 'Runtime end of life (days)', 'move Node, Python, Go, base images this long before their end of life')}
       </div>
-      <div className="flex gap-6 mt-3">
+      <div className="flex flex-wrap gap-x-6 gap-y-2 mt-3">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.ci_required} onChange={(e) => setF({ ...f, ci_required: e.target.checked })} /> CI required</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.tests_required} onChange={(e) => setF({ ...f, tests_required: e.target.checked })} /> Tests required</label>
+        <label className="flex items-center gap-2 text-sm" title="deps: off, a dependency moves to a new major only when a vulnerability (cve) or its runtime's end of life needs it"><input type="checkbox" checked={f.majors_required} onChange={(e) => setF({ ...f, majors_required: e.target.checked })} /> Follow new majors</label>
+        <label className="flex items-center gap-2 text-sm" title="build: Dockerfiles pin package versions and never use latest (hadolint DL3007, DL3008, DL3013, DL3016, DL3018). Only with Renovate or similar keeping pins current"><input type="checkbox" checked={f.pins_required} onChange={(e) => setF({ ...f, pins_required: e.target.checked })} /> Version pins required</label>
       </div>
       <ErrorNote error={save.error} />
     </Card>

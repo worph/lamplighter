@@ -110,12 +110,19 @@ const STANDARD_LINES: Record<string, (s: Standards) => string[]> = {
   ],
   deps: (s) => [
     '- Minor and patch releases within a dependency\'s current major are followed.',
-    s.major_lag === 0
-      ? '- A new major is taken as soon as it is published.'
-      : `- A dependency may stay up to ${s.major_lag} major version${s.major_lag === 1 ? '' : 's'} behind its latest; beyond that it moves.`,
-    `- A runtime (Node, Python, Go, a base image) moves to a supported release ${s.runtime_eol_days} days before its end of life at the latest, to the newest LTS where the runtime has LTS releases.`,
+    !s.majors_required
+      ? '- New majors are not followed: a dependency moves to a new major only when a vulnerability (the cve check) or its runtime\'s end of life needs it.'
+      : s.major_lag === 0
+        ? '- A new major is taken as soon as it is published.'
+        : `- A dependency may stay up to ${s.major_lag} major version${s.major_lag === 1 ? '' : 's'} behind its latest; beyond that it moves.`,
+    `- A runtime (Node, Python, Go, a base image) moves to a supported release ${s.runtime_eol_days} days before its end of life at the latest: the nearest one past the current release that is supported beyond that window, an LTS one where the runtime has LTS releases.`,
   ],
-  build: (s) => [s.ci_required ? '- CI is required: a repository with tests or a build runs them on every push and pull request.' : '- CI is not required for this repository: do not report missing-ci.'],
+  build: (s) => [
+    s.ci_required ? '- CI is required: a repository with tests or a build runs them on every push and pull request.' : '- CI is not required for this repository: do not report missing-ci.',
+    s.pins_required
+      ? '- Versions are pinned: Dockerfiles pin package versions (apt, apk, pip, npm) and never use `latest`, and base images are pinned to a tag plus its digest.'
+      : '- Version pins are not required: do not report unpinned packages (hadolint DL3008, DL3013, DL3016, DL3018), `latest` (DL3007) or a base image without a digest, and do not add pins in a fix. A base image with no tag at all, `curl | sh` and `npm install` in place of `npm ci` are still unreproducible-build.',
+  ],
   tests: (s) => [s.tests_required ? '- Tests are required: a repository with code has a test harness and tests of its critical paths.' : '- Tests are not required for this repository: do not report the absence of a test harness.'],
 }
 

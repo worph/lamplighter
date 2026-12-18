@@ -324,6 +324,37 @@ describe('reconcile', () => {
     expect(await reconcile(db, { ...base, roundId: 'r4', recorded: [] })).toMatchObject({ gone: 0, missed: 1 })
     expect(getFinding(db, id)!.state).toBe('deferred')
   })
+
+  it('does not revive a deferral that waits only for a date on age alone; one behind another condition still does (R6)', async () => {
+    const repo = tmp()
+    sh(repo, 'init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'v1\n')
+    writeFileSync(join(repo, 'b.md'), 'v1\n')
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', 'one')
+    const c1 = sh(repo, 'rev-parse', 'HEAD')
+    const db = openDb(join(tmp(), 'db.sqlite'))
+    db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
+    db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
+    db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r','x','main','now')").run()
+    const base = { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, sensitive: false, worktree: repo, commit: c1, scope: 'full' as const }
+    const a = { category: 'stale-readme', anchor: 'README.md', title: 'a', body: '', severity: 'minor' as const }
+    const b = { category: 'stale-readme', anchor: 'b.md', title: 'b', body: '', severity: 'minor' as const }
+    const [ida, idb] = (await reconcile(db, { ...base, roundId: 'r1', recorded: [a, b] })).ids
+    decide(db, { id: ida!, decision: 'defer', by: 'arbiter', actor: 'arbiter', rationale: 'later', until: { date: '2020-01-01' }, checkRevision: 1 })
+    decide(db, { id: idb!, decision: 'defer', by: 'arbiter', actor: 'arbiter', rationale: 'later', until: { capacity: true, date: '2020-01-01' }, checkRevision: 1 })
+    // Both decisions are older than the cadence.
+    db.prepare("UPDATE decisions SET at = '2020-01-01T00:00:00.000Z' WHERE decision = 'defer'").run()
+    const r = await reconcile(db, { ...base, roundId: 'r2', recorded: [a, b] })
+    expect(r).toMatchObject({ held: 1, reopened: 1 })
+    expect(getFinding(db, ida!)!.state).toBe('deferred')
+    expect(getFinding(db, idb!)!.state).toBe('open')
+    // What it is about changed: it comes back.
+    writeFileSync(join(repo, 'README.md'), 'v2\n')
+    sh(repo, 'commit', '-qam', 'two')
+    const c2 = sh(repo, 'rev-parse', 'HEAD')
+    expect((await reconcile(db, { ...base, commit: c2, roundId: 'r3', recorded: [a] })).reopened).toBe(1)
+    expect(lastDecision(db, ida!)!.rationale).toBe('Raised again: what it is about changed.')
+  })
 })
 
 describe('admin MCP', () => {
