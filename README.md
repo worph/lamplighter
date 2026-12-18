@@ -68,7 +68,7 @@ picks `report`, `branch`, `pr`, `push` or `auto` per check (globally, per group,
 |---|---|---|
 | `docs`: README/CLAUDE.md/docs drift from the code, README steps that fail when followed in the sandbox | diff since last doc touch + LLM | **push** |
 | `cve`: known vulnerabilities in dependencies | OSV over the lockfile | **report** (a fix bumps the manifest; `npm install` refreshes the lockfile) |
-| `deps`: dependencies past the standard (minors followed, a major once more than `major_lag` behind), runtimes near their end of life | npm registry + endoflife.date | **report** (same) |
+| `deps`: dependencies past the standard (minors followed; majors only under `majors_required`, off by default, then once more than `major_lag` behind), runtimes near their end of life | npm registry + endoflife.date | **report** (same) |
 | `dead-code`: unused exports, files, deps, stale feature flags | LLM, proving each one with grep | **pr** |
 | `refactor`: functions over the complexity standard, duplicated blocks | lizard + jscpd, LLM confirms and fixes; only what they measured | **pr** |
 | `quality`: cleaning, consistency, lint debt | LLM | **pr** |

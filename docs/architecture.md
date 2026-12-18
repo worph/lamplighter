@@ -264,8 +264,8 @@ The default delivery is only a seed: **every check accepts every mode** (`report
 
 `deps` is a registry lookup and nothing else until a bump breaks the build: only then does an
 agent session start, to fix the breakage. That is the part Renovate does not do. What it raises
-follows the standard (§5.5): minors are followed, a major only past `major_lag`, and a runtime
-before its end of life.
+follows the standard (§5.5): minors are followed, a major only under `majors_required` (off by
+default) and then past `major_lag`, and a runtime before its end of life.
 
 ### 5.4 The repository's own `.lamplighter/` (D12)
 
@@ -331,7 +331,7 @@ standards:
 - **Measured**: detectors filter against the repo's standard, not their argv, so one image serves
   every repo. `refactor` runs lizard (cyclomatic complexity per function, anchor `path#function`)
   and jscpd (copied blocks, anchor `<file>#clone:<other file>`); `deps` compares majors with
-  `major_lag` (below 1.0 a minor counts as a major) and looks every runtime the repository names
+  `major_lag` when `majors_required` is on (below 1.0 a minor counts as a major) and looks every runtime the repository names
   (engines, version files, `go.mod`, Dockerfile `FROM`, compose `image:`, CI versions) up on
   endoflife.date, naming as the target the **nearest** release after the current one that is
   supported past the window, LTS where the runtime has LTS (since 0.23.0; before, the
