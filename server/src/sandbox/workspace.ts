@@ -7,7 +7,7 @@ import { lexicalRel, ToolInputError, type Workspace } from '../sessions/workspac
 import { ensureInfra } from './infra.js'
 import { repoEnv, type RepoEnv } from './repo.js'
 import { packTar, SandboxError, type ExecResult, type SandboxRuntime } from './runtime.js'
-import { LABEL, REPO_DIR, sessionSpec, sourceSpec, workVolume } from './spec.js'
+import { LABEL, MISE_DEFAULTS, MISE_GLOBAL_CONFIG, REPO_DIR, sessionSpec, sourceSpec, workVolume } from './spec.js'
 
 /**
  * A session's sandbox: one container for the session's whole life, holding a clone of the
@@ -169,7 +169,8 @@ export async function openSandbox(rt: SandboxRuntime, cfg: SandboxConfig, o: { s
   try {
     // /work is the volume's root (root-owned); the clone lives in a directory the sandbox user owns.
     await rt.putArchive(container, '/work', await packTar([{ name: 'repo', type: 'directory' }], cfg.uid))
-    await rt.putArchive(container, '/tmp', await packTar([{ name: 'repo.bundle', content: await bundle(o.worktree) }], cfg.uid))
+    const tmp = [{ name: 'repo.bundle', content: await bundle(o.worktree) }, { name: posix.basename(MISE_GLOBAL_CONFIG), content: Buffer.from(MISE_DEFAULTS) }]
+    await rt.putArchive(container, '/tmp', await packTar(tmp, cfg.uid))
     const clone = await rt.exec(
       container,
       ['sh', '-c', 'git clone -q /tmp/repo.bundle "$1" && cd "$1" && git remote remove origin && git checkout -q --detach "$2" && rm -f /tmp/repo.bundle', 'sh', REPO_DIR, o.head],

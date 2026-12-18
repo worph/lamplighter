@@ -11,8 +11,6 @@ import { CACHE_VOLUME, chownSpec, LABEL, MISE_VOLUME, sourceSpec, volumesSpec } 
 const SHARED = { 'lamplighter.shared': 'true' }
 const MISE_BINARY = '/usr/local/bin/mise'
 const MISE_MAX_BYTES = 400 * 1024 * 1024
-/** Used only when a repository names no version: its own files win (lower precedence than any repo config). */
-const MISE_DEFAULTS = '[tools]\nnode = "lts"\npython = "3.12"\n'
 /** The most the shared setup may take; past it the memoised attempt fails and is dropped, so the next session retries. */
 const INFRA_TIMEOUT_MS = 3_600_000
 
@@ -43,7 +41,6 @@ async function seedMise(rt: SandboxRuntime, cfg: SandboxConfig): Promise<void> {
         { name: 'bin', type: 'directory' },
         { name: 'bin/mise', content: binary, mode: 0o755 },
         { name: 'bin/.image', content: Buffer.from(`${cfg.mise_image}\n`) },
-        { name: 'config.toml', content: Buffer.from(MISE_DEFAULTS) },
       ],
       cfg.uid,
     )

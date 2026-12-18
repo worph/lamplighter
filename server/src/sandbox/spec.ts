@@ -13,6 +13,13 @@ export const MISE_VOLUME = 'lamplighter-mise'
 export const CACHE_VOLUME = 'lamplighter-cache'
 export const REPO_DIR = '/work/repo'
 export const TOOLS_DIR = '/opt/tools'
+/**
+ * mise's global config, used only when a repository names no version (its own files win). It lives
+ * in the session's /tmp, written at each sandbox start, not on the shared mise volume: a session
+ * that ran `mise use -g` once changed the toolchain of every later session.
+ */
+export const MISE_GLOBAL_CONFIG = '/tmp/.mise-global.toml'
+export const MISE_DEFAULTS = '[tools]\nnode = "lts"\npython = "3.12"\n'
 const LOG_MAX = '10m'
 const REPORT_LOG_MAX = '64m'
 
@@ -27,7 +34,7 @@ export function sandboxEnv(): string[] {
     'CI=true',
     'MISE_DATA_DIR=/mise',
     'MISE_CACHE_DIR=/mise/cache',
-    'MISE_GLOBAL_CONFIG_FILE=/mise/config.toml',
+    `MISE_GLOBAL_CONFIG_FILE=${MISE_GLOBAL_CONFIG}`,
     'MISE_YES=1',
     `MISE_TRUSTED_CONFIG_PATHS=${REPO_DIR}`,
     // The repo's own version files pick the toolchain (.nvmrc, engines, .python-version, go.mod…).

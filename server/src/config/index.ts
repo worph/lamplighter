@@ -68,7 +68,9 @@ export const scheduleSchema = z.object({
 
 /** Images are pinned by digest: "present" is then exact, and an upgrade is a config change someone made. */
 export const SANDBOX_IMAGES = {
-  base: 'docker.io/library/buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d',
+  // The full variant, not -scm: Node 26 (the LTS since October 2026) needs libatomic, and native
+  // npm and pip modules need a compiler. Under -scm every Node 26 install exited 127.
+  base: 'docker.io/library/buildpack-deps:bookworm@sha256:a6dc188ea7bceef80df11e8a750580c5cc9f4a9a05fa343365b26d8b48109eb3',
   mise: 'docker.io/jdxcode/mise:2026.11.3@sha256:60a4852b1632aebb032c94bfbaf8196a1088c091bfd6cfa1ce8f182ab39c7d8e',
 }
 

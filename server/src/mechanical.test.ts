@@ -79,6 +79,23 @@ describe('mechanical() when the install fails', () => {
     expect(rows(base)).toEqual([])
   })
 
+  it('raises the toolchain alert when the install exits 127 on both sides, and closes it once an install gets through', async () => {
+    const { app, db, repo, base, head } = await setup()
+    const alert = () => db.prepare("SELECT state, resolution FROM activity WHERE kind = 'alert' AND ref_id = 'sandbox.toolchain'").get() as { state: string; resolution: string | null } | undefined
+    // An ordinary install failure (a lockfile out of date) is the repository's: no alert.
+    sb.install = { [base]: 1, [head]: 1 }
+    await mechanical(app, repo, base, head)
+    expect(alert()).toBeUndefined()
+    // 127, as when Node 26 cannot load libatomic: the image's, whatever the repository.
+    sb.install = { [base]: 127, [head]: 127 }
+    const m = await mechanical(app, repo, base, head)
+    expect(m.reason).toContain('exited 127)')
+    expect(alert()).toEqual({ state: 'open', resolution: null })
+    sb.install = {}
+    await mechanical(app, repo, base, head)
+    expect(alert()).toEqual({ state: 'resolved', resolution: 'recovered' })
+  })
+
   it('judges as usual when the proposal gets past the install', async () => {
     const { app, repo, base, head, rows } = await setup()
     sb.install = { [base]: 1 }

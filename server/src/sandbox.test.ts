@@ -64,6 +64,13 @@ describe('sandbox specs (architecture §10.1)', () => {
     expect(all[0]!.Env).toContain('npm_config_store_dir=/cache/pnpm-store')
   })
 
+  it('keep mise’s global config in the session’s /tmp, off the shared volume', () => {
+    // On /mise, one session's `mise use -g node@26` chose Node for every later session.
+    const global = all[0]!.Env!.find((e) => e.startsWith('MISE_GLOBAL_CONFIG_FILE='))
+    expect(global).toBe('MISE_GLOBAL_CONFIG_FILE=/tmp/.mise-global.toml')
+    expect(sandboxSchema.parse({}).base_image).toMatch(/^docker\.io\/library\/buildpack-deps:bookworm@sha256:/)
+  })
+
   it('leave installed packages and package stores out of a change', () => {
     const root = tmp()
     const g = (...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd: root }).toString()

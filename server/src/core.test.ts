@@ -370,13 +370,19 @@ describe('hourly budget', () => {
     expect(deliveriesThisHour(app)).toBe(2)
     expect(sessionsThisHour(app)).toBe(2)
     const waiting = () => (db.prepare("SELECT auto_waiting FROM proposals WHERE id = 'p1'").get() as { auto_waiting: number }).auto_waiting
+    const items = () => db.prepare("SELECT body FROM activity WHERE kind = 'proposal-ready' AND ref_id = 'p1' AND state = 'open'").all() as { body: string }[]
     await retryAutoSubmits(app)
     expect(waiting()).toBe(1)
+    // Held only by the cap, it delivers itself later: nothing waits on a person.
+    expect(items()).toEqual([])
     // Once a delivery ages out of the hour, the tick tries it (here the push itself fails, so it stays ready for a person).
     db.prepare("DELETE FROM events WHERE code = 'DELIVERED' AND at > ?").run(ago(10))
     await retryAutoSubmits(app)
     expect(waiting()).toBe(0)
     expect(db.prepare("SELECT code FROM events WHERE code = 'DELIVERY_FAILED'").get()).toBeTruthy()
+    // Now it is a person's, asked once.
+    expect(items()).toHaveLength(1)
+    expect(items()[0]!.body).toContain('auto-submit failed')
   })
 
   it('counts tokens in and out over the last hour, and a session without counts as a fixed cost', async () => {

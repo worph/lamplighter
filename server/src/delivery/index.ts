@@ -438,12 +438,20 @@ async function offer(app: App, id: string): Promise<void> {
       waiting = ci && !noCi ? ` (not auto-submitted: CI ${ci.state}${ci.detail ? `, ${ci.detail}` : ''})` : ' (not auto-submitted: neither CI nor tests ran on it)'
     } else {
       const r = await autoSubmit(app, id)
-      if (r === 'delivered') return
+      // Held only by the hourly cap, it delivers itself on a later tick: nothing for a person to do.
+      if (r === 'delivered' || r === CAP_WAIT) return
       waiting = r
     }
   }
+  askPerson(app, p, waiting)
+}
+
+/** The approval item: once per proposal while it is open (the tick may come back to one many times). */
+function askPerson(app: App, p: ProposalRow, waiting: string) {
+  if (openItemFor(app.db, p.id)) return
+  const ci = ciOf(p)
   addItem(app.db, {
-    kind: 'proposal-ready', repo: repo.key, ref: id, sensitive: !!p.sensitive,
+    kind: 'proposal-ready', repo: p.repo_key, ref: p.id, sensitive: !!p.sensitive,
     title: title(p),
     body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${ci ? ` · CI: ${ci.state}` : ''}${waiting}${landingNote(p)}`,
   })
@@ -458,9 +466,13 @@ async function dropCiBranch(app: App, p: ProposalRow, repo: RepoRow) {
   setCi(app, p.id, { ...ci, branch_pushed: false })
 }
 
+/** What autoSubmit returns for a proposal held only by the hourly delivery cap. */
+const CAP_WAIT = ' (auto-submit waiting on the hourly delivery cap)'
+
 /**
- * Deliver a ready proposal whose check auto-submits. Returns 'delivered', or why it waits (for the
- * approval item). Waiting on the delivery cap marks it, and the tick tries again an hour on.
+ * Deliver a ready proposal whose check auto-submits. Returns 'delivered', CAP_WAIT, or why it waits
+ * for a person (for the approval item). Waiting on the cap marks it, and the tick tries again; no
+ * item is raised for it, since it needs no one (it was 200 of the week's 400 approval items).
  */
 async function autoSubmit(app: App, id: string): Promise<string> {
   const repo = getRepo(app.db, mustGet(app, id).repo_key)
@@ -468,7 +480,7 @@ async function autoSubmit(app: App, id: string): Promise<string> {
   if (blocker) return ` (auto-submit waiting: ${blocker})`
   if (deliveriesThisHour(app) >= app.config.current.schedule.deliveries_per_hour) {
     app.db.prepare('UPDATE proposals SET auto_waiting = 1 WHERE id = ?').run(id)
-    return ' (auto-submit waiting on the hourly delivery cap)'
+    return CAP_WAIT
   }
   app.db.prepare('UPDATE proposals SET auto_waiting = 0 WHERE id = ?').run(id)
   try {
@@ -488,7 +500,9 @@ export async function retryAutoSubmits(app: App): Promise<void> {
   for (const { id } of waiting) {
     if (deliveriesThisHour(app) >= app.config.current.schedule.deliveries_per_hour) return
     try {
-      await autoSubmit(app, id)
+      const r = await autoSubmit(app, id)
+      // Something other than the cap stopped it (a failed push, no way to push): now it is a person's.
+      if (r !== 'delivered' && r !== CAP_WAIT) askPerson(app, mustGet(app, id), r)
     } catch (err) {
       // autoSubmit rethrows only when the proposal left 'ready': log it and go on to the next one.
       logEvent(app.db, { level: 'warn', code: 'DELIVERY_FAILED', repo: getProposal(app.db, id)?.repo_key, message: `auto-submit retry for proposal ${id}: ${(err as Error).message}`, detail: { proposal: id } })

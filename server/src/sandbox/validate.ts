@@ -1,3 +1,4 @@
+import { openAlert, resolveAlerts } from '../activity/index.js'
 import type { CheckDef } from '../checks/index.js'
 import type { App } from '../context.js'
 import { newId, now } from '../db/index.js'
@@ -82,6 +83,14 @@ export function installBroken(base: CommandOutcome[], head: CommandOutcome[]): s
 
 const INSTALL_TAIL = /^install step `/
 
+/**
+ * Exit 127 is the shell's "command not found", or the loader's missing shared library: the image
+ * lacks something, whatever the repository. Node 26 without libatomic ended every Node install
+ * this way for days, seen only as "neither CI nor tests ran" on each proposal.
+ */
+const TOOL_MISSING = /` exited 127\)$/
+export const TOOLCHAIN_ALERT = 'sandbox.toolchain'
+
 function cached(app: App, repo: string, sha: string, command: string, image: string): CommandOutcome | undefined {
   const row = app.db.prepare('SELECT ok, exit, ms, timed_out, tail FROM command_runs WHERE repo_key = ? AND sha = ? AND command = ? AND image = ?').get(repo, sha, command, image) as
     | { ok: number; exit: number; ms: number; timed_out: number; tail: string }
@@ -157,7 +166,13 @@ export async function mechanical(app: App, repo: RepoRow, base: string, head: st
   }
   const headOut = await runAt(app, repo, head, env, env.test)
   const broken = installBroken(baseOut as CommandOutcome[], headOut)
-  if (broken) return { ran: false, ok: true, reason: broken, image, results: [] }
+  if (broken) {
+    if (TOOL_MISSING.test(broken)) {
+      openAlert(app.db, TOOLCHAIN_ALERT, 'The sandbox cannot run a toolchain', `${repo.key}: ${broken}.\n\nExit 127 is the sandbox's, not the repository's: a command or a library it needs is missing from the image (sandbox.base_image). Until it is fixed, no test runs as evidence, so auto-submit waits for a person on repositories without CI.`)
+    }
+    return { ran: false, ok: true, reason: broken, image, results: [] }
+  }
+  resolveAlerts(app.db, [TOOLCHAIN_ALERT], 'recovered', 'a sandbox got past the install steps again')
   const verdict = await judge(env.test, baseOut as CommandOutcome[], headOut, async (c) => (await runAt(app, repo, head, env, [c]))[0]!)
   return { ran: true, image, ...verdict }
 }
