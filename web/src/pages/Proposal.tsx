@@ -64,6 +64,17 @@ function BlockedNote({ p }: { p: ProposalRow }) {
   return <p className="rounded-md bg-amber-50 dark:bg-amber-950/60 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">Delivery is blocked: {p.write.why}</p>
 }
 
+/** A submitted proposal: fast-forward merge it, or open the pull request it became. */
+function SubmittedActions({ p, busy, onMerge }: { p: ProposalRow; busy: boolean; onMerge: () => void }) {
+  const ref = p.submitted_ref ? (JSON.parse(p.submitted_ref) as { url?: string; number?: number; branch?: string }) : {}
+  return (
+    <>
+      {p.delivery !== 'pr' && <Confirmed label="Merge (fast-forward)" word={p.id} onConfirm={onMerge} busy={busy} />}
+      {ref.url && <a className="text-sm underline" href={ref.url} target="_blank" rel="noreferrer">Open PR #{ref.number} ↗</a>}
+    </>
+  )
+}
+
 export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => void }) {
   const [reason, setReason] = useState('')
   const [rejecting, setRejecting] = useState(false)
@@ -76,14 +87,12 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
   const busy = mutations.some((m) => m.isPending)
   const delivering = busy || blocked
   const closing = p.state === 'submitted'
-  const ref = p.submitted_ref ? (JSON.parse(p.submitted_ref) as { url?: string; number?: number; branch?: string }) : {}
   return (
     <div className="space-y-2">
       <BlockedNote p={p} />
       <div className="flex flex-wrap items-center gap-2">
         {['ready', 'held'].includes(p.state) && <ApproveButton p={p} pending={approve.isPending} disabled={delivering} onApprove={() => approve.mutate()} />}
-        {p.state === 'submitted' && p.delivery !== 'pr' && <Confirmed label="Merge (fast-forward)" word={p.id} onConfirm={() => merge.mutate()} busy={busy} />}
-        {p.state === 'submitted' && ref.url && <a className="text-sm underline" href={ref.url} target="_blank" rel="noreferrer">Open PR #{ref.number} ↗</a>}
+        {p.state === 'submitted' && <SubmittedActions p={p} busy={busy} onMerge={() => merge.mutate()} />}
         {p.state === 'landed' && p.delivery === 'push' && <Confirmed label="Revert" variant="danger" word={p.id} onConfirm={() => revert.mutate()} busy={delivering} />}
         {['ci', 'ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{closing ? 'Close' : 'Reject'}…</Button>}
       </div>
