@@ -62,6 +62,46 @@ class Tally {
   }
 }
 
+/** Green to yellow: the jitter `flips` counts. */
+const isFlip = (t: TransitionRow) => t.lamp_from === 'lit' && t.lamp_to === 'dim'
+/** Back to green from a dim or out spell. */
+const endsSpell = (t: TransitionRow) => t.lamp_to === 'lit' && (t.lamp_from === 'dim' || t.lamp_from === 'out')
+/** A spell starts when the lamp leaves green (or an uncounted colour), not on a move between dim and out. */
+const startsSpell = (t: TransitionRow) => (t.lamp_to === 'dim' || t.lamp_to === 'out') && (t.lamp_from === 'lit' || !COUNTED.has(t.lamp_from))
+
+/** Replays one lamp's timeline over the window (its changes, oldest first) into each of `tallies`. */
+function walkLamp(s: StateRow, changes: TransitionRow[], w: { since: string; at: Date }, tallies: Tally[]): void {
+  const start = s.first_seen > w.since ? s.first_seen : w.since
+  const before = changes.filter((t) => t.at <= start)
+  const inside = changes.filter((t) => t.at > start)
+  let colour = before.length ? before[before.length - 1]!.lamp_to : inside.length ? inside[0]!.lamp_from : s.lamp
+  let from = Date.parse(start)
+  // When the lamp last left green, so a dim spell begun before the window still has its length.
+  let leftGreen: number | null = null
+  if (colour !== 'lit') {
+    const lastLeft = [...before].reverse().find((t) => t.lamp_from === 'lit' || !COUNTED.has(t.lamp_from))
+    leftGreen = lastLeft ? Date.parse(lastLeft.at) : null
+  }
+  const span = (until: number) => {
+    if (!COUNTED.has(colour)) return
+    for (const t of tallies) {
+      t.observed += until - from
+      if (colour === 'lit') t.lit += until - from
+    }
+  }
+  for (const t of inside) {
+    const when = Date.parse(t.at)
+    span(when)
+    if (isFlip(t)) for (const x of tallies) x.flips++
+    if (endsSpell(t) && leftGreen !== null) for (const x of tallies) x.spells.push(when - leftGreen)
+    if (startsSpell(t)) leftGreen = when
+    if (t.lamp_to === 'lit' || !COUNTED.has(t.lamp_to)) leftGreen = null
+    colour = t.lamp_to
+    from = when
+  }
+  span(w.at.getTime())
+}
+
 /**
  * Per check, and for the whole fleet (or the one repo asked for), over `since`..`at`. Each lamp's
  * timeline is rebuilt from its changes: its colour at the start of the window is the last change
@@ -90,37 +130,7 @@ export function lampMetrics(db: Db, w: { since: string; at: Date; repo: string |
     if (s.first_seen > atIso) continue
     const tally = perCheck.get(s.check_kind) ?? new Tally()
     perCheck.set(s.check_kind, tally)
-    const changes = byLamp.get(`${s.repo_key}|${s.check_kind}`) ?? []
-    const start = s.first_seen > w.since ? s.first_seen : w.since
-    const before = changes.filter((t) => t.at <= start)
-    const inside = changes.filter((t) => t.at > start)
-    let colour = before.length ? before[before.length - 1]!.lamp_to : inside.length ? inside[0]!.lamp_from : s.lamp
-    let from = Date.parse(start)
-    // When the lamp last left green, so a dim spell begun before the window still has its length.
-    let leftGreen: number | null = null
-    if (colour !== 'lit') {
-      const lastLeft = [...before].reverse().find((t) => t.lamp_from === 'lit' || !COUNTED.has(t.lamp_from))
-      leftGreen = lastLeft ? Date.parse(lastLeft.at) : null
-    }
-    const span = (until: number) => {
-      if (!COUNTED.has(colour)) return
-      for (const t of [tally, fleet]) {
-        t.observed += until - from
-        if (colour === 'lit') t.lit += until - from
-      }
-    }
-    for (const t of inside) {
-      const when = Date.parse(t.at)
-      span(when)
-      if (t.lamp_from === 'lit' && t.lamp_to === 'dim') for (const x of [tally, fleet]) x.flips++
-      if (t.lamp_to === 'lit' && (t.lamp_from === 'dim' || t.lamp_from === 'out') && leftGreen !== null) for (const x of [tally, fleet]) x.spells.push(when - leftGreen)
-      // A spell starts when the lamp leaves green (or an uncounted colour), not on a move between dim and out.
-      if ((t.lamp_to === 'dim' || t.lamp_to === 'out') && (t.lamp_from === 'lit' || !COUNTED.has(t.lamp_from))) leftGreen = when
-      if (t.lamp_to === 'lit' || !COUNTED.has(t.lamp_to)) leftGreen = null
-      colour = t.lamp_to
-      from = when
-    }
-    span(w.at.getTime())
+    walkLamp(s, byLamp.get(`${s.repo_key}|${s.check_kind}`) ?? [], w, [tally, fleet])
   }
   return { checks: new Map([...perCheck].map(([k, t]) => [k, t.view(windowMs)])), fleet: fleet.view(windowMs) }
 }

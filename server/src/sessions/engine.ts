@@ -454,6 +454,33 @@ function commitMessage(def: CheckDef, summary: string, sensitive: boolean, round
   return `${title}\n\n${body ? `${body}\n\n` : ''}Addresses: ${findings.map((f) => f.id).join(', ')}\n\n${trailers}\n`
 }
 
+/**
+ * The session's change in the worktree, as `git status --porcelain` (empty when it made none). A
+ * sandbox's change comes back as a patch and is applied here, by the backend (invariant 1).
+ */
+async function collectChange(ws: SessionWorkspace, worktree: string): Promise<string> {
+  if (isSandbox(ws)) {
+    const patch = await ws.exportPatch()
+    if (patch) await git(['apply', '--index', '-'], { cwd: worktree, input: patch })
+  }
+  return (await git(['status', '--porcelain'], { cwd: worktree })).trim()
+}
+
+/** Commits the worktree as Lamplighter and points the proposal's branch at it: the commit, and its diff from `base`. */
+async function commitToBranch(app: App, repo: RepoRow, worktree: string, branch: string, base: string, message: string): Promise<{ head: string; patch: string }> {
+  const id = commitIdentity(app, repo)
+  await git(['add', '-A'], { cwd: worktree })
+  await git(['commit', '-q', '-F', '-'], {
+    cwd: worktree,
+    config: { 'user.name': id.name, 'user.email': id.email, 'commit.gpgsign': 'false' },
+    input: message,
+  })
+  const head = (await git(['rev-parse', 'HEAD'], { cwd: worktree })).trim()
+  await git(['update-ref', `refs/heads/${branch}`, head], { gitDir: app.mirrors.gitDir(repo) })
+  const patch = await git(['diff', base, head], { cwd: worktree })
+  return { head, patch }
+}
+
 export async function runAuthor(app: App, job: QueueRow): Promise<string | undefined> {
   const repo = getRepo(app.db, job.repo_key)
   const def = checkOf(app, job.check_kind)
@@ -496,12 +523,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
     }))
     const group = getGroup(app.db, repo.group_id)
     const result = await drive(app, session, authorPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), standards: standardsFor(app, repo) }), roundId)
-    // A sandbox's change comes back as a patch and is committed here, by the backend (invariant 1).
-    if (isSandbox(ws)) {
-      const patch = await ws.exportPatch()
-      if (patch) await git(['apply', '--index', '-'], { cwd: worktree, input: patch })
-    }
-    const status = (await git(['status', '--porcelain'], { cwd: worktree })).trim()
+    const status = await collectChange(ws, worktree)
     if (session.done?.status === 'cannot' || !status) {
       const why = session.done?.status === 'cannot' ? session.done.text : 'the session made no change'
       endRound(app, roundId, { status: 'done', summary: `no change: ${why}`, report: why, usage: result.usage })
@@ -510,16 +532,7 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
       return true
     }
     const summary = session.done?.text ?? result.text
-    const id = commitIdentity(app, repo)
-    await git(['add', '-A'], { cwd: worktree })
-    await git(['commit', '-q', '-F', '-'], {
-      cwd: worktree,
-      config: { 'user.name': id.name, 'user.email': id.email, 'commit.gpgsign': 'false' },
-      input: commitMessage(def, summary, sensitive, roundId, findings),
-    })
-    const head = (await git(['rev-parse', 'HEAD'], { cwd: worktree })).trim()
-    await git(['update-ref', `refs/heads/${branch}`, head], { gitDir: app.mirrors.gitDir(repo) })
-    const patch = await git(['diff', base, head], { cwd: worktree })
+    const { head, patch } = await commitToBranch(app, repo, worktree, branch, base, commitMessage(def, summary, sensitive, roundId, findings))
     app.db
       .prepare("UPDATE proposals SET state = 'validating', head_sha = ?, summary = ?, patch = ?, updated_at = ? WHERE id = ?")
       .run(head, summary, patch.slice(0, PATCH_MAX), now(), pid)
@@ -665,27 +678,14 @@ async function repairProposal(app: App, p: ProposalRow, objections: string): Pro
     const group = getGroup(app.db, repo.group_id)
     const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections, standards: standardsFor(app, repo) })
     const result = await drive(app, session, prompt, roundId)
-    if (isSandbox(ws)) {
-      const patch = await ws.exportPatch()
-      if (patch) await git(['apply', '--index', '-'], { cwd: worktree, input: patch })
-    }
-    const status = (await git(['status', '--porcelain'], { cwd: worktree })).trim()
+    const status = await collectChange(ws, worktree)
     if (session.done?.status === 'cannot' || !status) {
       const why = session.done?.status === 'cannot' ? session.done.text : 'the repair turn made no change'
       endRound(app, roundId, { status: 'done', summary: `no repair: ${why}`, report: why, usage: result.usage })
       return false
     }
     const said = session.done?.text ?? result.text
-    const id = commitIdentity(app, repo)
-    await git(['add', '-A'], { cwd: worktree })
-    await git(['commit', '-q', '-F', '-'], {
-      cwd: worktree,
-      config: { 'user.name': id.name, 'user.email': id.email, 'commit.gpgsign': 'false' },
-      input: commitMessage(def, `${repairSubject(p.summary)}\n\n${said}`, def.sensitive === 'always', roundId, findings),
-    })
-    const head = (await git(['rev-parse', 'HEAD'], { cwd: worktree })).trim()
-    await git(['update-ref', `refs/heads/${p.branch}`, head], { gitDir: app.mirrors.gitDir(repo) })
-    const patch = await git(['diff', p.base_sha, head], { cwd: worktree })
+    const { head, patch } = await commitToBranch(app, repo, worktree, p.branch, p.base_sha, commitMessage(def, `${repairSubject(p.summary)}\n\n${said}`, def.sensitive === 'always', roundId, findings))
     app.db
       .prepare("UPDATE proposals SET state = 'validating', head_sha = ?, summary = ?, patch = ?, updated_at = ? WHERE id = ?")
       .run(head, `${p.summary ?? ''}\n\n## After review\n\n${said}`.trim(), patch.slice(0, PATCH_MAX), now(), p.id)

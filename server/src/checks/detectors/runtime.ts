@@ -94,6 +94,72 @@ const isDockerfile = (f: string) => /(^|\/)(Dockerfile|Containerfile)([.-][^/]*)
 const isCompose = (f: string) => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/i.test(f)
 const isWorkflow = (f: string) => /^\.(github|gitea|forgejo)\/workflows\/[^/]+\.ya?ml$/i.test(f)
 
+/** How one kind of file names its runtimes: which files it reads, and the references in one's text. */
+interface RefReader {
+  matches: (file: string, base: string) => boolean
+  refs: (file: string, text: string) => RuntimeRef[]
+}
+
+const one = (file: string, product: string, version: string | undefined): RuntimeRef[] => (version ? [{ file, product, version }] : [])
+
+/** `.nvmrc`, `.python-version`: a file that holds only the version. */
+const versionFile = (product: string, ...bases: string[]): RefReader => ({
+  matches: (_, base) => bases.includes(base),
+  refs: (file, text) => one(file, product, versionOf(text)),
+})
+
+/** Dockerfile `FROM` lines, compose `image:` keys: base images, each found by `pattern`. */
+const images = (matches: (file: string) => boolean, pattern: RegExp): RefReader => ({
+  matches,
+  refs: (file, text) =>
+    [...text.matchAll(pattern)].flatMap((m) => {
+      const r = imageRef(m[1]!)
+      return r ? [{ file, ...r }] : []
+    }),
+})
+
+/** The kinds of file that name a runtime, in the order they are tried: a file is read by the first that matches. */
+const READERS: RefReader[] = [
+  {
+    matches: (file) => file === 'package.json',
+    refs: (file, text) => {
+      try {
+        const engine = (JSON.parse(text) as { engines?: { node?: string } }).engines?.node
+        return one(file, 'nodejs', engine ? /(\d+(?:\.\d+)?)/.exec(engine)?.[1] : undefined)
+      } catch {
+        // An unreadable package.json is the npm detectors' to report.
+        return []
+      }
+    },
+  },
+  versionFile('nodejs', '.nvmrc', '.node-version'),
+  versionFile('python', '.python-version'),
+  {
+    matches: (_, base) => base === '.tool-versions',
+    refs: (file, text) =>
+      text.split('\n').flatMap((line) => {
+        const [tool, ver] = line.trim().split(/\s+/)
+        const product = tool && PRODUCTS[tool.toLowerCase()]
+        return product && ver ? one(file, product, versionOf(ver)) : []
+      }),
+  },
+  {
+    matches: (_, base) => base === 'go.mod',
+    refs: (file, text) => one(file, 'go', /^go\s+(\d+\.\d+)/m.exec(text)?.[1]),
+  },
+  images(isDockerfile, /^\s*FROM\s+(?:--\S+\s+)*(\S+)/gim),
+  images(isCompose, /^\s*image:\s*["']?([^\s"'#]+)/gim),
+  {
+    matches: isWorkflow,
+    refs: (file, text) =>
+      [...text.matchAll(/^\s*(node|python|go)-version:\s*(.+)$/gim)].flatMap((m) => {
+        const product = PRODUCTS[m[1]!.toLowerCase()]!
+        // `20`, `'20.x'`, `[18, 20]`: every version listed. `${{ matrix.node }}` names none.
+        return [...m[2]!.matchAll(/(?<![\w.$])(\d+(?:\.\d+)?)/g)].map((v) => ({ file, product, version: v[1]! }))
+      }),
+  },
+]
+
 /** Every place the repository names a runtime version. */
 export function runtimeRefs(worktree: string): RuntimeRef[] {
   const refs: RuntimeRef[] = []
@@ -106,47 +172,8 @@ export function runtimeRefs(worktree: string): RuntimeRef[] {
   }
   for (const file of walk(worktree)) {
     const base = file.slice(file.lastIndexOf('/') + 1)
-    if (file === 'package.json') {
-      try {
-        const engine = (JSON.parse(read(file)) as { engines?: { node?: string } }).engines?.node
-        const v = engine && /(\d+(?:\.\d+)?)/.exec(engine)?.[1]
-        if (v) refs.push({ file, product: 'nodejs', version: v })
-      } catch {
-        // An unreadable package.json is the npm detectors' to report.
-      }
-    } else if (base === '.nvmrc' || base === '.node-version') {
-      const v = versionOf(read(file))
-      if (v) refs.push({ file, product: 'nodejs', version: v })
-    } else if (base === '.python-version') {
-      const v = versionOf(read(file))
-      if (v) refs.push({ file, product: 'python', version: v })
-    } else if (base === '.tool-versions') {
-      for (const line of read(file).split('\n')) {
-        const [tool, ver] = line.trim().split(/\s+/)
-        const product = tool && PRODUCTS[tool.toLowerCase()]
-        const v = ver && versionOf(ver)
-        if (product && v) refs.push({ file, product, version: v })
-      }
-    } else if (base === 'go.mod') {
-      const v = /^go\s+(\d+\.\d+)/m.exec(read(file))?.[1]
-      if (v) refs.push({ file, product: 'go', version: v })
-    } else if (isDockerfile(file)) {
-      for (const m of read(file).matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gim)) {
-        const r = imageRef(m[1]!)
-        if (r) refs.push({ file, ...r })
-      }
-    } else if (isCompose(file)) {
-      for (const m of read(file).matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gim)) {
-        const r = imageRef(m[1]!)
-        if (r) refs.push({ file, ...r })
-      }
-    } else if (isWorkflow(file)) {
-      for (const m of read(file).matchAll(/^\s*(node|python|go)-version:\s*(.+)$/gim)) {
-        const product = PRODUCTS[m[1]!.toLowerCase()]!
-        // `20`, `'20.x'`, `[18, 20]`: every version listed. `${{ matrix.node }}` names none.
-        for (const v of m[2]!.matchAll(/(?<![\w.$])(\d+(?:\.\d+)?)/g)) refs.push({ file, product, version: v[1]! })
-      }
-    }
+    const reader = READERS.find((r) => r.matches(file, base))
+    if (reader) refs.push(...reader.refs(file, read(file)))
   }
   return refs
 }

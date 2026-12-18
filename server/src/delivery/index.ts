@@ -11,7 +11,7 @@ import { addItem, alertBlocked, openItemFor, recordOverride, resolveFor } from '
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { deleteOwnBranch, fastForwardLine, LineMovedError, pushOwnBranch } from '../repos/push.js'
 import { renderMechanical, type Mechanical } from '../sandbox/validate.js'
-import type { CiCheck } from '../forges/types.js'
+import type { CiCheck, CiStatus } from '../forges/types.js'
 
 /**
  * `reported`: delivery `auto` judged the validated change an overhaul. Nothing is delivered; a
@@ -357,28 +357,34 @@ export async function pollCi(app: App): Promise<void> {
         }
         continue
       }
-      const next: CiGate = { ...gate, checks: status.checks, checked_at: now() }
-      if (status.state === 'failure') {
-        const failing = status.checks.filter((c) => c.state === 'failure').map((c) => c.name)
-        const onBase = await baseFailing(api, repo, p.base_sha)
-        const own = failing.filter((n) => !onBase.has(n))
-        if (own.length) await ciFailed(app, p, repo, { ...next, state: 'failure' }, own)
-        else if (status.checks.some((c) => c.state === 'pending')) {
-          if (elapsed >= cfg.timeout_min * 60_000) await settleCi(app, p, { ...next, state: 'timeout', base_failing: failing, detail: `CI still running after ${cfg.timeout_min} min` })
-          else setCi(app, p.id, { ...next, base_failing: failing })
-        } else await settleCi(app, p, { ...next, state: 'success', base_failing: failing, detail: `failing on the base too, so not counted: ${failing.join(', ')}` })
-      } else if (status.state === 'success' && elapsed >= CI_SETTLE_MS) {
-        await settleCi(app, p, { ...next, state: 'success' })
-      } else if (status.state === 'none' && elapsed >= cfg.appear_min * 60_000) {
-        await settleCi(app, p, { ...next, state: 'none', detail: `no CI reported on the branch within ${cfg.appear_min} min` })
-      } else if (elapsed >= cfg.timeout_min * 60_000) {
-        await settleCi(app, p, { ...next, state: 'timeout', detail: `CI still running after ${cfg.timeout_min} min` })
-      } else {
-        setCi(app, p.id, next)
-      }
+      await judgeCi(app, p, repo, api, gate, status, elapsed)
     } catch (err) {
       logEvent(app.db, { level: 'warn', code: 'CI_POLL_FAILED', repo: p.repo_key, message: (err as Error).message, detail: { proposal: p.id } })
     }
+  }
+}
+
+/** The verdict on one read of a proposal's CI: it failed, it is settled, or it goes on waiting. */
+async function judgeCi(app: App, p: ProposalRow, repo: RepoRow, api: ReturnType<typeof apiFor>, gate: CiGate, status: CiStatus, elapsed: number): Promise<void> {
+  const cfg = app.config.current.ci
+  const next: CiGate = { ...gate, checks: status.checks, checked_at: now() }
+  if (status.state === 'failure') {
+    const failing = status.checks.filter((c) => c.state === 'failure').map((c) => c.name)
+    const onBase = await baseFailing(api, repo, p.base_sha)
+    const own = failing.filter((n) => !onBase.has(n))
+    if (own.length) await ciFailed(app, p, repo, { ...next, state: 'failure' }, own)
+    else if (status.checks.some((c) => c.state === 'pending')) {
+      if (elapsed >= cfg.timeout_min * 60_000) await settleCi(app, p, { ...next, state: 'timeout', base_failing: failing, detail: `CI still running after ${cfg.timeout_min} min` })
+      else setCi(app, p.id, { ...next, base_failing: failing })
+    } else await settleCi(app, p, { ...next, state: 'success', base_failing: failing, detail: `failing on the base too, so not counted: ${failing.join(', ')}` })
+  } else if (status.state === 'success' && elapsed >= CI_SETTLE_MS) {
+    await settleCi(app, p, { ...next, state: 'success' })
+  } else if (status.state === 'none' && elapsed >= cfg.appear_min * 60_000) {
+    await settleCi(app, p, { ...next, state: 'none', detail: `no CI reported on the branch within ${cfg.appear_min} min` })
+  } else if (elapsed >= cfg.timeout_min * 60_000) {
+    await settleCi(app, p, { ...next, state: 'timeout', detail: `CI still running after ${cfg.timeout_min} min` })
+  } else {
+    setCi(app, p.id, next)
   }
 }
 

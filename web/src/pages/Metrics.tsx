@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, tokens, WAIT_KINDS, type CheckQuality, type LampMetrics } from '../api'
+import { ago, api, tokens, WAIT_KINDS, type CheckQuality, type LampMetrics, type QualityReport } from '../api'
 import { Card, Empty, ErrorNote, inputCls, Sha } from '../components/ui'
 import UsageChart from '../components/UsageChart'
 
@@ -165,6 +165,72 @@ function NotNowCard({ checks }: { checks: CheckQuality[] }) {
   )
 }
 
+/** Per check: what was found and how its fixes fared, with what each column counts. */
+function ByCheckCard({ d }: { d: QualityReport | undefined }) {
+  return (
+    <Card title="By check">
+      {d && !d.checks.length ? <Empty>Nothing ran in this window.</Empty> : (
+        <div className="overflow-x-auto -mx-2">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-stone-500">
+              <tr className="text-right">
+                <th className="px-2 py-1 text-left font-medium">Check</th>
+                <th className="px-2 py-1 font-medium">Findings</th>
+                <th className="px-2 py-1 font-medium">Dismissed</th>
+                <th className="px-2 py-1 font-medium">Landed</th>
+                <th className="px-2 py-1 font-medium">First pass</th>
+                <th className="px-2 py-1 font-medium">Repaired</th>
+                <th className="px-2 py-1 font-medium">Overridden</th>
+                <th className="px-2 py-1 font-medium">Failed</th>
+                <th className="px-2 py-1 font-medium">Infra</th>
+                <th className="px-2 py-1 font-medium">Followed up</th>
+                <th className="px-2 py-1 font-medium">Tokens / fix</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+              {d?.checks.map((c) => <Row key={c.check} c={c} />)}
+              {d && d.checks.length > 1 && <Row c={sum(d.checks)} strong />}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {d && (
+        <p className="mt-3 text-xs text-stone-500 space-y-1">
+          Since {d.since.slice(0, 10)}. <b>Landed</b> counts fixes over those that reached a verdict on the fix (infra failures and work in flight
+          left out). <b>Overridden</b>: rejected or reverted by a person. <b>Failed</b>: validation, CI, the author gave up, or stale.{' '}
+          <b>Followed up</b>: landed fixes one of whose added lines a commit not by Lamplighter changed or removed within {d.follow_up_days} days,
+          a sign a person had to finish or correct them. Admission spent {tokens(d.admission_tokens)} tokens on top. Hover a cell for its parts.
+          {d.follow_up_errors > 0 && <> {d.follow_up_errors} landed fixes could not be checked for follow-ups (git failed).</>}
+          {d.follow_up_unchecked > 0 && <> {d.follow_up_unchecked} landed fixes were not checked for follow-ups: the report ran out of time.</>}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+/** Landed fixes a person changed again within the follow-up window. */
+function FollowUpsCard({ d }: { d: QualityReport | undefined }) {
+  return (
+    <Card title={`Followed up within ${d?.follow_up_days ?? 7} days`}>
+      {d && !d.follow_ups.length ? <Empty>No landed fix was touched again by a person.</Empty> : (
+        <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">
+          {d?.follow_ups.map((f) => (
+            <li key={f.proposal} className="py-3 text-sm">
+              <div>
+                <Link className="font-medium hover:underline" to={`/proposals/${f.proposal}`}>{f.title}</Link>
+                <span className="ml-2 text-xs text-stone-500">{f.check} · {f.repo} · landed {ago(f.landed_at)}</span>
+              </div>
+              <ul className="mt-1 text-xs text-stone-600 dark:text-stone-400 space-y-0.5">
+                {f.commits.map((c) => <li key={c.sha}><Sha sha={c.sha} /> {c.subject}</li>)}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
 export default function Metrics() {
   const [days, setDays] = useState(30)
   const [repo, setRepo] = useState('')
@@ -189,61 +255,9 @@ export default function Metrics() {
       <ErrorNote error={q.error ?? u.error} />
       <Card title="Token usage">{u.data ? <UsageChart data={u.data} /> : <Empty>Loading…</Empty>}</Card>
       {d && <LampsCard checks={d.checks} fleet={d.lamps} label={repo ? 'this repo' : 'the fleet'} />}
-      <Card title="By check">
-        {d && !d.checks.length ? <Empty>Nothing ran in this window.</Empty> : (
-          <div className="overflow-x-auto -mx-2">
-            <table className="w-full text-sm">
-              <thead className="text-xs text-stone-500">
-                <tr className="text-right">
-                  <th className="px-2 py-1 text-left font-medium">Check</th>
-                  <th className="px-2 py-1 font-medium">Findings</th>
-                  <th className="px-2 py-1 font-medium">Dismissed</th>
-                  <th className="px-2 py-1 font-medium">Landed</th>
-                  <th className="px-2 py-1 font-medium">First pass</th>
-                  <th className="px-2 py-1 font-medium">Repaired</th>
-                  <th className="px-2 py-1 font-medium">Overridden</th>
-                  <th className="px-2 py-1 font-medium">Failed</th>
-                  <th className="px-2 py-1 font-medium">Infra</th>
-                  <th className="px-2 py-1 font-medium">Followed up</th>
-                  <th className="px-2 py-1 font-medium">Tokens / fix</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                {d?.checks.map((c) => <Row key={c.check} c={c} />)}
-                {d && d.checks.length > 1 && <Row c={sum(d.checks)} strong />}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {d && (
-          <p className="mt-3 text-xs text-stone-500 space-y-1">
-            Since {d.since.slice(0, 10)}. <b>Landed</b> counts fixes over those that reached a verdict on the fix (infra failures and work in flight
-            left out). <b>Overridden</b>: rejected or reverted by a person. <b>Failed</b>: validation, CI, the author gave up, or stale.{' '}
-            <b>Followed up</b>: landed fixes one of whose added lines a commit not by Lamplighter changed or removed within {d.follow_up_days} days,
-            a sign a person had to finish or correct them. Admission spent {tokens(d.admission_tokens)} tokens on top. Hover a cell for its parts.
-            {d.follow_up_errors > 0 && <> {d.follow_up_errors} landed fixes could not be checked for follow-ups (git failed).</>}
-            {d.follow_up_unchecked > 0 && <> {d.follow_up_unchecked} landed fixes were not checked for follow-ups: the report ran out of time.</>}
-          </p>
-        )}
-      </Card>
+      <ByCheckCard d={d} />
       {d && <NotNowCard checks={d.checks} />}
-      <Card title={`Followed up within ${d?.follow_up_days ?? 7} days`}>
-        {d && !d.follow_ups.length ? <Empty>No landed fix was touched again by a person.</Empty> : (
-          <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-3">
-            {d?.follow_ups.map((f) => (
-              <li key={f.proposal} className="py-3 text-sm">
-                <div>
-                  <Link className="font-medium hover:underline" to={`/proposals/${f.proposal}`}>{f.title}</Link>
-                  <span className="ml-2 text-xs text-stone-500">{f.check} · {f.repo} · landed {ago(f.landed_at)}</span>
-                </div>
-                <ul className="mt-1 text-xs text-stone-600 dark:text-stone-400 space-y-0.5">
-                  {f.commits.map((c) => <li key={c.sha}><Sha sha={c.sha} /> {c.subject}</li>)}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <FollowUpsCard d={d} />
     </div>
   )
 }

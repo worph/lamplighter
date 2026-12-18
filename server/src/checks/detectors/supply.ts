@@ -337,6 +337,36 @@ async function readCapped(res: Response, max: number): Promise<string | undefine
   return Buffer.concat(chunks).toString('utf8')
 }
 
+type Packument = { 'dist-tags'?: { latest?: string }; time?: Record<string, string>; versions?: Record<string, { deprecated?: string }> }
+
+/**
+ * A package's registry document, or undefined when there is none to judge: the registry does not
+ * know the package (404), or refused, which is noted and leaves the package unchecked.
+ */
+async function fetchPackageDoc(fetchImpl: Fetch, name: string, version: string | undefined, notes: string[], unchecked: string[]): Promise<Packument | undefined> {
+  const r = await fetchImpl(registryUrl(name), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+  if (!r.ok) {
+    if (r.status !== 404) {
+      notes.push(`${name}: registry → ${r.status}`)
+      unchecked.push(`npm:${name}`)
+    }
+    return void (await r.body?.cancel())
+  }
+  const text = await readCapped(r, PACKUMENT_MAX_BYTES)
+  if (text) return JSON.parse(text) as Packument
+  // Too many releases to read whole: certainly not abandoned. Deprecation still matters.
+  const v = await fetchImpl(registryUrl(name, `/${version ?? 'latest'}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+  if (!v.ok) {
+    if (v.status !== 404) {
+      notes.push(`${name}: registry → ${v.status}, deprecation not checked`)
+      unchecked.push(`npm:${name}`)
+    }
+    return void (await v.body?.cancel())
+  }
+  const one = (await v.json()) as { version?: string; deprecated?: string }
+  return { 'dist-tags': version ? undefined : { latest: one.version }, versions: { [one.version ?? version ?? 'latest']: one } }
+}
+
 /**
  * `deprecated-package` and `unmaintained-package`, for each direct dependency: the installed
  * version (from the lockfile, else the latest) is deprecated, the package's latest release is
@@ -355,30 +385,8 @@ export async function npmMaintained(worktree: string, fetchImpl: Fetch = fetch, 
       const isProd = d.deps.get(name)!.prod
       const version = installed.get(name)?.version
       try {
-        const r = await fetchImpl(registryUrl(name), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-        if (!r.ok) {
-          if (r.status !== 404) {
-            notes.push(`${name}: registry → ${r.status}`)
-            unchecked.push(`npm:${name}`)
-          }
-          return void (await r.body?.cancel())
-        }
-        const text = await readCapped(r, PACKUMENT_MAX_BYTES)
-        let doc: { 'dist-tags'?: { latest?: string }; time?: Record<string, string>; versions?: Record<string, { deprecated?: string }> }
-        if (text) doc = JSON.parse(text) as typeof doc
-        else {
-          // Too many releases to read whole: certainly not abandoned. Deprecation still matters.
-          const v = await fetchImpl(registryUrl(name, `/${version ?? 'latest'}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-          if (!v.ok) {
-            if (v.status !== 404) {
-              notes.push(`${name}: registry → ${v.status}, deprecation not checked`)
-              unchecked.push(`npm:${name}`)
-            }
-            return void (await v.body?.cancel())
-          }
-          const one = (await v.json()) as { version?: string; deprecated?: string }
-          doc = { 'dist-tags': version ? undefined : { latest: one.version }, versions: { [one.version ?? version ?? 'latest']: one } }
-        }
+        const doc = await fetchPackageDoc(fetchImpl, name, version, notes, unchecked)
+        if (doc === undefined) return
         const latest = doc['dist-tags']?.latest
         const at = version ?? latest
         // The installed version first; else the latest release, which deprecated means end of life.
