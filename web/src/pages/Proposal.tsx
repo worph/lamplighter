@@ -39,6 +39,31 @@ export function Confirmed({ label, word, onConfirm, variant = 'primary', busy }:
   )
 }
 
+/** Approve a ready proposal, or deliver a held one under a neutral message. */
+function ApproveButton({ p, pending, disabled, onApprove }: { p: ProposalRow; pending: boolean; disabled: boolean; onApprove: () => void }) {
+  const held = p.state === 'held'
+  const label = pending ? 'Delivering…' : held ? `Deliver → ${p.delivery} (neutral message)` : `Approve → ${p.delivery}`
+  const title = held ? 'Neutral title, branch name and commit message: nothing on the forge describes the hole.' : undefined
+  return <Button variant="primary" onClick={onApprove} disabled={disabled} title={title}>{label}</Button>
+}
+
+/** Ask why before rejecting a proposal, or before closing a submitted one. */
+function RejectForm({ closing, reason, setReason, onSubmit, onCancel }: { closing: boolean; reason: string; setReason: (r: string) => void; onSubmit: () => void; onCancel: () => void }) {
+  return (
+    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); onSubmit() }}>
+      <input autoFocus className={inputCls} placeholder="Why? (recorded beside what the model proposed)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <Button type="submit" variant="danger">{closing ? 'Close and delete branch' : 'Reject'}</Button>
+      <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+    </form>
+  )
+}
+
+/** Why the forge refuses delivery, on the states that would deliver or revert. */
+function BlockedNote({ p }: { p: ProposalRow }) {
+  if (p.write?.ok !== false || !['ready', 'held', 'landed'].includes(p.state)) return null
+  return <p className="rounded-md bg-amber-50 dark:bg-amber-950/60 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">Delivery is blocked: {p.write.why}</p>
+}
+
 export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => void }) {
   const [reason, setReason] = useState('')
   const [rejecting, setRejecting] = useState(false)
@@ -46,33 +71,24 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
   const reject = useMutation({ mutationFn: () => api.reject(p.id, reason), onSuccess: onDone })
   const merge = useMutation({ mutationFn: () => api.merge(p.id), onSuccess: onDone })
   const revert = useMutation({ mutationFn: () => api.revert(p.id), onSuccess: onDone })
+  const mutations = [approve, reject, merge, revert]
   const blocked = p.write?.ok === false
-  const busy = approve.isPending || reject.isPending || merge.isPending || revert.isPending
+  const busy = mutations.some((m) => m.isPending)
+  const delivering = busy || blocked
+  const closing = p.state === 'submitted'
   const ref = p.submitted_ref ? (JSON.parse(p.submitted_ref) as { url?: string; number?: number; branch?: string }) : {}
   return (
     <div className="space-y-2">
-      {blocked && ['ready', 'held', 'landed'].includes(p.state) && (
-        <p className="rounded-md bg-amber-50 dark:bg-amber-950/60 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">Delivery is blocked: {p.write!.why}</p>
-      )}
+      <BlockedNote p={p} />
       <div className="flex flex-wrap items-center gap-2">
-        {(p.state === 'ready' || p.state === 'held') && (
-          p.state === 'held'
-            ? <Button variant="primary" onClick={() => approve.mutate()} disabled={busy || blocked} title="Neutral title, branch name and commit message: nothing on the forge describes the hole.">{approve.isPending ? 'Delivering…' : `Deliver → ${p.delivery} (neutral message)`}</Button>
-            : <Button variant="primary" onClick={() => approve.mutate()} disabled={busy || blocked}>{approve.isPending ? 'Delivering…' : `Approve → ${p.delivery}`}</Button>
-        )}
+        {['ready', 'held'].includes(p.state) && <ApproveButton p={p} pending={approve.isPending} disabled={delivering} onApprove={() => approve.mutate()} />}
         {p.state === 'submitted' && p.delivery !== 'pr' && <Confirmed label="Merge (fast-forward)" word={p.id} onConfirm={() => merge.mutate()} busy={busy} />}
         {p.state === 'submitted' && ref.url && <a className="text-sm underline" href={ref.url} target="_blank" rel="noreferrer">Open PR #{ref.number} ↗</a>}
-        {p.state === 'landed' && p.delivery === 'push' && <Confirmed label="Revert" variant="danger" word={p.id} onConfirm={() => revert.mutate()} busy={busy || blocked} />}
-        {['ci', 'ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{p.state === 'submitted' ? 'Close' : 'Reject'}…</Button>}
+        {p.state === 'landed' && p.delivery === 'push' && <Confirmed label="Revert" variant="danger" word={p.id} onConfirm={() => revert.mutate()} busy={delivering} />}
+        {['ci', 'ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{closing ? 'Close' : 'Reject'}…</Button>}
       </div>
-      {rejecting && (
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); reject.mutate(); setRejecting(false) }}>
-          <input autoFocus className={inputCls} placeholder="Why? (recorded beside what the model proposed)" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <Button type="submit" variant="danger">{p.state === 'submitted' ? 'Close and delete branch' : 'Reject'}</Button>
-          <Button type="button" variant="ghost" onClick={() => setRejecting(false)}>Cancel</Button>
-        </form>
-      )}
-      <ErrorNote error={approve.error || reject.error || merge.error || revert.error} />
+      {rejecting && <RejectForm closing={closing} reason={reason} setReason={setReason} onSubmit={() => { reject.mutate(); setRejecting(false) }} onCancel={() => setRejecting(false)} />}
+      <ErrorNote error={mutations.find((m) => m.error)?.error} />
     </div>
   )
 }
