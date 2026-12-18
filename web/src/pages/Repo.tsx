@@ -98,42 +98,61 @@ function ChecksCard({ r, refresh }: { r: RepoDetail; refresh: () => void }) {
             </tr>
           </thead>
           <tbody>
-            {r.checks.map((c) => {
-              const blocked = !r.write.ok
-              const lamp = r.lamps[c.kind]
-              const overridden = !!own[c.kind]
-              return (
-                <tr key={c.kind} className="border-b last:border-0 border-stone-100 dark:border-stone-800/70">
-                  <td className="px-4 py-2">
-                    <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} judging={lamp?.judging} busy={busy.get(r.key)?.get(c.kind)} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
-                    {lamp?.reason && lamp.lamp !== 'lit' && <div className="ml-5 mt-0.5"><ReasonLine repo={r.key} check={c.kind} lamp={lamp} refresh={refresh} compact /></div>}
-                    <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={() => set.mutate({ check: c.kind, s: null })}>reset to group/global</button></>}</div>
-                    {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}
-                    {c.repo_ignored.length > 0 && <div className="text-[11px] text-amber-700 dark:text-amber-400 ml-5">ignored from .lamplighter: {c.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}
-                  </td>
-                  <td className="px-2 py-2"><input type="checkbox" checked={c.settings.enabled} onChange={(e) => patch(c.kind, { enabled: e.target.checked })} /></td>
-                  <td className="px-2 py-2">
-                    <select className={`${inputCls} !w-auto !py-1`} value={c.settings.delivery} onChange={(e) => patch(c.kind, { delivery: e.target.value as CheckSettings['delivery'] })}>
-                        {['report', 'branch', 'pr', 'push'].map((d) => <option key={d} value={d} disabled={blocked && d !== 'report'}>{d}{blocked && d !== 'report' ? ' (no write access)' : ''}</option>)}
-                    </select>
-                  </td>
-                  <td className="px-2 py-2"><input type="checkbox" disabled={blocked} title={blocked ? 'blocked: no write access' : undefined} checked={c.settings.armed} onChange={(e) => patch(c.kind, { armed: e.target.checked })} /></td>
-                  <td className="px-2 py-2"><input type="checkbox" disabled={blocked} title={blocked ? 'blocked: no write access' : undefined} checked={c.settings.auto_submit} onChange={(e) => patch(c.kind, { auto_submit: e.target.checked })} /></td>
-                  <td className="px-2 py-2"><AdmissionSelect value={c.settings} onChange={(p) => patch(c.kind, p)} /></td>
-                  <td className="px-2 py-2 text-xs text-stone-500">{lamp?.status ? <Badge tone={stateTone(lamp.status)}>{lamp.status}</Badge> : null} {ago(lamp?.last)}</td>
-                  <td className="px-4 py-2 text-right whitespace-nowrap">
-                    <Button className="!px-2 !py-1 text-xs" onClick={() => round.mutate({ check: c.kind, scope: 'full' })}>Round</Button>{' '}
-                    {c.settings.delivery !== 'report' && <Button className="!px-2 !py-1 text-xs" onClick={() => fix.mutate(c.kind)} disabled={blocked || !lamp?.open} title={blocked ? 'blocked: no write access' : undefined}>Fix</Button>}
-                  </td>
-                </tr>
-              )
-            })}
+            {r.checks.map((c) => (
+              <CheckRow
+                key={c.kind} r={r} c={c} overridden={!!own[c.kind]} busy={busy.get(r.key)?.get(c.kind)} refresh={refresh}
+                patch={(p) => patch(c.kind, p)} reset={() => set.mutate({ check: c.kind, s: null })}
+                runRound={() => round.mutate({ check: c.kind, scope: 'full' })} fix={() => fix.mutate(c.kind)}
+              />
+            ))}
           </tbody>
         </table>
       </div>
       <RepoConfigNote c={r.repo_config} />
       <ErrorNote error={round.error || fix.error || set.error} />
     </Card>
+  )
+}
+
+/** One check's row: its lamp and why, what narrows it, its switches, and the round and fix it can start. */
+function CheckRow({ r, c, overridden, busy, patch, reset, runRound, fix, refresh }: {
+  r: RepoDetail
+  c: RepoDetail['checks'][number]
+  overridden: boolean
+  busy?: string
+  patch: (p: Partial<CheckSettings>) => void
+  reset: () => void
+  runRound: () => void
+  fix: () => void
+  refresh: () => void
+}) {
+  const blocked = !r.write.ok
+  const blockedTitle = blocked ? 'blocked: no write access' : undefined
+  const lamp = r.lamps[c.kind]
+  return (
+    <tr className="border-b last:border-0 border-stone-100 dark:border-stone-800/70">
+      <td className="px-4 py-2">
+        <div className="flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} judging={lamp?.judging} busy={busy} /> <Link className="font-medium hover:underline" to={`/repos/${encodeURIComponent(r.key)}/checks/${c.kind}`}>{c.title}</Link></div>
+        {lamp?.reason && lamp.lamp !== 'lit' && <div className="ml-5 mt-0.5"><ReasonLine repo={r.key} check={c.kind} lamp={lamp} refresh={refresh} compact /></div>}
+        <div className="text-[11px] text-stone-500 ml-5">{c.kind} · {c.agent === 'none' ? 'detector' : 'LLM review'}{overridden && <> · <button className="underline" onClick={reset}>reset to group/global</button></>}</div>
+        {c.repo_applied.length > 0 && <div className="text-[11px] text-sky-700 dark:text-sky-400 ml-5" title="The repository's .lamplighter/config.yaml narrows these; it wins over the settings here">narrowed by .lamplighter: {c.repo_applied.join(', ')}</div>}
+        {c.repo_ignored.length > 0 && <div className="text-[11px] text-amber-700 dark:text-amber-400 ml-5">ignored from .lamplighter: {c.repo_ignored.map((i) => `${i.key} (${i.why})`).join('; ')}</div>}
+      </td>
+      <td className="px-2 py-2"><input type="checkbox" checked={c.settings.enabled} onChange={(e) => patch({ enabled: e.target.checked })} /></td>
+      <td className="px-2 py-2">
+        <select className={`${inputCls} !w-auto !py-1`} value={c.settings.delivery} onChange={(e) => patch({ delivery: e.target.value as CheckSettings['delivery'] })}>
+            {['report', 'branch', 'pr', 'push'].map((d) => <option key={d} value={d} disabled={blocked && d !== 'report'}>{d}{blocked && d !== 'report' ? ' (no write access)' : ''}</option>)}
+        </select>
+      </td>
+      <td className="px-2 py-2"><input type="checkbox" disabled={blocked} title={blockedTitle} checked={c.settings.armed} onChange={(e) => patch({ armed: e.target.checked })} /></td>
+      <td className="px-2 py-2"><input type="checkbox" disabled={blocked} title={blockedTitle} checked={c.settings.auto_submit} onChange={(e) => patch({ auto_submit: e.target.checked })} /></td>
+      <td className="px-2 py-2"><AdmissionSelect value={c.settings} onChange={patch} /></td>
+      <td className="px-2 py-2 text-xs text-stone-500">{lamp?.status ? <Badge tone={stateTone(lamp.status)}>{lamp.status}</Badge> : null} {ago(lamp?.last)}</td>
+      <td className="px-4 py-2 text-right whitespace-nowrap">
+        <Button className="!px-2 !py-1 text-xs" onClick={runRound}>Round</Button>{' '}
+        {c.settings.delivery !== 'report' && <Button className="!px-2 !py-1 text-xs" onClick={fix} disabled={blocked || !lamp?.open} title={blockedTitle}>Fix</Button>}
+      </td>
+    </tr>
   )
 }
 

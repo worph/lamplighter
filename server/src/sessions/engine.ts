@@ -163,6 +163,72 @@ function renderFindings(rows: FindingRow[]): string {
   return rows.map((f) => `- **${f.title}** — \`${f.anchor}\` · ${f.category} · ${f.severity} · ${f.state}`).join('\n')
 }
 
+/** What a round's detectors measured. */
+type Detected = Awaited<ReturnType<typeof detect>>
+
+/** What a round raised, before the filters decide what it records. */
+type Recorded = Parameters<typeof applyStandards>[1]
+
+/**
+ * The round's review: a session that reads the repository, with the detectors' findings as hints,
+ * and records what it judges.
+ */
+async function reviewSession(
+  app: App,
+  r: RoundResources,
+  { id, repo, def, job, worktree, head, scope, probe, det }: {
+    id: string; repo: RepoRow; def: CheckDef; job: QueueRow; worktree: string; head: string; scope: 'diff' | 'full'; probe?: Probe; det?: Detected
+  },
+) {
+  const group = getGroup(app.db, repo.group_id)
+  const ws = (r.ws ??= await openWorkspace(app, { sessionId: id, worktree, head }))
+  const session = (r.session = app.sessions.open({
+    id, kind: 'round', repo, check: def, worktree, ws, head, base: scope === 'diff' && !probe ? job.base_sha! : undefined, allowWrite: false,
+    timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
+  }))
+  const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind), probe, standards: standardsFor(app, repo) })
+  const result = await drive(app, session, prompt, id)
+  let narrative = session.done?.text ?? (result.text || '_The model ended without a report._')
+  if (session.done?.status === 'cannot') narrative = `**The model could not complete the review:** ${session.done.text}`
+  return { recorded: session.findings, narrative, usage: result.usage }
+}
+
+/**
+ * What the round records of what was raised, with a note on what it drops: a `record: hinted`
+ * review keeps only what a detector measured, and every check only what the standard asks for (§5.5).
+ */
+function recordable(app: App, repo: RepoRow, def: CheckDef, raised: Recorded, det?: Detected) {
+  let recorded = raised
+  let notes = ''
+  // A `record: hinted` check measures against the standard: what no detector raised is opinion (§5.5).
+  if (def.record === 'hinted' && def.agent !== 'none') {
+    const h = keepHinted(recorded, det?.findings ?? [])
+    recorded = h.kept
+    if (h.dropped.length) notes += `\n\n## Not measured, so not recorded\n\n${h.dropped.map((f) => `- ${f.title} (\`${f.anchor}\`)`).join('\n')}`
+  }
+  // What the repo's standard does not ask for is not a finding, whatever was recorded (§5.5).
+  const gate = applyStandards(def.kind, recorded, standardsFor(app, repo))
+  recorded = gate.kept
+  if (gate.dropped.length) notes += `\n\n## Not asked by the standard\n\n${gate.dropped.map((d) => `- ${d.finding.title} (\`${d.finding.anchor}\`): ${d.why}`).join('\n')}`
+  return { recorded, notes }
+}
+
+/** The round's summary line and its report: the narrative, then the findings the round touched. */
+function roundReport(
+  app: App,
+  rec: Awaited<ReturnType<typeof reconcile>>,
+  { repo, def, job, head, scope, probe, narrative, raised }: {
+    repo: RepoRow; def: CheckDef; job: QueueRow; head: string; scope: 'diff' | 'full'; probe?: Probe; narrative: string; raised: number
+  },
+) {
+  const touched = rec.ids.length
+    ? (app.db.prepare(`SELECT * FROM findings WHERE id IN (${rec.ids.map(() => '?').join(',')})`).all(...rec.ids) as FindingRow[])
+    : []
+  const summary = `${raised} raised · ${rec.created} new · ${rec.reopened} reopened · ${rec.stillDismissed} still dismissed · ${rec.held} still not now · ${rec.gone} gone${rec.missed ? ` · ${rec.missed} missed once, kept` : ''}`
+  const report = `# ${def.title} — ${scope} round\n\n${repo.key} @ \`${head.slice(0, 10)}\`${probe ? ` (probe for ${probe.parent})` : scope === 'diff' ? ` (since \`${job.base_sha!.slice(0, 10)}\`)` : ''}\n\n${narrative}\n\n## Findings this round\n\n${renderFindings(touched)}\n\n_${summary}_`
+  return { summary, report }
+}
+
 export async function runRound(app: App, job: QueueRow): Promise<string> {
   const repo = getRepo(app.db, job.repo_key)
   const def = checkOf(app, job.check_kind)
@@ -197,29 +263,14 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       recorded = det!.findings
       narrative = det!.notes.map((n) => `- ${n}`).join('\n')
     } else {
-      const group = getGroup(app.db, repo.group_id)
-      ws ??= r.ws = await openWorkspace(app, { sessionId: id, worktree, head })
-      const session = (r.session = app.sessions.open({
-        id, kind: 'round', repo, check: def, worktree, ws, head, base: scope === 'diff' && !probe ? job.base_sha! : undefined, allowWrite: false,
-        timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
-      }))
-      const prompt = roundPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), hints: det, scope, base: session.base, head, groupPolicy: group.policy, existing: existingFindings(app, repo.key, def.kind), probe, standards: standardsFor(app, repo) })
-      const result = await drive(app, session, prompt, id)
-      usage = result.usage
-      recorded = session.findings
-      narrative = session.done?.text ?? (result.text || '_The model ended without a report._')
-      if (session.done?.status === 'cannot') narrative = `**The model could not complete the review:** ${session.done.text}`
+      const review = await reviewSession(app, r, { id, repo, def, job, worktree, head, scope, probe, det })
+      recorded = review.recorded
+      narrative = review.narrative
+      usage = review.usage
     }
-    // A `record: hinted` check measures against the standard: what no detector raised is opinion (§5.5).
-    if (def.record === 'hinted' && def.agent !== 'none') {
-      const h = keepHinted(recorded, det?.findings ?? [])
-      recorded = h.kept
-      if (h.dropped.length) narrative += `\n\n## Not measured, so not recorded\n\n${h.dropped.map((f) => `- ${f.title} (\`${f.anchor}\`)`).join('\n')}`
-    }
-    // What the repo's standard does not ask for is not a finding, whatever was recorded (§5.5).
-    const gate = applyStandards(def.kind, recorded, standardsFor(app, repo))
-    recorded = gate.kept
-    if (gate.dropped.length) narrative += `\n\n## Not asked by the standard\n\n${gate.dropped.map((d) => `- ${d.finding.title} (\`${d.finding.anchor}\`): ${d.why}`).join('\n')}`
+    const kept = recordable(app, repo, def, recorded, det)
+    recorded = kept.recorded
+    narrative += kept.notes
     const rec = await reconcile(app.db, {
       repo: repo.key, check: def.kind, revision: def.revision, cadenceDays: settingsFor(app, repo, def).cadence_days, roundId: id, scope,
       sensitive: def.sensitive === 'always', worktree, commit: head, recorded,
@@ -231,11 +282,7 @@ export async function runRound(app: App, job: QueueRow): Promise<string> {
       source: probe ? { kind: 'lead', ref: probe.parent } : undefined,
     })
     applyRules(app, repo, rec.ids)
-    const touched = rec.ids.length
-      ? (app.db.prepare(`SELECT * FROM findings WHERE id IN (${rec.ids.map(() => '?').join(',')})`).all(...rec.ids) as FindingRow[])
-      : []
-    const summary = `${recorded.length} raised · ${rec.created} new · ${rec.reopened} reopened · ${rec.stillDismissed} still dismissed · ${rec.held} still not now · ${rec.gone} gone${rec.missed ? ` · ${rec.missed} missed once, kept` : ''}`
-    const report = `# ${def.title} — ${scope} round\n\n${repo.key} @ \`${head.slice(0, 10)}\`${probe ? ` (probe for ${probe.parent})` : scope === 'diff' ? ` (since \`${job.base_sha!.slice(0, 10)}\`)` : ''}\n\n${narrative}\n\n## Findings this round\n\n${renderFindings(touched)}\n\n_${summary}_`
+    const { summary, report } = roundReport(app, rec, { repo, def, job, head, scope, probe, narrative, raised: recorded.length })
     endRound(app, id, { status: 'done', summary, report, usage })
     logEvent(app.db, { code: 'ROUND_DONE', repo: repo.key, message: `${def.kind} ${scope} round: ${summary}`, detail: { round: id } })
     maybeReport(app, repo, def, { id, scope, summary, fresh: rec.created + rec.reopened })
@@ -544,6 +591,59 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
   return pid
 }
 
+/** A rejection the author can act on: a repair turn while some are left, else `fail`. */
+type Reject = (objections: string, fail: () => void) => void
+
+/**
+ * The review, once the tests and the scanners pass: a fresh session, which did not write the
+ * change, reviews it as a diff (for delivery auto, it also judges how it lands). What it records
+ * is rejected; nothing recorded makes the proposal ready.
+ */
+async function confirmSession(
+  app: App,
+  r: RoundResources,
+  { repo, def, p, roundId, addressed, tests, scan, reject, reports }: {
+    repo: RepoRow; def: CheckDef; p: ProposalRow; roundId: string; addressed: FindingRow[]
+    tests: Awaited<ReturnType<typeof mechanical>>; scan: Awaited<ReturnType<typeof scanCheck>>; reject: Reject; reports: string
+  },
+) {
+  const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
+  const ws = (r.ws = await openWorkspace(app, { sessionId: roundId, worktree, head: p.head_sha! }))
+  // Delivery auto: the validator, who did not write the change, also judges how it lands (§9.2).
+  const auto = p.delivery === 'auto'
+  const session = (r.session = app.sessions.open({
+    id: roundId, kind: 'confirm', repo, check: def, worktree, ws, base: p.base_sha, head: p.head_sha!, allowWrite: false,
+    ...(auto ? { landing: {} } : {}),
+    timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
+  }))
+  const landingArgs = auto ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const) } : undefined
+  const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs, standards: standardsFor(app, repo) }), roundId)
+  const remaining = session.findings
+  const ok = remaining.length === 0 && session.done?.status !== 'cannot'
+  const verdict = session.done?.text ?? result.text
+  const validation = { ok, round: roundId, verdict, remaining, mechanical: tests, scan }
+  app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(validation), now(), p.id)
+  const judged = session.landing?.verdict
+  const landingReport = auto && ok ? `\n\n## Landing\n\n${judged ? `**${judged.landing}**: ${judged.why}` : 'No verdict: a person reviews it.'}` : ''
+  endRound(app, roundId, {
+    status: 'done',
+    summary: ok ? 'validated' : `${remaining.length} problem(s) remain`,
+    report: `# Validation of ${p.id}\n\n${verdict}\n\n${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}${landingReport}\n\n${reports}`,
+    usage: result.usage,
+  })
+  if (ok && auto) resolveLanding(app, p.id, judged)
+  if (!ok) {
+    const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
+    if (remaining.length) {
+      reject(`${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}\n\nThe validator's summary: ${verdict.slice(0, 2000)}`, fail)
+    } else fail()
+    return
+  }
+  app.db.prepare("UPDATE proposals SET state = 'ready', updated_at = ? WHERE id = ?").run(now(), p.id)
+  logEvent(app.db, { code: 'PROPOSAL_READY', repo: repo.key, message: `${def.kind} proposal validated`, detail: { proposal: p.id } })
+  await afterReady(app, p.id)
+}
+
 /**
  * The fixer never judges its own work (invariant 2). First the repository's own tests, on base and
  * on the proposal in fresh sandboxes (§7.3 step 1); then a fresh session, which did not write the
@@ -603,41 +703,7 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
       else fail()
       return
     }
-    const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
-    const ws = (r.ws = await openWorkspace(app, { sessionId: roundId, worktree, head: p.head_sha! }))
-    // Delivery auto: the validator, who did not write the change, also judges how it lands (§9.2).
-    const auto = p.delivery === 'auto'
-    const session = (r.session = app.sessions.open({
-      id: roundId, kind: 'confirm', repo, check: def, worktree, ws, base: p.base_sha, head: p.head_sha!, allowWrite: false,
-      ...(auto ? { landing: {} } : {}),
-      timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
-    }))
-    const landingArgs = auto ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const) } : undefined
-    const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs, standards: standardsFor(app, repo) }), roundId)
-    const remaining = session.findings
-    const ok = remaining.length === 0 && session.done?.status !== 'cannot'
-    const verdict = session.done?.text ?? result.text
-    const validation = { ok, round: roundId, verdict, remaining, mechanical: tests, scan }
-    app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(validation), now(), p.id)
-    const judged = session.landing?.verdict
-    const landingReport = auto && ok ? `\n\n## Landing\n\n${judged ? `**${judged.landing}**: ${judged.why}` : 'No verdict: a person reviews it.'}` : ''
-    endRound(app, roundId, {
-      status: 'done',
-      summary: ok ? 'validated' : `${remaining.length} problem(s) remain`,
-      report: `# Validation of ${p.id}\n\n${verdict}\n\n${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}${landingReport}\n\n${testsReport}\n\n${scanReport}`,
-      usage: result.usage,
-    })
-    if (ok && auto) resolveLanding(app, p.id, judged)
-    if (!ok) {
-      const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
-      if (remaining.length) {
-        reject(`${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}\n\nThe validator's summary: ${verdict.slice(0, 2000)}`, fail)
-      } else fail()
-      return
-    }
-    app.db.prepare("UPDATE proposals SET state = 'ready', updated_at = ? WHERE id = ?").run(now(), p.id)
-    logEvent(app.db, { code: 'PROPOSAL_READY', repo: repo.key, message: `${def.kind} proposal validated`, detail: { proposal: p.id } })
-    await afterReady(app, p.id)
+    await confirmSession(app, r, { repo, def, p, roundId, addressed, tests, scan, reject, reports: `${testsReport}\n\n${scanReport}` })
   })
   if (!rejected) return
   const { objections, fail } = rejected

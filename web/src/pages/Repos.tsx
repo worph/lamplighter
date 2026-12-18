@@ -75,6 +75,12 @@ export default function Repos() {
   )
 }
 
+/** What the add form says, by whether the forge is bare git (which can tell nothing) or a forge with an API. */
+const FORM_TEXT: Record<'git' | 'forge', { owner: string; lineHint: string; visibilityHint: string; visibilityDefault: string }> = {
+  git: { owner: 'Owner / path segment (optional)', lineHint: 'default main', visibilityHint: 'bare git cannot say — default private', visibilityDefault: 'private' },
+  forge: { owner: 'Owner (user or org)', lineHint: 'default: the forge’s default branch', visibilityHint: 'default: read from the forge', visibilityDefault: 'from the forge' },
+}
+
 function AddRepo({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient()
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings })
@@ -87,6 +93,7 @@ function AddRepo({ onDone }: { onDone: () => void }) {
   const [group, setGroup] = useState('default')
   const [visibility, setVisibility] = useState('')
   const f = forges.find((x) => x.id === (forge || forges[0]?.id))
+  const text = FORM_TEXT[f?.kind === 'git' ? 'git' : 'forge']
   const add = useMutation({
     mutationFn: (b: Record<string, unknown>) => api.addRepo(b),
     onSuccess: () => {
@@ -104,13 +111,13 @@ function AddRepo({ onDone }: { onDone: () => void }) {
             {forges.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.kind})</option>)}
           </select>
         </Field>
-        <Field label={f?.kind === 'git' ? 'Owner / path segment (optional)' : 'Owner (user or org)'}>
+        <Field label={text.owner}>
           <input className={inputCls} value={owner} onChange={(e) => setOwner(e.target.value)} />
         </Field>
         <Field label="Repository name">
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Line (branch)" hint={f?.kind === 'git' ? 'default main' : 'default: the forge’s default branch'}>
+        <Field label="Line (branch)" hint={text.lineHint}>
           <input className={inputCls} value={line} onChange={(e) => setLine(e.target.value)} />
         </Field>
         <Field label="Group">
@@ -118,9 +125,9 @@ function AddRepo({ onDone }: { onDone: () => void }) {
             {settings.data?.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
         </Field>
-        <Field label="Visibility" hint={f?.kind === 'git' ? 'bare git cannot say — default private' : 'default: read from the forge'}>
+        <Field label="Visibility" hint={text.visibilityHint}>
           <select className={inputCls} value={visibility} onChange={(e) => setVisibility(e.target.value)}>
-            <option value="">{f?.kind === 'git' ? 'private' : 'from the forge'}</option>
+            <option value="">{text.visibilityDefault}</option>
             <option value="public">public</option>
             <option value="private">private</option>
           </select>
@@ -145,16 +152,23 @@ function AddRepo({ onDone }: { onDone: () => void }) {
       </div>
       <ErrorNote error={add.error || discover.error} />
       {add.isSuccess && <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">Added {add.data.key}. Its first fetch is running.</p>}
-      {discover.data && (
-        <ul className="mt-3 divide-y divide-stone-100 dark:divide-stone-800 text-sm">
-          {discover.data.map((r) => (
-            <li key={r.name} className="flex items-center justify-between py-1.5">
-              <span>{r.owner}/{r.name} <Badge tone={r.visibility === 'public' ? 'blue' : 'stone'}>{r.visibility}</Badge></span>
-              {r.enrolled ? <Badge tone="green">monitored</Badge> : <Button onClick={() => add.mutate({ forge_id: f!.id, owner: r.owner, name: r.name, group_id: group })}>Add</Button>}
-            </li>
-          ))}
-        </ul>
-      )}
+      {discover.data && <DiscoveredList repos={discover.data} onAdd={(r) => add.mutate({ forge_id: f!.id, owner: r.owner, name: r.name, group_id: group })} />}
     </Card>
+  )
+}
+
+type Discovered = Awaited<ReturnType<typeof api.discover>>[number]
+
+/** An owner's repositories on the forge: the ones not monitored yet can be added. */
+function DiscoveredList({ repos, onAdd }: { repos: Discovered[]; onAdd: (r: Discovered) => void }) {
+  return (
+    <ul className="mt-3 divide-y divide-stone-100 dark:divide-stone-800 text-sm">
+      {repos.map((r) => (
+        <li key={r.name} className="flex items-center justify-between py-1.5">
+          <span>{r.owner}/{r.name} <Badge tone={r.visibility === 'public' ? 'blue' : 'stone'}>{r.visibility}</Badge></span>
+          {r.enrolled ? <Badge tone="green">monitored</Badge> : <Button onClick={() => onAdd(r)}>Add</Button>}
+        </li>
+      ))}
+    </ul>
   )
 }

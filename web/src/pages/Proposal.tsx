@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ago, api, type CiGate, type ProposalRow } from '../api'
+import { ago, api, type CiGate, type Landing, type ProposalRow } from '../api'
 import { Badge, Button, Card, ErrorNote, Markdown, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export function Diff({ patch }: { patch: string }) {
@@ -107,6 +107,38 @@ function CiCard({ ci }: { ci: CiGate }) {
   )
 }
 
+/** Delivery auto: how the validator judged the fix should land, and the size cap when it applied. */
+function LandingNote({ landing }: { landing: Landing }) {
+  return (
+    <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
+      <strong>Delivery auto → {landing.delivery}</strong>{landing.verdict === 'none' ? '' : ` (validator: ${landing.verdict})`}: {landing.why}
+      {landing.capped && <> Not pushed: {landing.capped}.</>}
+      <span className="text-xs text-stone-500"> · {landing.stats.files} file(s), {landing.stats.lines} line(s) changed, lockfiles aside</span>
+    </p>
+  )
+}
+
+/** The validator's verdict and what it found still wrong, or where the proposal is before it. */
+function ValidationCard({ p }: { p: ProposalRow }) {
+  const v = p.validation
+  if (!v) {
+    return (
+      <Card title="Validation">
+        <p className="text-sm text-stone-500">{p.state === 'drafting' ? 'The fix is being written.' : 'Not validated yet.'}</p>
+      </Card>
+    )
+  }
+  return (
+    <Card title={v.ok ? 'Validation ✓ passed' : 'Validation ✗ failed'}>
+      <div className="space-y-2">
+        <Markdown text={v.verdict} />
+        {v.remaining.map((x, i) => <p key={i} className="text-sm text-red-700 dark:text-red-300">• {x.title} <code className="text-xs">{x.anchor}</code></p>)}
+        <Link className="text-xs underline" to={`/rounds/${v.round}`}>validation session</Link>
+      </div>
+    </Card>
+  )
+}
+
 export default function Proposal() {
   const id = useParams().id!
   const qc = useQueryClient()
@@ -132,13 +164,7 @@ export default function Proposal() {
         </div>
       </div>
       <Card title="Decision"><ProposalActions p={p} onDone={() => { void qc.invalidateQueries({ queryKey: ['proposal', id] }); void qc.invalidateQueries({ queryKey: ['activity'] }) }} />
-        {p.landing && (
-          <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
-            <strong>Delivery auto → {p.landing.delivery}</strong>{p.landing.verdict === 'none' ? '' : ` (validator: ${p.landing.verdict})`}: {p.landing.why}
-            {p.landing.capped && <> Not pushed: {p.landing.capped}.</>}
-            <span className="text-xs text-stone-500"> · {p.landing.stats.files} file(s), {p.landing.stats.lines} line(s) changed, lockfiles aside</span>
-          </p>
-        )}
+        {p.landing && <LandingNote landing={p.landing} />}
         {p.error && <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">{p.error}</p>}
       </Card>
       <div className="grid gap-4 lg:grid-cols-2">
@@ -149,15 +175,7 @@ export default function Proposal() {
             ))}
           </ul>
         </Card>
-        <Card title={p.validation ? (p.validation.ok ? 'Validation ✓ passed' : 'Validation ✗ failed') : 'Validation'}>
-          {p.validation ? (
-            <div className="space-y-2">
-              <Markdown text={p.validation.verdict} />
-              {p.validation.remaining.map((x, i) => <p key={i} className="text-sm text-red-700 dark:text-red-300">• {x.title} <code className="text-xs">{x.anchor}</code></p>)}
-              <Link className="text-xs underline" to={`/rounds/${p.validation.round}`}>validation session</Link>
-            </div>
-          ) : <p className="text-sm text-stone-500">{p.state === 'drafting' ? 'The fix is being written.' : 'Not validated yet.'}</p>}
-        </Card>
+        <ValidationCard p={p} />
       </div>
       {p.ci && <CiCard ci={p.ci} />}
       {lines.length > 1 && <Card title="Description (from the fixing session)"><Markdown text={lines.slice(1).join('\n')} /></Card>}

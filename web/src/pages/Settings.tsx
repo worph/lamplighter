@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, tokens, type CheckSettings, type Credential, type Forge, type Group, type RepoCredential, type SettingsView } from '../api'
+import { ago, api, tokens, type CheckSettings, type Credential, type CredentialAuth, type Forge, type Group, type RepoCredential, type SettingsView } from '../api'
 import { AdmissionSelect, Badge, Button, Card, ErrorNote, Field, inputCls } from '../components/ui'
 
 export default function Settings() {
@@ -170,7 +170,7 @@ function Ci({ s }: { s: SettingsView }) {
         After validation, Lamplighter pushes the proposal’s own <code>lamplighter/…</code> branch and waits for the repository’s CI on it (GitHub checks and
         statuses, Gitea Actions). It runs none of the workflows itself. Red where the base was green fails the proposal; green lets auto-submit deliver it.
         No CI on the branch, a timeout or an unreadable CI leave the decision to a person. For this to gate, the repository’s CI must run on pushes to
-        <code> lamplighter/**</code>, and a fine-grained GitHub token needs Checks and Commit statuses, read-only. Never on bare git, and a sensitive fix on a
+        <code>{' lamplighter/**'}</code>, and a fine-grained GitHub token needs Checks and Commit statuses, read-only. Never on bare git, and a sensitive fix on a
         public repository is held before anything is pushed.
       </p>
       <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Wait for the repository’s CI before a proposal is ready</label>
@@ -368,6 +368,14 @@ function TokenGuide({ forge: x, owners }: { forge: Forge; owners: string[] }) {
   )
 }
 
+/** What a credential's check found, as its badge says it. */
+const CRED_STATE: Record<CredentialAuth['state'], { text: (a: CredentialAuth) => string; tone: 'green' | 'red' | 'stone' }> = {
+  ok: { text: (a) => `works — as ${a.login}`, tone: 'green' },
+  failing: { text: (a) => `does not work — ${a.problems.join('; ')}`, tone: 'red' },
+  unknown: { text: () => 'not checked yet', tone: 'stone' },
+  unconfigured: { text: () => 'no token yet', tone: 'stone' },
+}
+
 /**
  * One credential, Touchstone's way: write-only token (the field is emptied on save and the token
  * is never shown), checked in the same response, plus who its commits are by.
@@ -375,8 +383,6 @@ function TokenGuide({ forge: x, owners }: { forge: Forge; owners: string[] }) {
 function CredentialCard({ forge: x, c, identity }: { forge: Forge; c: Credential; identity: { name: string; email: string } }) {
   const refresh = useRefresh()
   const [token, setToken] = useState('')
-  const [f, setF] = useState({ label: c.label, username: c.username ?? '', commit_name: c.commit_name ?? '', commit_email: c.commit_email ?? '' })
-  useEffect(() => { setF({ label: c.label, username: c.username ?? '', commit_name: c.commit_name ?? '', commit_email: c.commit_email ?? '' }) }, [c.label, c.username, c.commit_name, c.commit_email])
   const done = () => { setToken(''); refresh() }
   const save = useMutation({ mutationFn: () => api.setCredentialToken(c.id, token), onSuccess: done })
   const clear = useMutation({ mutationFn: () => api.clearCredentialToken(c.id), onSuccess: done })
@@ -385,35 +391,21 @@ function CredentialCard({ forge: x, c, identity }: { forge: Forge; c: Credential
   const remove = useMutation({ mutationFn: () => api.deleteCredential(c.id), onSuccess: refresh })
   const busy = save.isPending || clear.isPending || check.isPending
   const a = c.auth
-  const dirty = f.label !== c.label || f.username !== (c.username ?? '') || f.commit_name !== (c.commit_name ?? '') || f.commit_email !== (c.commit_email ?? '')
   const pushes = a.repos?.filter((r) => r.push).length ?? 0
-  const status =
-    a.state === 'ok' ? `works — as ${a.login}`
-      : a.state === 'failing' ? `does not work — ${a.problems.join('; ')}`
-        : a.state === 'unknown' ? 'not checked yet'
-          : 'no token yet'
-  const usesNoreply = !c.commit_email && (!identity.email || identity.email === 'lamplighter@localhost')
+  const state = CRED_STATE[a.state]
   return (
     <div className="rounded-md border border-stone-200 dark:border-stone-800 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{c.label}</span>
         {c.is_default ? <Badge tone="blue">default</Badge> : <button className="text-[11px] underline text-stone-500" onClick={() => patch.mutate({ is_default: true })}>make default</button>}
         <Badge tone={c.token_set ? 'stone' : 'amber'}>{c.token_set ? (c.token_set_at ? `token set ${ago(c.token_set_at)}` : 'token set') : 'no token'}</Badge>
-        <Badge tone={a.state === 'ok' ? 'green' : a.state === 'failing' ? 'red' : 'stone'}>{status}</Badge>
+        <Badge tone={state.tone}>{state.text(a)}</Badge>
         {a.checked_at && <span className="text-[11px] text-stone-500">checked {ago(a.checked_at)}</span>}
         <Button variant="danger" className="ml-auto !py-1 text-xs" disabled={remove.isPending}
           onClick={() => { if (window.confirm(`Remove the “${c.label}” credential? Repositories and groups pinned to it go back to auto.`)) remove.mutate() }}>Remove</Button>
       </div>
 
-      <div className="mt-2 grid gap-2 md:grid-cols-4">
-        <Field label="Label"><input className={inputCls} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></Field>
-        <Field label="Git username (optional)" hint={x.kind === 'github' ? 'empty: x-access-token' : 'empty: lamplighter'}><input className={inputCls} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
-        <Field label="Commit author name" hint={`empty: ${identity.name || 'Lamplighter'} (General)`}><input className={inputCls} value={f.commit_name} onChange={(e) => setF({ ...f, commit_name: e.target.value })} /></Field>
-        <Field label="Commit author email" hint={usesNoreply && a.login && x.kind === 'github' ? `empty: ${a.user_id}+${a.login}@users.noreply.github.com` : 'empty: General → commit author email'}>
-          <input className={inputCls} value={f.commit_email} onChange={(e) => setF({ ...f, commit_email: e.target.value })} />
-        </Field>
-      </div>
-      {dirty && <div className="mt-2"><Button className="!py-1 text-xs" variant="primary" disabled={patch.isPending} onClick={() => patch.mutate(f)}>Save details</Button></div>}
+      <CredentialDetails forge={x} c={c} identity={identity} saving={patch.isPending} onSave={(f) => patch.mutate(f)} />
 
       {a.repos && a.repos.length > 0 && (
         <details className="mt-2 text-xs">
@@ -429,25 +421,79 @@ function CredentialCard({ forge: x, c, identity }: { forge: Forge; c: Credential
         </details>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input
-          type="password" autoComplete="off" spellCheck={false} aria-label={`${c.label} token`}
-          className={`${inputCls} !w-auto flex-1 min-w-[14rem]`}
-          placeholder={c.token_set ? 'paste a new token to replace it' : x.kind === 'github' ? 'github_pat_…' : 'token'}
-          value={token} onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && token.trim() && !busy) save.mutate() }}
-        />
-        <Button variant="primary" disabled={busy || !token.trim()} onClick={() => save.mutate()}>{save.isPending ? 'checking…' : c.token_set ? 'Replace' : 'Save'}</Button>
-        {c.token_set && <Button disabled={busy} onClick={() => check.mutate()}>{check.isPending ? 'checking…' : 'Check again'}</Button>}
-        {c.token_set && (
-          <Button variant="danger" disabled={busy} onClick={() => { if (window.confirm(`Clear the “${c.label}” token? Repositories using it can no longer be fixed.`)) clear.mutate() }}>Clear token</Button>
-        )}
-      </div>
+      <TokenRow
+        forge={x} c={c} token={token} setToken={setToken} busy={busy} saving={save.isPending} checking={check.isPending}
+        onSave={() => save.mutate()} onCheck={() => check.mutate()} onClear={() => clear.mutate()}
+      />
       <p className="mt-2 text-[11px] text-stone-500">
         Kept in Lamplighter’s database and never shown again. It takes effect at once, and it is checked every
         half hour. Only this page sets tokens and pins: the chat and the admin MCP cannot choose whose name Lamplighter pushes under.
       </p>
       <ErrorNote error={save.error || clear.error || check.error || patch.error || remove.error} />
+    </div>
+  )
+}
+
+/** A credential's details as the form holds them: what is unset is empty. */
+function detailsOf(c: Credential) {
+  return { label: c.label, username: c.username ?? '', commit_name: c.commit_name ?? '', commit_email: c.commit_email ?? '' }
+}
+
+/** Its label, git username and commit author, edited in place and saved on their own. */
+function CredentialDetails({ forge: x, c, identity, saving, onSave }: {
+  forge: Forge
+  c: Credential
+  identity: { name: string; email: string }
+  saving: boolean
+  onSave: (f: ReturnType<typeof detailsOf>) => void
+}) {
+  const [f, setF] = useState(detailsOf(c))
+  useEffect(() => { setF(detailsOf(c)) }, [c.label, c.username, c.commit_name, c.commit_email])
+  const a = c.auth
+  const dirty = JSON.stringify(f) !== JSON.stringify(detailsOf(c))
+  const usesNoreply = !c.commit_email && (!identity.email || identity.email === 'lamplighter@localhost')
+  return (
+    <>
+      <div className="mt-2 grid gap-2 md:grid-cols-4">
+        <Field label="Label"><input className={inputCls} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></Field>
+        <Field label="Git username (optional)" hint={x.kind === 'github' ? 'empty: x-access-token' : 'empty: lamplighter'}><input className={inputCls} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+        <Field label="Commit author name" hint={`empty: ${identity.name || 'Lamplighter'} (General)`}><input className={inputCls} value={f.commit_name} onChange={(e) => setF({ ...f, commit_name: e.target.value })} /></Field>
+        <Field label="Commit author email" hint={usesNoreply && a.login && x.kind === 'github' ? `empty: ${a.user_id}+${a.login}@users.noreply.github.com` : 'empty: General → commit author email'}>
+          <input className={inputCls} value={f.commit_email} onChange={(e) => setF({ ...f, commit_email: e.target.value })} />
+        </Field>
+      </div>
+      {dirty && <div className="mt-2"><Button className="!py-1 text-xs" variant="primary" disabled={saving} onClick={() => onSave(f)}>Save details</Button></div>}
+    </>
+  )
+}
+
+/** The write-only token field, and what can be done with the token: save or replace it, check it again, clear it. */
+function TokenRow({ forge: x, c, token, setToken, busy, saving, checking, onSave, onCheck, onClear }: {
+  forge: Forge
+  c: Credential
+  token: string
+  setToken: (token: string) => void
+  busy: boolean
+  saving: boolean
+  checking: boolean
+  onSave: () => void
+  onCheck: () => void
+  onClear: () => void
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <input
+        type="password" autoComplete="off" spellCheck={false} aria-label={`${c.label} token`}
+        className={`${inputCls} !w-auto flex-1 min-w-[14rem]`}
+        placeholder={c.token_set ? 'paste a new token to replace it' : x.kind === 'github' ? 'github_pat_…' : 'token'}
+        value={token} onChange={(e) => setToken(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && token.trim() && !busy) onSave() }}
+      />
+      <Button variant="primary" disabled={busy || !token.trim()} onClick={onSave}>{saving ? 'checking…' : c.token_set ? 'Replace' : 'Save'}</Button>
+      {c.token_set && <Button disabled={busy} onClick={onCheck}>{checking ? 'checking…' : 'Check again'}</Button>}
+      {c.token_set && (
+        <Button variant="danger" disabled={busy} onClick={() => { if (window.confirm(`Clear the “${c.label}” token? Repositories using it can no longer be fixed.`)) onClear() }}>Clear token</Button>
+      )}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ago, api } from '../api'
+import { ago, api, type CheckSettings, type Lamp, type RepoDetail } from '../api'
 import { Badge, Button, Card, ErrorNote, LampDot } from '../components/ui'
 import { WorkingBanner } from '../components/Working'
 import { FindingsCard, NeedsYouCard, ProposalsCard, ReasonLine, RoundsCard } from './Repo'
@@ -25,23 +25,13 @@ export default function Check() {
   if (!c) return <ErrorNote error={new Error(`no check ${kind} on ${key}`)} />
   const lamp = r.lamps[kind]
   const items = r.activity.filter((i) => i.check_kind === kind)
-  const s = c.settings
   return (
     <div className="space-y-4 max-w-6xl">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to={`/repos/${encodeURIComponent(key)}`} className="text-xs text-stone-500 hover:underline">← {key}</Link>
           <h1 className="text-xl font-semibold flex items-center gap-2"><LampDot state={lamp?.lamp ?? 'unlit'} count={lamp?.open} later={lamp?.later} judging={lamp?.judging} /> {c.title}</h1>
-          <div className="mt-1 flex flex-wrap gap-1.5 text-xs items-center">
-            <Badge>{c.kind}</Badge>
-            <Badge>{c.agent === 'none' ? 'detector' : 'LLM review'}</Badge>
-            <Badge tone={s.enabled ? 'green' : 'stone'}>{s.enabled ? 'enabled' : 'disabled'}</Badge>
-            <Badge tone="blue">delivery {s.delivery}</Badge>
-            <Badge tone={s.armed ? 'green' : 'stone'}>{s.armed ? 'armed' : 'not armed'}</Badge>
-            <Badge tone={s.auto_submit ? 'green' : 'stone'}>{s.auto_submit ? 'auto-submit' : 'approval required'}</Badge>
-            <Badge>admission {s.admission}{s.admission === 'arbiter' ? `, lean ${s.lean}` : ''}</Badge>
-            <span className="text-stone-500">every {s.cadence_days} day(s) · last round {ago(lamp?.last)}</span>
-          </div>
+          <SettingsBadges c={c} s={c.settings} last={lamp?.last} />
           {c.repo_applied.length > 0 && <p className="mt-1 text-[11px] text-sky-700 dark:text-sky-400">Narrowed by the repository’s .lamplighter/config.yaml: {c.repo_applied.join(', ')}</p>}
         </div>
         <div className="flex gap-2">
@@ -69,6 +59,27 @@ export default function Check() {
           <Link className="underline" to={`/repos/${encodeURIComponent(key)}#needs-you`}>See them on the repository</Link>.
         </p>
       )}
+    </div>
+  )
+}
+
+/** A switch as a badge: green with its label when on, grey with the other one when off. */
+function onOff(flag: boolean, on: string, off: string) {
+  return <Badge tone={flag ? 'green' : 'stone'}>{flag ? on : off}</Badge>
+}
+
+/** The check's settings on this repo, a badge each, and when it last ran. */
+function SettingsBadges({ c, s, last }: { c: RepoDetail['checks'][number]; s: CheckSettings; last?: Lamp['last'] }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-1.5 text-xs items-center">
+      <Badge>{c.kind}</Badge>
+      <Badge>{c.agent === 'none' ? 'detector' : 'LLM review'}</Badge>
+      {onOff(s.enabled, 'enabled', 'disabled')}
+      <Badge tone="blue">delivery {s.delivery}</Badge>
+      {onOff(s.armed, 'armed', 'not armed')}
+      {onOff(s.auto_submit, 'auto-submit', 'approval required')}
+      <Badge>admission {s.admission}{s.admission === 'arbiter' ? `, lean ${s.lean}` : ''}</Badge>
+      <span className="text-stone-500">every {s.cadence_days} day(s) · last round {ago(last)}</span>
     </div>
   )
 }
