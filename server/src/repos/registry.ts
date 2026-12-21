@@ -86,11 +86,18 @@ export async function addRepo(db: Db, input: AddRepoInput): Promise<RepoRow> {
   let visibility = input.visibility
   let remote = input.remote_url
   if (forge.kind !== 'git') {
+    // The forge credential travels with every fetch of this remote (http.extraHeader), so the
+    // remote must be the forge's own clone URL. Compared as a string, never parsed: a URL parser
+    // and git can read the same text as different hosts.
+    const expected = api.cloneUrl(owner, input.name)
+    if (remote !== undefined && remote !== expected) {
+      throw Object.assign(new Error(`remote_url must be the forge's clone URL (${expected}) or left out`), { statusCode: 400 })
+    }
     // Not enrolled yet, so no credential is chosen: ask as whichever one can see it.
     const info = await asAnyCredential(db, forge.id, (a) => a.repoInfo(owner, input.name))
     line ??= info.defaultBranch
     visibility ??= info.visibility
-    remote ??= api.cloneUrl(owner, input.name)
+    remote ??= expected
   }
   const key = repoKey(forge.id, owner, input.name)
   const groupId = input.group_id ?? 'default'
