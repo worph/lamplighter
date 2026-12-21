@@ -13,7 +13,7 @@ import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentia
 import { driverFor } from '../inference/index.js'
 import { AWAITING_KINDS, blockedAlertCode, getItem, listItems, resolveAlerts, resolveItem } from '../activity/index.js'
 import { blockedFindings } from '../findings/index.js'
-import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsFor, settingsDetail, standardsDetail } from '../repos/registry.js'
+import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsDetail, standardsDetail } from '../repos/registry.js'
 import { repoConfigOf, REPO_CONFIG_PATH, type Narrowed } from '../repos/inrepo.js'
 import type { ResolvedSettings } from '../checks/index.js'
 import { probeSandbox } from '../sandbox/index.js'
