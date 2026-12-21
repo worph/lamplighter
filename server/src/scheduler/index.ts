@@ -199,9 +199,13 @@ export class Scheduler {
 
   start(): void {
     const loop = () => {
-      void this.tick().finally(() => {
-        this.timer = setTimeout(loop, this.app.config.current.schedule.tick_s * 1000)
-      })
+      // A failed tick (a database error, say) is logged, not left to end the process: the next
+      // tick usually recovers.
+      void this.tick()
+        .catch((err) => this.reportFailure('TICK_FAILED', err))
+        .finally(() => {
+          this.timer = setTimeout(loop, this.app.config.current.schedule.tick_s * 1000)
+        })
     }
     this.timer = setTimeout(loop, 2000)
   }
@@ -212,7 +216,23 @@ export class Scheduler {
 
   /** Called by `app.kick()`: dispatch without waiting for the next tick. */
   nudge(): void {
-    setImmediate(() => this.dispatch())
+    setImmediate(() => {
+      try {
+        this.dispatch()
+      } catch (err) {
+        this.reportFailure('DISPATCH_FAILED', err)
+      }
+    })
+  }
+
+  /** Logs a failure of the scheduler itself; if the log cannot be written either, to stderr. */
+  private reportFailure(code: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err)
+    try {
+      logEvent(this.app.db, { level: 'error', code, message })
+    } catch {
+      console.error(`${code}: ${message}`)
+    }
   }
 
   async tick(): Promise<void> {
