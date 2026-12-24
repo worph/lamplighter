@@ -210,7 +210,7 @@ function eolOf(c: Cycle): string | null | 'past' {
  */
 export function target(cycles: Cycle[], horizon: string, current?: Cycle): Cycle | undefined {
   const at = current ? cycles.indexOf(current) : -1
-  const newer = at > 0 ? cycles.slice(0, at) : cycles
+  const newer = at >= 0 ? cycles.slice(0, at) : cycles
   const supported = newer.filter((c) => {
     const e = eolOf(c)
     return e === null || (e !== 'past' && e > horizon)

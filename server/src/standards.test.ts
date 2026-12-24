@@ -305,4 +305,16 @@ describe('runtime-eol (§5.5)', () => {
     const ubuntu = [{ cycle: '24.04', lts: true, eol: '2029-04-25' }, { cycle: '23.10', lts: false, eol: '2024-07-11' }, { cycle: '22.04', lts: true, eol: '2027-04-01' }]
     expect(target(ubuntu, '2026-12-14', ubuntu[1])?.cycle).toBe('24.04')
   })
+
+  it('name no release to move to when the current one is the newest', async () => {
+    // Before 26 is listed, 25 is the newest: 24 and 22 are supported, but older.
+    const before26 = node.slice(1)
+    expect(target(before26, '2026-06-08', before26[0])).toBeUndefined()
+    const dir = tmp()
+    writeFileSync(join(dir, '.nvmrc'), '25\n')
+    const fetchImpl = (async () => new Response(JSON.stringify(before26))) as typeof fetch
+    const r = await runtimeEol(dir, { days: 90, today: '2026-03-10', fetchImpl })
+    expect(r.findings.map((f) => f.title)).toEqual(['nodejs 25 in .nvmrc reaches its end of life on 2026-06-01'])
+    expect(r.findings[0]!.body).not.toMatch(/nearest release/)
+  })
 })
