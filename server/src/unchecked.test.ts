@@ -17,11 +17,13 @@ import { SessionRegistry } from './sessions/session.js'
 /**
  * What a detector could not look at (a registry that failed) is neither new, nor fixed, nor gone
  * (invariant 6, 0.15.1): through the re-scan of a proposal and through a detector-only round.
+ * Nor does the re-scan count what the standard does not ask for (R6).
  */
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-u-'))
 
-function setup() {
+/** Most of these fixtures are about majors; the standard follows them only when asked (R6). */
+function setup(config: object = { standards: { majors_required: true } }) {
   const origin = tmp()
   const g = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@x', ...args], { cwd: origin, encoding: 'utf8' }).trim()
   g('init', '-q', '-b', 'main')
@@ -36,8 +38,7 @@ function setup() {
   db.prepare("INSERT INTO repos (key, forge_id, group_id, owner, name, remote_url, line, created_at) VALUES ('f~r','f','default','','r',?,'main','now')").run(origin)
   const repo = db.prepare("SELECT * FROM repos WHERE key = 'f~r'").get() as RepoRow
   const seed = fileURLToPath(new URL('../../seed', import.meta.url))
-  // These fixtures are about majors; the standard follows them only when asked (R6).
-  const app = { db, config: { current: configSchema.parse({ standards: { majors_required: true } }) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), sessions: new SessionRegistry(), kick: () => {} } as unknown as App
+  const app = { db, config: { current: configSchema.parse(config) }, checks: new Checks(join(data, 'checks'), seed), mirrors: new Mirrors(db, data), sessions: new SessionRegistry(), kick: () => {} } as unknown as App
   return { app, db, repo, head }
 }
 
@@ -68,6 +69,30 @@ describe('re-scan of a proposal with unchecked anchors', () => {
     expect(s.unfixed).toEqual([])
     expect(s.ok).toBe(true)
     expect(s.notes.join(' ')).toMatch(/not proven fixed: npm:b/)
+  })
+})
+
+describe('re-scan of a proposal under the standard', () => {
+  /** Two majors behind (past major_lag): `a` only on the proposal, `b` on both sides and addressed. */
+  const rescan = async (config: object) => {
+    const { app, repo, head } = setup(config)
+    await app.mirrors.fetch(repo)
+    registry({ a: ['1.0.0', '3.0.0'], b: ['3.0.0'] })
+    return scanCheck(app, repo, [app.checks.get('deps')!], head, head, [{ check: 'deps', category: 'outdated-major', anchor: 'npm:b' }])
+  }
+
+  it('counts new majors as neither introduced nor unfixed by default', async () => {
+    expect(await rescan({})).toMatchObject({ ran: true, ok: true, introduced: [], unfixed: [], unfixedKeys: [] })
+  })
+
+  it('counts them when the standard follows majors', async () => {
+    expect(await rescan({ standards: { majors_required: true } })).toMatchObject({
+      ran: true,
+      ok: false,
+      introduced: ['a ^1.0.0 → 3.0.0'],
+      unfixed: ['b ^1.0.0 → 3.0.0'],
+      unfixedKeys: ['deps|outdated-major|npm:b'],
+    })
   })
 })
 
