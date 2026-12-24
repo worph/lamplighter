@@ -33,6 +33,26 @@ export async function jsonRequest<T>(
   return (text ? JSON.parse(text) : undefined) as T
 }
 
+/**
+ * Every repository of an owner, page by page until one is shorter than `size` or `maxPages` is reached.
+ * The owner is taken for an organisation first, then, on a 404, for a user.
+ */
+export async function listOwnerRepos<T>(fetchPage: (scope: 'orgs' | 'users', page: number) => Promise<T[]>, size: number, maxPages: number): Promise<T[]> {
+  const out: T[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    let batch: T[]
+    try {
+      batch = await fetchPage('orgs', page)
+    } catch (err) {
+      if ((err as { status?: number }).status !== 404) throw err
+      batch = await fetchPage('users', page)
+    }
+    out.push(...batch)
+    if (batch.length < size) break
+  }
+  return out
+}
+
 export function basicAuthHeader(user: string, token: string): Record<string, string> {
   return { 'http.extraHeader': `Authorization: Basic ${Buffer.from(`${user}:${token}`).toString('base64')}` }
 }

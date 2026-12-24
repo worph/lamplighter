@@ -238,6 +238,52 @@ function licenseOf(doc: { license?: unknown; licenses?: unknown }): string | und
   return undefined
 }
 
+/** Every package version a lockfile installs outside development, once each, with the license it records. */
+function shippedPackages(packages: Record<string, LockEntry>): { name: string; version: string; license?: string }[] {
+  const shipped = new Map<string, { name: string; version: string; license?: string }>()
+  for (const [path, p] of Object.entries(packages)) {
+    const at = path.lastIndexOf('node_modules/')
+    if (at === -1 || p.link || p.dev || !p.version) continue
+    const name = path.slice(at + 'node_modules/'.length)
+    // Every version ships, not only the first the lockfile lists: a nested copy can have another license.
+    const key = `${name}@${p.version}`
+    if (!shipped.has(key)) shipped.set(key, { name, version: p.version, license: licenseOf(p) })
+  }
+  return [...shipped.values()]
+}
+
+/** The license the registry records for one version (none when it does not know it), or why it could not be checked. */
+async function registryLicense(fetchImpl: Fetch, name: string, version: string): Promise<{ license?: string } | { unchecked: string }> {
+  try {
+    const r = await fetchImpl(registryUrl(name, `/${version}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    if (r.ok) return { license: licenseOf((await r.json()) as { license?: unknown; licenses?: unknown }) }
+    await r.body?.cancel()
+    return r.status === 404 ? {} : { unchecked: `registry → ${r.status}` }
+  } catch {
+    return { unchecked: 'registry unreachable' }
+  }
+}
+
+/** The finding for a shipped package whose license conflicts with the project's, or is not known. */
+function licenseFinding(name: string, version: string, license: string | undefined, project: string | undefined, verdict: 'conflict' | 'unknown'): RecordedFinding {
+  if (verdict === 'conflict') {
+    return {
+      category: 'license-conflict',
+      anchor: `npm:${name}`,
+      title: `${name}@${version} is ${license}, shipped in a ${project ?? 'proprietary'} project`,
+      body: `\`${name}@${version}\` is licensed \`${license}\` and is a production dependency (directly or through another package). ${RESTRICTED.test(license!) ? 'Its license restricts how the software may be used or offered.' : 'Its license requires software distributed with it to be released under the same terms.'} The project declares \`${project ?? 'no license'}\`.`,
+      severity: 'major',
+    }
+  }
+  return {
+    category: 'unknown-license',
+    anchor: `npm:${name}`,
+    title: `${name}@${version} declares no usable license`,
+    body: `Neither the lockfile nor the registry gives \`${name}@${version}\` an SPDX license${license ? ` (it says \`${license}\`)` : ''}. Without one, nobody has been granted the right to use it.`,
+    severity: 'minor',
+  }
+}
+
 /**
  * `license-conflict` and `unknown-license`, for every package that ships (dev dependencies are
  * not distributed). The lockfile records most licenses; an older package that declares its
@@ -251,56 +297,23 @@ export async function npmLicenses(worktree: string, fetchImpl: Fetch = fetch): P
   if (!lock?.packages) return { findings: [], notes: ['no package-lock.json (v2 or later): licenses not checked'] }
   const project = pkg.license
   const ownPrivate = pkg.private || !project || /^UNLICENSED$/i.test(project)
-  const shipped = new Map<string, { name: string; version: string; license?: string }>()
-  for (const [path, p] of Object.entries(lock.packages)) {
-    const at = path.lastIndexOf('node_modules/')
-    if (at === -1 || p.link || p.dev || !p.version) continue
-    const name = path.slice(at + 'node_modules/'.length)
-    // Every version ships, not only the first the lockfile lists: a nested copy can have another license.
-    const key = `${name}@${p.version}`
-    if (!shipped.has(key)) shipped.set(key, { name, version: p.version, license: licenseOf(p) })
-  }
-  const notes: string[] = [`${shipped.size} shipped packages checked against the project's license (${project ?? 'none declared'})`]
+  const shipped = shippedPackages(lock.packages)
+  const notes: string[] = [`${shipped.length} shipped packages checked against the project's license (${project ?? 'none declared'})`]
   const unchecked = new Set<string>()
   const judged = await Promise.all(
-    [...shipped.values()].map(async ({ name, ...p }): Promise<RecordedFinding | undefined> => {
-      let license = p.license
-      if (!license) {
-        try {
-          const r = await fetchImpl(registryUrl(name, `/${p.version}`), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-          if (r.ok) license = licenseOf((await r.json()) as { license?: unknown; licenses?: unknown })
-          else {
-            await r.body?.cancel()
-            if (r.status !== 404) return void (notes.push(`${name}: registry → ${r.status}, license not checked`), unchecked.add(`npm:${name}`))
-          }
-        } catch {
-          return void (notes.push(`${name}: registry unreachable, license not checked`), unchecked.add(`npm:${name}`))
-        }
+    shipped.map(async ({ name, version, license: locked }): Promise<RecordedFinding | undefined> => {
+      const found = locked ? { license: locked } : await registryLicense(fetchImpl, name, version)
+      if ('unchecked' in found) {
+        notes.push(`${name}: ${found.unchecked}, license not checked`)
+        unchecked.add(`npm:${name}`)
+        return
       }
+      const unlicensed = !!found.license && /^UNLICENSED$/i.test(found.license)
       // A private package of the project's own organisation carries no license, by design.
-      if (license && /^UNLICENSED$/i.test(license)) {
-        if (ownPrivate) return
-        license = undefined
-      }
+      if (unlicensed && ownPrivate) return
+      const license = unlicensed ? undefined : found.license
       const verdict = licenseVerdict(license, project)
-      if (verdict === 'ok') return
-      return (
-        verdict === 'conflict'
-          ? {
-              category: 'license-conflict',
-              anchor: `npm:${name}`,
-              title: `${name}@${p.version} is ${license}, shipped in a ${project ?? 'proprietary'} project`,
-              body: `\`${name}@${p.version}\` is licensed \`${license}\` and is a production dependency (directly or through another package). ${RESTRICTED.test(license!) ? 'Its license restricts how the software may be used or offered.' : 'Its license requires software distributed with it to be released under the same terms.'} The project declares \`${project ?? 'no license'}\`.`,
-              severity: 'major',
-            }
-          : {
-              category: 'unknown-license',
-              anchor: `npm:${name}`,
-              title: `${name}@${p.version} declares no usable license`,
-              body: `Neither the lockfile nor the registry gives \`${name}@${p.version}\` an SPDX license${license ? ` (it says \`${license}\`)` : ''}. Without one, nobody has been granted the right to use it.`,
-              severity: 'minor',
-            }
-      )
+      return verdict === 'ok' ? undefined : licenseFinding(name, version, license, project, verdict)
     }),
   )
   // One finding per package, the worst of its versions, so its anchor stays `npm:<name>`.

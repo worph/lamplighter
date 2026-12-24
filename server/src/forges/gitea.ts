@@ -1,5 +1,6 @@
 import { foldCi, type CiStatus, type CredentialRow, type ForgeApi, type ForgeHealth, type ForgeRow, type PrRef, type RemoteRepo } from './types.js'
-import { basicAuthHeader, jsonRequest } from './http.js'
+import { basicAuthHeader, jsonRequest, listOwnerRepos } from './http.js'
+import { RestForge } from './rest.js'
 
 interface GtRepo {
   name: string
@@ -14,16 +15,17 @@ const LABEL = 'lamplighter'
 const LABEL_COLOR = '#e6a23c'
 
 /** Gitea's REST API (`/api/v1`). Token auth: `Authorization: token <t>`. */
-export class GiteaForge implements ForgeApi {
+export class GiteaForge extends RestForge implements ForgeApi {
   readonly kind = 'gitea' as const
   private readonly base: string
 
   constructor(row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
+    super()
     if (!row.base_url) throw new Error('a Gitea forge needs base_url')
     this.base = row.base_url.replace(/\/$/, '')
   }
 
-  private req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  protected req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
     return jsonRequest<T>(this.fetchImpl, `${this.base}/api/v1${path}`, {
       ...init,
       headers: this.cred?.token ? { authorization: `token ${this.cred.token}` } : {},
@@ -41,10 +43,6 @@ export class GiteaForge implements ForgeApi {
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
     }
-  }
-
-  async whoami(): Promise<{ login: string; id: number }> {
-    return this.req<{ login: string; id: number }>('/user')
   }
 
   async canPush(owner: string, name: string): Promise<{ push: boolean; detail?: string }> {
@@ -79,19 +77,8 @@ export class GiteaForge implements ForgeApi {
   }
 
   async listRepos(owner: string): Promise<RemoteRepo[]> {
-    const out: RemoteRepo[] = []
-    for (let page = 1; page <= 20; page++) {
-      let batch: GtRepo[]
-      try {
-        batch = await this.req<GtRepo[]>(`/orgs/${owner}/repos?limit=50&page=${page}`)
-      } catch (err) {
-        if ((err as { status?: number }).status !== 404) throw err
-        batch = await this.req<GtRepo[]>(`/users/${owner}/repos?limit=50&page=${page}`)
-      }
-      out.push(...batch.filter((r) => !r.archived).map((r) => this.toRemote(r)))
-      if (batch.length < 50) break
-    }
-    return out
+    const repos = await listOwnerRepos((scope, page) => this.req<GtRepo[]>(`/${scope}/${owner}/repos?limit=50&page=${page}`), 50, 20)
+    return repos.filter((r) => !r.archived).map((r) => this.toRemote(r))
   }
 
   private async labelId(owner: string, name: string): Promise<number | undefined> {
@@ -113,11 +100,6 @@ export class GiteaForge implements ForgeApi {
       body: { head: a.head, base: a.base, title: a.title, body: a.body, ...(label ? { labels: [label] } : {}) },
     })
     return { number: pr.number, url: pr.html_url }
-  }
-
-  async prState(owner: string, name: string, number: number): Promise<'open' | 'merged' | 'closed'> {
-    const pr = await this.req<{ state: string; merged: boolean }>(`/repos/${owner}/${name}/pulls/${number}`)
-    return pr.merged ? 'merged' : pr.state === 'open' ? 'open' : 'closed'
   }
 
   /** Gitea Actions (and external CI) report as commit statuses; the combined view keeps the latest per context. */

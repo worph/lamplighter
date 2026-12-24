@@ -1,5 +1,6 @@
 import { foldCi, type CiCheck, type CiStatus, type CredentialRow, type ForgeApi, type ForgeHealth, type ForgeRow, type PrRef, type RemoteRepo } from './types.js'
-import { basicAuthHeader, jsonRequest } from './http.js'
+import { basicAuthHeader, jsonRequest, listOwnerRepos } from './http.js'
+import { RestForge } from './rest.js'
 
 interface GhRepo {
   name: string
@@ -14,11 +15,12 @@ interface GhRepo {
 const LABEL = 'lamplighter'
 
 /** GitHub over REST with a fine-grained token. Mirrors Touchstone's GitHubClient shape. */
-export class GitHubForge implements ForgeApi {
+export class GitHubForge extends RestForge implements ForgeApi {
   readonly kind = 'github' as const
   private readonly api: string
 
   constructor(row: ForgeRow, private readonly cred: CredentialRow | null = null, private readonly fetchImpl: typeof fetch = fetch) {
+    super()
     this.api = (row.base_url || 'https://api.github.com').replace(/\/$/, '')
   }
 
@@ -29,7 +31,7 @@ export class GitHubForge implements ForgeApi {
     }
   }
 
-  private req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  protected req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
     return jsonRequest<T>(this.fetchImpl, `${this.api}${path}`, { ...init, headers: this.headers() })
   }
 
@@ -41,10 +43,6 @@ export class GitHubForge implements ForgeApi {
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
     }
-  }
-
-  async whoami(): Promise<{ login: string; id: number }> {
-    return this.req<{ login: string; id: number }>('/user')
   }
 
   /**
@@ -97,19 +95,8 @@ export class GitHubForge implements ForgeApi {
   }
 
   async listRepos(owner: string): Promise<RemoteRepo[]> {
-    const out: RemoteRepo[] = []
-    for (let page = 1; page <= 10; page++) {
-      let batch: GhRepo[]
-      try {
-        batch = await this.req<GhRepo[]>(`/orgs/${owner}/repos?per_page=100&page=${page}`)
-      } catch (err) {
-        if ((err as { status?: number }).status !== 404) throw err
-        batch = await this.req<GhRepo[]>(`/users/${owner}/repos?per_page=100&page=${page}`)
-      }
-      out.push(...batch.filter((r) => !r.archived).map((r) => this.toRemote(r)))
-      if (batch.length < 100) break
-    }
-    return out
+    const repos = await listOwnerRepos((scope, page) => this.req<GhRepo[]>(`/${scope}/${owner}/repos?per_page=100&page=${page}`), 100, 10)
+    return repos.filter((r) => !r.archived).map((r) => this.toRemote(r))
   }
 
   async openPr(owner: string, name: string, a: { head: string; base: string; title: string; body: string }): Promise<PrRef> {
@@ -120,11 +107,6 @@ export class GitHubForge implements ForgeApi {
     // A missing label is not worth failing a delivered PR over.
     await this.req(`/repos/${owner}/${name}/issues/${pr.number}/labels`, { method: 'POST', body: { labels: [LABEL] } }).catch(() => undefined)
     return { number: pr.number, url: pr.html_url }
-  }
-
-  async prState(owner: string, name: string, number: number): Promise<'open' | 'merged' | 'closed'> {
-    const pr = await this.req<{ state: string; merged: boolean }>(`/repos/${owner}/${name}/pulls/${number}`)
-    return pr.merged ? 'merged' : pr.state === 'open' ? 'open' : 'closed'
   }
 
   /**
