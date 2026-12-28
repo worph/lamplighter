@@ -441,6 +441,9 @@ export function awaitingCiRepair(app: App, repo: string, check: string): Proposa
 
 /** The repair is an author session, so it goes through the queue (slots, token budget) like one. */
 function queueCiRepair(app: App, p: ProposalRow): void {
+  // Without its check loaded the job fails before the turn is counted, and every poll would queue
+  // another: the proposal waits in `ci` until the check is back (or a person rejects it).
+  if (!app.checks.get(p.check_kind)) return
   if (app.db.prepare("SELECT 1 FROM queue WHERE job = 'author' AND repo_key = ? AND check_kind = ? AND state IN ('queued','running')").get(p.repo_key, p.check_kind)) return
   app.db
     .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at) VALUES (?, 'author', ?, ?, 'full', 0, 2, 'ci', ?)")

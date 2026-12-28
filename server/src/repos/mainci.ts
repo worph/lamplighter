@@ -1,7 +1,8 @@
 import { addItem, resolveAlerts } from '../activity/index.js'
 import type { App } from '../context.js'
+import { logEvent } from '../events.js'
 import { apiFor } from '../forges/auth.js'
-import type { CiCheck } from '../forges/types.js'
+import type { CiCheck, CiStatus } from '../forges/types.js'
 import { listRepos, type RepoRow } from './registry.js'
 
 /**
@@ -15,8 +16,11 @@ export const MAIN_CI_ALERT = 'ci.line'
 /** After this many reads in a row that found the same commit green (or without CI), it is not read again. */
 const SETTLED_READS = 3
 
-/** What was last read per repository: the commit, and how many reads in a row found nothing wrong. */
-export type LineCiSeen = Map<string, { sha: string; quiet: number }>
+/**
+ * What was last read per repository: the commit, how many reads in a row found nothing wrong, and
+ * the error of the last read when it failed (logged once, not at every read).
+ */
+export type LineCiSeen = Map<string, { sha: string; quiet: number; error?: string }>
 
 function alertRed(app: App, repo: RepoRow, sha: string, failing: CiCheck[]): void {
   const title = `CI is red on ${repo.line}: ${failing.map((c) => c.name).join(', ')}`.slice(0, 200)
@@ -45,19 +49,26 @@ export async function watchLines(app: App, seen: LineCiSeen): Promise<void> {
     const last = seen.get(repo.key)
     const quiet = last?.sha === sha ? last.quiet : 0
     if (quiet >= SETTLED_READS) continue
+    let status: CiStatus
     try {
       const api = apiFor(app.db, repo)
       if (!api.ciStatus) continue
-      const status = await api.ciStatus(repo.owner, repo.name, sha)
-      // Kept apart from the alert, which *Mark seen* closes while the line is still red: a red line
-      // pauses the standing answer for untested fixes (§9.3).
-      if ((status.state === 'failure' || status.state === 'success') && status.state !== repo.line_ci) app.db.prepare('UPDATE repos SET line_ci = ? WHERE key = ?').run(status.state, repo.key)
-      if (status.state === 'failure') alertRed(app, repo, sha, status.checks.filter((c) => c.state === 'failure'))
-      else if (status.state === 'success') resolveAlerts(app.db, [MAIN_CI_ALERT], 'recovered', `CI passes on ${sha.slice(0, 10)}`, repo.key)
-      seen.set(repo.key, { sha, quiet: status.state === 'success' || status.state === 'none' ? quiet + 1 : 0 })
-    } catch {
-      // Unreadable says nothing about the line (invariant 6): the credential check reports a bad
-      // token, and the next read tries again.
+      status = await api.ciStatus(repo.owner, repo.name, sha)
+    } catch (err) {
+      // Unreadable says nothing about the line (invariant 6), and the next read tries again. The
+      // credential check does not see a missing CI permission, so it is said here, once per error:
+      // told apart by HTTP status where there is one, since a message may name the commit.
+      const message = err instanceof Error ? err.message : String(err)
+      const error = String((err as { status?: number } | undefined)?.status ?? message)
+      if (last?.error !== error) logEvent(app.db, { level: 'warn', code: 'LINE_CI_UNREADABLE', repo: repo.key, message: `the CI of ${repo.line} could not be read: ${message.slice(0, 300)}` })
+      seen.set(repo.key, { sha, quiet, error })
+      continue
     }
+    // Kept apart from the alert, which *Mark seen* closes while the line is still red: a red line
+    // pauses the standing answer for untested fixes (§9.3).
+    if ((status.state === 'failure' || status.state === 'success') && status.state !== repo.line_ci) app.db.prepare('UPDATE repos SET line_ci = ? WHERE key = ?').run(status.state, repo.key)
+    if (status.state === 'failure') alertRed(app, repo, sha, status.checks.filter((c) => c.state === 'failure'))
+    else if (status.state === 'success') resolveAlerts(app.db, [MAIN_CI_ALERT], 'recovered', `CI passes on ${sha.slice(0, 10)}`, repo.key)
+    seen.set(repo.key, { sha, quiet: status.state === 'success' || status.state === 'none' ? quiet + 1 : 0 })
   }
 }
