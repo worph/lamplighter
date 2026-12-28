@@ -241,9 +241,9 @@ for an endpoint without function calling such as the claude-code container's Ope
 `text` driver.
 
 Releases: bump the versions (`package.json`, `server/package.json`, `web/package.json`,
-`package-lock.json`, and the image and `version` in `Apps/Lamplighter/docker-compose.yml`), commit,
-tag `vX.Y.Z` and push both. The tag makes `.github/workflows/docker-publish.yml` build and push
-`ghcr.io/worph/lamplighter:X.Y.Z`.
+`package-lock.json`, `VERSION` in `server/src/mcp/index.ts`, and the image and `version` in
+`Apps/Lamplighter/docker-compose.yml`), commit, tag `vX.Y.Z` and push both. The tag makes
+`.github/workflows/docker-publish.yml` build and push `ghcr.io/worph/lamplighter:X.Y.Z`.
 
 ## 6. Verification done for v1
 
