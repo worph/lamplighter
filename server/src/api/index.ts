@@ -11,6 +11,7 @@ import { credentialRow, forgeApi, forgeRow, listCredentials, listForges } from '
 import { addCredential, asAnyCredential, assertPinnable, credentialFor, credentialView, forgeView, normalizeToken, patchCredential } from '../forges/auth.js'
 import { checkCredential, checkForge, forgeAlert, removeCredential, setCredentialToken, writeAccess } from '../repos/access.js'
 import { driverFor } from '../inference/index.js'
+import { activeAnswer, declineOffer, failedFixFindings, giveAnswer, markRetried, offers, releaseUntested, requestCi, STANDING_REASONS, standingAnswers, untestedAsk, withdrawAnswer } from '../standing/index.js'
 import { AWAITING_KINDS, blockedAlertCode, getItem, listItems, resolveAlerts, resolveItem } from '../activity/index.js'
 import { blockedFindings } from '../findings/index.js'
 import { addRepo, getRepo, listGroups, listRepos, parseSettings, getGroup, setCheckSettings, setPolicy, setStandards, settingsDetail, standardsDetail } from '../repos/registry.js'
@@ -132,6 +133,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
       repo_config: repoConfigView(r.repo_config),
       activity: listItems(app.db, { state: 'open', repo: key, limit: 100 }),
       questions: questions(app, { repo: key }),
+      standing: { answers: standingAnswers(app, key), offers: offers(app, key) },
       cap: app.config.current.schedule.open_items_per_repo,
       findings: listFindings(app.db, { repo: key, limit: 500 }).map((x) => ({
         ...x, decision: lastDecision(app.db, x.id),
@@ -196,9 +198,14 @@ export function registerApi(f: FastifyInstance, app: App): void {
   // An optional note goes to the next author beside each blocked finding.
   f.post('/api/v1/repos/:key/checks/:check/retry', async (req) => {
     const { key, check } = req.params as { key: string; check: string }
-    const { note } = z.object({ note: z.string().max(2000).optional() }).parse(req.body ?? {})
+    const { note, always } = z.object({ note: z.string().max(2000).optional(), always: z.boolean().optional() }).parse(req.body ?? {})
     const def = app.checks.get(check)
     if (!def) throw new Error(`no check ${check}`)
+    if (always) {
+      // This retry is the one the answer allows: failing again, the alert is marked seen.
+      markRetried(app.db, failedFixFindings(app.db, getRepo(app.db, key).key, check))
+      giveAnswer(app, key, 'failed-fix', 'operator')
+    }
     return retryFix(app, getRepo(app.db, key), def, 'a person', note)
   })
 
@@ -209,7 +216,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
     const repo = getRepo(app.db, key)
     const ids = blockedFindings(app.db, repo.key, check).map((x) => x.id)
     for (const id of ids) personDecides(app, id, 'dismiss', reason, 'operator')
-    resolveAlerts(app.db, [blockedAlertCode(check)], 'dismissed', reason, repo.key)
+    resolveAlerts(app.db, [blockedAlertCode(check)], 'dismissed', reason, repo.key, 'operator')
     return { dismissed: ids.length }
   })
 
@@ -270,9 +277,37 @@ export function registerApi(f: FastifyInstance, app: App): void {
     if (!p) throw Object.assign(new Error('no such proposal'), { statusCode: 404 })
     const ids = JSON.parse(p.finding_ids) as string[]
     const findings = ids.map((id) => app.db.prepare('SELECT id, title, anchor, category, severity, state FROM findings WHERE id = ?').get(id)).filter(Boolean)
-    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null, landing: p.landing ? JSON.parse(p.landing) : null, findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
+    return { ...p, validation: p.validation ? JSON.parse(p.validation) : null, ci: p.ci ? JSON.parse(p.ci) : null, landing: p.landing ? JSON.parse(p.landing) : null, untested: await untestedAsk(app, p), findings, write: writeAccess(app, getRepo(app.db, p.repo_key)) }
   })
-  f.post('/api/v1/proposals/:id/approve', async (req) => deliver(app, (req.params as { id: string }).id, 'operator'))
+  // `always` also gives the repository's standing answer for untested fixes (§9.3), once this one is
+  // delivered, and releases the others waiting there for the same reason.
+  f.post('/api/v1/proposals/:id/approve', async (req) => {
+    const id = (req.params as { id: string }).id
+    const { always } = z.object({ always: z.boolean().optional() }).parse(req.body ?? {})
+    if (!always) return deliver(app, id, 'operator')
+    const p = getProposal(app.db, id)
+    if (!p) throw Object.assign(new Error('no such proposal'), { statusCode: 404 })
+    const ask = await untestedAsk(app, p)
+    if (!ask?.always && !activeAnswer(app.db, p.repo_key, 'untested')) throw Object.assign(new Error('a standing answer does not apply to this fix: approve it alone'), { statusCode: 409 })
+    const out = await deliver(app, id, 'operator')
+    giveAnswer(app, p.repo_key, 'untested', 'operator', id)
+    return { ...out, released: await releaseUntested(app, p.repo_key) }
+  })
+
+  // ── standing answers (§9.3) ───────────────────────────────────────────────────────────
+  f.get('/api/v1/standing', async () => ({ answers: standingAnswers(app), offers: offers(app) }))
+  f.post('/api/v1/repos/:key/standing', async (req) => {
+    const key = (req.params as { key: string }).key
+    const { reason, answer: yes } = z.object({ reason: z.enum(STANDING_REASONS), answer: z.enum(['yes', 'no']) }).parse(req.body)
+    if (yes === 'no') {
+      declineOffer(app, key, reason, 'operator')
+      return { given: false, released: 0 }
+    }
+    giveAnswer(app, key, reason, 'operator')
+    return { given: true, released: reason === 'untested' ? await releaseUntested(app, key) : 0 }
+  })
+  f.delete('/api/v1/standing/:id', async (req) => withdrawAnswer(app, (req.params as { id: string }).id, 'operator'))
+  f.post('/api/v1/repos/:key/ci', async (req) => requestCi(app, (req.params as { key: string }).key, 'operator'))
   f.post('/api/v1/proposals/:id/reject', async (req) => {
     const { reason } = z.object({ reason: z.string().default('') }).parse(req.body ?? {})
     return rejectProposal(app, (req.params as { id: string }).id, reason, 'operator')
@@ -297,7 +332,7 @@ export function registerApi(f: FastifyInstance, app: App): void {
     if (!item) throw Object.assign(new Error('no such item'), { statusCode: 404 })
     // A round's report is read; anything else (an alert, a push, an overhaul report) is seen.
     const roundReport = item.kind === 'report' && !!app.db.prepare('SELECT 1 FROM rounds WHERE id = ?').get(item.ref_id)
-    resolveItem(app.db, id, roundReport ? 'read' : 'seen', reason)
+    resolveItem(app.db, id, roundReport ? 'read' : 'seen', reason, 'operator')
     return { ok: true }
   })
 

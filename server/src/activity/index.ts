@@ -4,6 +4,13 @@ import { BLOCKED_SQL, blockedFindings } from '../findings/index.js'
 
 export type ActivityKind = 'proposal-ready' | 'branch-open' | 'pr-open' | 'pushed' | 'held' | 'report' | 'alert'
 
+/**
+ * Why an approval item asks: the check does not auto-submit, neither CI nor tests ran on the fix
+ * (what a standing answer can cover, §9.3), its CI timed out or could not be read, or auto-submit
+ * could not deliver it.
+ */
+export type AskReason = 'approval' | 'untested' | 'ci-unread' | 'delivery'
+
 export interface ActivityRow {
   id: string
   kind: ActivityKind
@@ -16,17 +23,21 @@ export interface ActivityRow {
   state: 'open' | 'resolved'
   resolution: string | null
   reason: string | null
+  /** Why an approval item asks a person. */
+  ask: AskReason | null
+  /** Who resolved it: a person, `mcp`, `auto` (auto-submit) or a standing answer; null when its cause went away. */
+  resolved_by: string | null
   created_at: string
   resolved_at: string | null
 }
 
 export function addItem(
   db: Db,
-  i: { kind: ActivityKind; repo?: string; ref?: string; title: string; body?: string; url?: string; sensitive?: boolean },
+  i: { kind: ActivityKind; repo?: string; ref?: string; title: string; body?: string; url?: string; sensitive?: boolean; ask?: AskReason },
 ): ActivityRow {
   const id = newId('a')
-  db.prepare('INSERT INTO activity (id, kind, repo_key, ref_id, title, body, url, sensitive, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    id, i.kind, i.repo ?? null, i.ref ?? null, i.title, i.body ?? '', i.url ?? null, i.sensitive ? 1 : 0, now(),
+  db.prepare('INSERT INTO activity (id, kind, repo_key, ref_id, title, body, url, sensitive, ask, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    id, i.kind, i.repo ?? null, i.ref ?? null, i.title, i.body ?? '', i.url ?? null, i.sensitive ? 1 : 0, i.ask ?? null, now(),
   )
   return getItem(db, id)!
 }
@@ -39,12 +50,12 @@ export function openItemFor(db: Db, refId: string): ActivityRow | undefined {
   return db.prepare("SELECT * FROM activity WHERE ref_id = ? AND state = 'open' ORDER BY created_at DESC LIMIT 1").get(refId) as ActivityRow | undefined
 }
 
-export function resolveItem(db: Db, id: string, resolution: string, reason?: string): void {
-  db.prepare("UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_at = ? WHERE id = ? AND state = 'open'").run(resolution, reason ?? null, now(), id)
+export function resolveItem(db: Db, id: string, resolution: string, reason?: string, by?: string): void {
+  db.prepare("UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND state = 'open'").run(resolution, reason ?? null, by ?? null, now(), id)
 }
 
-export function resolveFor(db: Db, refId: string, resolution: string, reason?: string): void {
-  db.prepare("UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_at = ? WHERE ref_id = ? AND state = 'open'").run(resolution, reason ?? null, now(), refId)
+export function resolveFor(db: Db, refId: string, resolution: string, reason?: string, by?: string): void {
+  db.prepare("UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_by = ?, resolved_at = ? WHERE ref_id = ? AND state = 'open'").run(resolution, reason ?? null, by ?? null, now(), refId)
 }
 
 /** Whether an alert with this code is open (for this repo, when it is a repo's alert). */
@@ -70,11 +81,11 @@ export function openAlert(db: Db, code: string, title: string, body: string, rep
 }
 
 /** Close the open alerts with these codes (box-wide ones when `repo` is not given): their cause is gone. */
-export function resolveAlerts(db: Db, codes: string[], resolution: string, reason: string, repo?: string): number {
+export function resolveAlerts(db: Db, codes: string[], resolution: string, reason: string, repo?: string, by?: string): number {
   if (!codes.length) return 0
   return db
-    .prepare(`UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_at = ? WHERE kind = 'alert' AND state = 'open' AND repo_key IS ? AND ref_id IN (${codes.map(() => '?').join(',')})`)
-    .run(resolution, reason, now(), repo ?? null, ...codes).changes
+    .prepare(`UPDATE activity SET state = 'resolved', resolution = ?, reason = ?, resolved_by = ?, resolved_at = ? WHERE kind = 'alert' AND state = 'open' AND repo_key IS ? AND ref_id IN (${codes.map(() => '?').join(',')})`)
+    .run(resolution, reason, by ?? null, now(), repo ?? null, ...codes).changes
 }
 
 /** The job a `job.<check>` alert's title names ("A author job failed"). */

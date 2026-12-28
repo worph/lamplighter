@@ -362,7 +362,7 @@ describe('admin MCP', () => {
     const { ADMIN_TOOLS, adminTool } = await import('./tools/admin.js')
     const mcp = ADMIN_TOOLS.filter((t) => t.scope === 'both').map((t) => t.name)
     expect(mcp).toContain('reject_proposal')
-    for (const decisive of ['approve_proposal', 'merge_branch', 'revert_push']) expect(mcp).not.toContain(decisive)
+    for (const decisive of ['approve_proposal', 'merge_branch', 'revert_push', 'give_standing_answer']) expect(mcp).not.toContain(decisive)
     const db = openDb(join(tmp(), 'db.sqlite'))
     db.prepare("INSERT INTO forges (id, kind, name, created_at) VALUES ('f','git','f','now')").run()
     db.prepare("INSERT OR IGNORE INTO groups (id, name, policy) VALUES ('default','Default','')").run()
@@ -396,7 +396,7 @@ describe('hourly budget', () => {
       db.prepare("INSERT INTO events (at, level, code, message) VALUES (?, 'info', 'DELIVERED', 'x')").run(at)
       db.prepare('INSERT INTO usage (at, agent) VALUES (?, 1)').run(at)
     }
-    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, head_sha, state, delivery, finding_ids, auto_waiting, created_at, updated_at) VALUES ('p1', 'f~r', 'docs', 'lamplighter/docs/x', 'b', 'h', 'ready', 'push', '[]', 1, 'now', 'now')").run()
+    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, head_sha, state, delivery, finding_ids, auto_waiting, validation, created_at, updated_at) VALUES ('p1', 'f~r', 'docs', 'lamplighter/docs/x', 'b', 'h', 'ready', 'push', '[]', 1, ?, 'now', 'now')").run(JSON.stringify({ mechanical: { ran: true } }))
     const app = { db, config: { current: configSchema.parse({}) } } as unknown as import('./context.js').App
     expect(deliveriesThisHour(app)).toBe(2)
     expect(sessionsThisHour(app)).toBe(2)

@@ -132,6 +132,8 @@ export interface FindingRow {
   duplicate_of: string | null
   /** Full rounds in a row that did not raise it; a review check's finding is gone at `GONE_AFTER_MISSES` (§6.2). */
   missed: number
+  /** The input a standing answer (or a person giving one) had it retried on: once per input (§9.3). */
+  auto_retried: string | null
   created_at: string
   updated_at: string
 }

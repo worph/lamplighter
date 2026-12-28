@@ -5,6 +5,7 @@ import { ago, api, AWAITING_KINDS, type ActivityItem, type CheckSettings, type D
 import { Item } from './Activity'
 import { WorkingBanner, useBusyMap } from '../components/Working'
 import { QuestionsCard } from '../components/Questions'
+import { OffersCard, StandingCard } from '../components/Standing'
 import { AdmissionSelect, Badge, Button, Card, Empty, ErrorNote, LampDot, Sha, inputCls, severityTone, stateTone } from '../components/ui'
 
 export default function Repo() {
@@ -49,6 +50,8 @@ export default function Repo() {
         </div>
       )}
       <NeedsYouCard items={r.activity} cap={r.cap} />
+      <OffersCard offers={r.standing.offers} refresh={refresh} />
+      <StandingCard answers={r.standing.answers} refresh={refresh} />
       <QuestionsCard questions={r.questions} repo={r.key} group={r.group} refresh={refresh} />
       <ChecksCard r={r} refresh={refresh} />
       <FindingsCard findings={r.findings} refresh={refresh} />

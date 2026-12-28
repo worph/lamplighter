@@ -392,7 +392,7 @@ export function retryFix(app: App, repo: RepoRow, def: CheckDef, by: string, not
   const withNote = note?.trim() ? blockedFindings(app.db, repo.key, def.kind).filter((f) => retryFinding(app.db, f.id, note)).length : 0
   const unblocked = withNote + unblockFindings(app.db, repo.key, def.kind)
   logEvent(app.db, { code: 'FINDINGS_RETRIED', repo: repo.key, message: `${unblocked} blocked ${def.kind} finding(s) made eligible again by ${by}${withNote ? ' with a note' : ''}` })
-  resolveAlerts(app.db, [`job.${def.kind}`, blockedAlertCode(def.kind)], 'retried', `retried by ${by}`, repo.key)
+  resolveAlerts(app.db, [`job.${def.kind}`, blockedAlertCode(def.kind)], 'retried', `retried by ${by}`, repo.key, by)
   return { unblocked, result: maybePropose(app, repo, def, true) }
 }
 

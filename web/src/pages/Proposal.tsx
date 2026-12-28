@@ -75,10 +75,43 @@ function SubmittedActions({ p, busy, onMerge }: { p: ProposalRow; busy: boolean;
   )
 }
 
+/** A fix nothing tested: the repository-wide answer beside Approve, and CI, which ends the question for good. */
+function UntestedActions({ p, disabled, pending, onAlways }: { p: ProposalRow; disabled: boolean; pending: boolean; onAlways: () => void }) {
+  const u = p.untested
+  const ci = useMutation({ mutationFn: () => api.requestCi(p.repo_key!) })
+  if (!u) return null
+  return (
+    <>
+      {u.always && (
+        <Button onClick={onAlways} disabled={disabled} title="Push this one, and from now on push fixes that neither CI nor tests ran on here without asking. Large or sensitive ones still ask, and so does everything while the line's CI is red. Undo it on the repository's page.">
+          {pending ? 'Delivering…' : `Approve, and always on this repo${u.waiting ? ` (${u.waiting} more waiting)` : ''}`}
+        </Button>
+      )}
+      <button className="text-xs underline text-stone-500 disabled:no-underline" onClick={() => ci.mutate()} disabled={ci.isPending || ci.isSuccess}
+        title={u.has_ci ? "The repository has CI, but it does not run on Lamplighter's branches. Prepares a fix that runs it there." : 'Prepares a fix that adds CI, so later fixes are tested.'}>
+        {ci.data ? `CI: ${ci.data.result}` : u.has_ci ? "Run CI on Lamplighter's branches" : 'Set up CI here'}
+      </button>
+      <ErrorNote error={ci.error} />
+    </>
+  )
+}
+
+/** Why it asks: CI that never reports is said first, since "untested" hides it. */
+function UntestedNote({ p }: { p: ProposalRow }) {
+  const u = p.untested
+  if (!u) return null
+  return (
+    <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
+      {u.has_ci ? "This repository has CI, but it does not run on Lamplighter's branches, so nothing tested this fix." : 'Neither CI nor tests ran on this fix.'}
+      {u.given && u.held && <> Your standing answer does not cover it: {u.held}.</>}
+    </p>
+  )
+}
+
 export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => void }) {
   const [reason, setReason] = useState('')
   const [rejecting, setRejecting] = useState(false)
-  const approve = useMutation({ mutationFn: () => api.approve(p.id), onSuccess: onDone })
+  const approve = useMutation({ mutationFn: (always: boolean) => api.approve(p.id, always), onSuccess: onDone })
   const reject = useMutation({ mutationFn: () => api.reject(p.id, reason), onSuccess: onDone })
   const merge = useMutation({ mutationFn: () => api.merge(p.id), onSuccess: onDone })
   const revert = useMutation({ mutationFn: () => api.revert(p.id), onSuccess: onDone })
@@ -91,7 +124,8 @@ export function ProposalActions({ p, onDone }: { p: ProposalRow; onDone: () => v
     <div className="space-y-2">
       <BlockedNote p={p} />
       <div className="flex flex-wrap items-center gap-2">
-        {['ready', 'held'].includes(p.state) && <ApproveButton p={p} pending={approve.isPending} disabled={delivering} onApprove={() => approve.mutate()} />}
+        {['ready', 'held'].includes(p.state) && <ApproveButton p={p} pending={approve.isPending && !approve.variables} disabled={delivering} onApprove={() => approve.mutate(false)} />}
+        {p.state === 'ready' && <UntestedActions p={p} disabled={delivering} pending={approve.isPending && approve.variables} onAlways={() => approve.mutate(true)} />}
         {p.state === 'submitted' && <SubmittedActions p={p} busy={busy} onMerge={() => merge.mutate()} />}
         {p.state === 'landed' && p.delivery === 'push' && <Confirmed label="Revert" variant="danger" word={p.id} onConfirm={() => revert.mutate()} busy={delivering} />}
         {['ci', 'ready', 'held', 'submitted'].includes(p.state) && !rejecting && <Button variant="danger" onClick={() => setRejecting(true)} disabled={busy}>{closing ? 'Close' : 'Reject'}…</Button>}
@@ -188,7 +222,8 @@ export default function Proposal() {
           <span>updated {ago(p.updated_at)}</span>
         </div>
       </div>
-      <Card title="Decision"><ProposalActions p={p} onDone={() => { void qc.invalidateQueries({ queryKey: ['proposal', id] }); void qc.invalidateQueries({ queryKey: ['activity'] }) }} />
+      <Card title="Decision"><ProposalActions p={p} onDone={() => { void qc.invalidateQueries({ queryKey: ['proposal', id] }); void qc.invalidateQueries({ queryKey: ['activity'] }); void qc.invalidateQueries({ queryKey: ['standing'] }) }} />
+        <UntestedNote p={p} />
         {p.landing && <LandingNote landing={p.landing} />}
         {p.error && <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">{p.error}</p>}
       </Card>

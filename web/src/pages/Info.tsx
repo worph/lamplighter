@@ -89,7 +89,8 @@ export default function Info() {
 
           <Card title="What waits on you, in Activity">
             <ul className="list-disc pl-5 space-y-1 text-sm">
-              <li><strong>A ready fix</strong>: approve, or reject with a reason (the finding stays admitted for a new attempt).</li>
+              <li><strong>A ready fix</strong>: approve, or reject with a reason (the finding stays admitted for a new attempt).
+                When nothing tested it, <em>Approve, and always on this repo</em> stops the asking there; the repository page takes it back.</li>
               <li><strong>An open PR or branch</strong>: review it on the forge; Lamplighter deletes its branch once it is merged or closed.</li>
               <li><strong>A report</strong>: read it, or turn it into a fix.</li>
               <li><strong>A push</strong>: revert it if it was wrong.</li>

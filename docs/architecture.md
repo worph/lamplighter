@@ -7,7 +7,7 @@ box without it does. The reasoning and the measurements behind it are in
 [study-sandbox.md](study-sandbox.md). **Admission** (D9, §6.4: who decides which findings become
 work) is built since **0.8.0, 2026-11-26**; the **CI gate** (D11, §7.3 step 4: the repository's own
 CI judges a fix) since **0.9.0, 2026-12-02**; the repository's own **`.lamplighter/`** folder (D12, §5.4) since
-**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person); stable lamps: a review finding is gone after two missed full rounds, findings being judged do not dim a lamp, `refactor` reports every measured result, and lamp changes are recorded and measured (§6.2, §6.4, §11.4), since **0.22.0, 2026-12-17** (0.22.1: Node 26 in the sandbox, per-session mise defaults, a `sandbox.toolchain` alert, and no approval item for a fix waiting only on the delivery cap); less churn: new majors and version pins are standards off by default, a runtime moves to the nearest supported release, and a deferral waiting only for a date comes back only on new facts (§5.5, §6.6), since **0.23.0, 2026-12-18**; a rejection that names the findings not fixed blocks only those, a fix the repository's CI refused gets a repair turn with the CI's log, the sandbox takes its Node version from the CI's workflow, and a red CI on the line is an alert (§7.3, §10.1), since **0.24.0, 2026-12-28**. Findings from forge issues and feedback (D10, §6.5) are
+**0.10.0, 2026-12-02**; lamps that explain themselves (§11.1) since **0.11.0, 2026-12-02** (and a held-back fix starts once its gate opens, since **0.11.1**); sensitive fixes with delivery push are no longer held (CI, then auto-submit or approval, as any fix), and a failed fix can be retried per finding with a note, since **0.12.0, 2026-12-03** (0.12.1: display fixes; 0.12.2: a push whose line moved is replayed on it, not thrown away); a rejected fix gets a repair turn, fixes come before new diff rounds, and bursts of pushes wait for a quiet period, since **0.13.0, 2026-12-03** (0.13.1: a finding raised again after its fix drops the old proposal, so it can be fixed again); the hourly budget counts model tokens instead of sessions since **0.14.0, 2026-12-03** (§8.3; 0.14.1: the image carries the server's own nested dependencies, and CI starts the image before a fix lands or an image is published); three new checks (`supply-chain`, `build`, `contracts`, fourteen in all, §5) since **0.15.0, 2026-12-04** (0.15.1: a package the registry could not answer for keeps its finding; 0.15.2: yarn and pnpm installs in the sandbox, a mechanical run where neither side installs is "tests not run", deadlines on every Docker call, event-log retention; 0.15.3: the cve note names the lockfiles osv-scanner read, and a repair commit keeps its fix's subject); a quality report per check (§11.4) since **0.16.0, 2026-12-11**; token usage per day (§11.5) since **0.17.0, 2026-12-11** (0.17.1: pnpm’s store stays out of the sandbox clone and out of patches); delivery `auto`, where the validator judges each fix a push, a PR or a report (§9.2), since **0.18.0, 2026-12-12** (0.18.1: a How it works page in the UI; 0.18.2: `retry_fix` on the admin MCP; 0.18.3: what is being worked on now, live in the UI); the `architecture` check is removed since **0.19.0, 2026-12-13** (§5; 0.19.1: an alert closes once its cause is gone, and a failed fix's alert offers Retry); deferrals that name their condition and come back when it is met, questions for a person asked once across repos, leads and probe rounds, and duplicates that follow their twin (D13, §6.6) since **0.20.0, 2026-12-14**; stated standards, measured by `refactor` (lizard, jscpd) and `deps` (a major lag, runtimes before their end of life), and the scope in every session prompt (invariant 14, §5.5), since **0.21.0, 2026-12-14** (0.21.1: a question for a person names the option the arbiter recommends, and why; 0.21.2: a lamp carries one number, the work left, inside it; 0.21.3: blocked findings ask a person in Activity, and capacity deferrals come back as soon as the backlog moves; 0.21.4: the admin MCP retries with a note, for a check or one finding; 0.21.5: a public `/status/activity` probe, 503 while something waits on a person); stable lamps: a review finding is gone after two missed full rounds, findings being judged do not dim a lamp, `refactor` reports every measured result, and lamp changes are recorded and measured (§6.2, §6.4, §11.4), since **0.22.0, 2026-12-17** (0.22.1: Node 26 in the sandbox, per-session mise defaults, a `sandbox.toolchain` alert, and no approval item for a fix waiting only on the delivery cap); less churn: new majors and version pins are standards off by default, a runtime moves to the nearest supported release, and a deferral waiting only for a date comes back only on new facts (§5.5, §6.6), since **0.23.0, 2026-12-18**; a rejection that names the findings not fixed blocks only those, a fix the repository's CI refused gets a repair turn with the CI's log, the sandbox takes its Node version from the CI's workflow, and a red CI on the line is an alert (§7.3, §10.1), since **0.24.0, 2026-12-28**; standing answers: a person answers a recurring reason for asking once per repository, and Lamplighter stops asking it there (§9.3), since **0.25.0, 2026-12-28**. Findings from forge issues and feedback (D10, §6.5) are
 **future**: only their schema hooks are in; those sections say so.
 
 ---
@@ -108,7 +108,7 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject
    a proposal that has not been delivered (waiting on CI, ready or held). It cannot approve,
-   merge, push or delete, and it never acts on a forge: a branch pushed only for CI is left on the
+   merge, push or delete, nor give a standing answer (§9.3), and it never acts on a forge: a branch pushed only for CI is left on the
    forge, and a delivered proposal is rejected only by a person in Activity, or the chat with a
    typed confirmation.
 10. **Diagnosable with every port broken.** No forge, no inference, no network: the app still boots,
@@ -760,7 +760,8 @@ link per check.
 **Auto-submit needs machine evidence**: the repository's CI passed (step 4), or, where it has no
 CI for the branch (`none`) or the gate is off, its tests ran in the sandbox (step 1). A repo with
 neither, or whose CI timed out or could not be read, validates without it, and its proposals are
-**never auto-submitted**, whatever the switch says.
+**never auto-submitted**, whatever the switch says. One thing stands in for missing evidence, and
+only where nothing ran at all: a person's standing answer for that repository (§9.3).
 
 ### 7.4 Batching
 
@@ -932,6 +933,40 @@ also judges how it lands, with `judge_landing` before `finish`:
   again. A report item does not count toward the attention cap.
 - In the in-repo file (§5.4), `auto` ranks between `pr` and `push`: a repository may narrow the
   operator's `push` to `auto`, or `auto` to `pr`, never `auto` to `push`.
+
+### 9.3 Standing answers
+
+*Built 2026-12-28 (0.25.0).* On a repository where a person approves every fix nothing could test,
+the asking is noise. A **standing answer** is that person's answer to one recurring reason for
+asking, on one repository, applied until it is withdrawn (`standing/`, table `standing_answers`).
+Nothing reads the fix to guess what the person would click, and nothing switches by itself.
+
+| Reason | With the answer | Never covered |
+|---|---|---|
+| `untested`: neither CI nor tests ran on the fix (§7.3) | pushed without asking, at the pace of the hourly delivery cap | CI that failed, timed out or could not be read |
+| `failed-fix`: a fix failed and its findings are blocked | retried **once** per input, then the alert is marked seen | a fix a person rejected or reverted, an overhaul |
+
+An answer never spreads to another reason or repository. Questions (§6.6) are not covered.
+
+- **Giving one** is a person's (invariant 9): *Approve, and always on this repo* beside Approve, from
+  the first time, which also releases the untested fixes already waiting there; *Always retry once
+  here* on a blocked alert; or the chat, with a typed confirmation. After 5 plain answers in a row
+  for one reason on one repository, Lamplighter **offers** to take over. After a no, it offers again
+  only after 20 more. A rejection, a revert or a withdrawal starts the count over.
+- **It replaces missing evidence, nothing else.** An untested fix still asks when its check does not
+  auto-submit, its delivery is not `push`, the repository's own file requires approval (§5.4), the
+  diff is over the size cap of §9.2, or it is sensitive and the repository is not private. The item
+  says which.
+- **It pauses while the line's CI is red** (`repos.line_ci`, read by the watch of §7.3) and resumes
+  by itself when it passes. It follows the CI, not the alert: marking `ci.line` seen does not resume it.
+- **Reverting** a fix that was pushed under one withdraws it, and Activity says so. *Ask me again* on
+  the repository page withdraws it too, as may the MCP. There is no expiry.
+- **What went out under it stays visible**: the pushed item says nothing tested the fix, and the
+  repository page lists the answer, who gave it, when, on which fix, and every fix pushed under it.
+- **CI ends the question for good**, so it is offered beside the button: *Set up CI here*, or *Run CI
+  on Lamplighter's branches* when workflows exist but report nothing on them. It admits a `build`
+  finding asking for a run on pushes to `lamplighter/**`; a `pull_request` trigger alone would not
+  do, since a fix delivered as a push is a branch with no pull request.
 
 ---
 
@@ -1144,8 +1179,8 @@ The administrator chat on the front page reuses the Touchstone/Newsdesk loop as 
 backend owns the loop and the tools, the model picks one tool per step, every step is a stored
 row, bounded calls and clock. It has the MCP's tools plus the decisive ones (approve, merge,
 push, revert, delete branch), each requiring a typed confirmation. **v1:** the chat-only tools are
-`approve_proposal` (which delivers, so it is also how a proposal is pushed), `merge_branch` and
-`revert_push` (`tools/admin.ts`). There is no separate push or delete-branch tool; branches are
+`approve_proposal` (which delivers, so it is also how a proposal is pushed), `merge_branch`,
+`revert_push` and `give_standing_answer` (`tools/admin.ts`). There is no separate push or delete-branch tool; branches are
 deleted by delivery itself (§9).
 
 ### 11.3 Admin MCP
@@ -1164,6 +1199,7 @@ deleted by delivery itself (§9).
 | `list_questions(repo?)`, `answer_question(id, answer, scope?)` | judgement on a question left to a person (§6.6): the answer is an option, free text or *no*; `scope` (`repo`, `group` or `fleet`, default `repo`) answers every finding grouped with it |
 | `set_policy(group|repo, id, prose)`, `set_check_settings(global|group|repo, id?, check, settings)` | configure |
 | `add_repo` | registry |
+| `list_standing_answers(repo?)`, `withdraw_standing_answer(id, reason?)` | read, and stop, a standing answer (§9.3). Giving one is chat-only, with a typed confirmation |
 
 `reject_proposal(id, reason)` for an undelivered proposal. No approve, merge, push, delete or revert (invariant 9):
 those are the chat-only tools of §11.2.

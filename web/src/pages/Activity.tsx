@@ -5,6 +5,7 @@ import { ago, api, AWAITING_KINDS, type ActivityItem } from '../api'
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from '../components/ui'
 import { ProposalActions } from './Proposal'
 import { QuestionsCard } from '../components/Questions'
+import { OffersCard } from '../components/Standing'
 
 const KIND: Record<ActivityItem['kind'], { label: string; tone: 'amber' | 'blue' | 'green' | 'red' | 'violet' | 'stone' }> = {
   'proposal-ready': { label: 'awaiting approval', tone: 'amber' },
@@ -54,13 +55,14 @@ function ItemActions({ item, onDone }: { item: ActivityItem; onDone: () => void 
     mutationFn: () => (blockedAlert ? api.dismissBlocked(item.repo_key!, item.check_kind!, note) : api.dismissReport(item.ref_id!, note)),
     onSuccess: onDone,
   })
-  const retry = useMutation({ mutationFn: () => api.retryCheck(item.repo_key!, item.check_kind!, note), onSuccess: onDone })
+  const retry = useMutation({ mutationFn: (always: boolean) => api.retryCheck(item.repo_key!, item.check_kind!, note, always), onSuccess: onDone })
   const busy = ack.isPending || dismiss.isPending || retry.isPending
   return (
     <>
       <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); ack.mutate() }}>
         <input className={`${inputCls} !w-36`} placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-        {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate()} title="Make the findings this failed fix blocked eligible again and ask for a fix now; the note goes to the next author. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
+        {failedFix && <Button type="button" disabled={busy} onClick={() => retry.mutate(false)} title="Make the findings this failed fix blocked eligible again and ask for a fix now; the note goes to the next author. Do it once the cause is gone, or it fails the same way.">Retry</Button>}
+        {blockedAlert && <Button type="button" variant="ghost" disabled={busy} onClick={() => retry.mutate(true)} title="Retry this, and from now on retry every failed fix on this repository once without asking; one that fails again is marked seen. Undo it on the repository's page.">Always retry once here</Button>}
         <Button type="submit" variant={failedFix ? 'ghost' : undefined} disabled={busy}
           title={overhaul ? 'Keep its findings as known work (blocked until their code changes)' : failedFix ? 'Close the alert; its findings stay blocked until their code changes' : undefined}>
           {item.kind === 'report' && !overhaul ? 'Mark read' : 'Mark seen'}
@@ -81,6 +83,7 @@ function OpenItemActions({ item, isProposal }: { item: ActivityItem; isProposal:
     void qc.invalidateQueries({ queryKey: ['activity'] })
     void qc.invalidateQueries({ queryKey: ['overview'] })
     void qc.invalidateQueries({ queryKey: ['repo'] })
+    void qc.invalidateQueries({ queryKey: ['standing'] })
     void qc.invalidateQueries({ queryKey: ['proposal', item.ref_id] })
   }
   return (
@@ -101,10 +104,10 @@ export function Item({ item }: { item: ActivityItem }) {
   const title = itemTitle(item, isProposal, isOverhaul(item))
   return (
     <li className="py-1.5">
-      <div className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <span className="shrink-0"><Badge tone={KIND[item.kind].tone}>{KIND[item.kind].label}</Badge></span>
         {item.sensitive ? <span className="shrink-0"><Badge tone="red">sensitive</Badge></span> : null}
-        <span className="min-w-0 basis-full md:basis-auto md:flex-1 md:truncate font-medium" title={item.body || item.title}>
+        <span className="min-w-0 basis-full md:basis-auto md:flex-1 md:min-w-[18rem] md:truncate font-medium" title={item.body || item.title}>
           {item.body ? <button className="mr-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200" onClick={() => setOpen(!open)} aria-label={open ? 'Hide details' : 'Show details'}>{open ? '▾' : '▸'}</button> : null}
           {title}
         </span>
@@ -136,6 +139,7 @@ export default function Activity() {
   const items = tab === 'action' ? awaiting : tab === 'log' ? records : all
   const count = (t: Tab) => (t === 'action' ? awaiting.length : t === 'log' ? records.length : null)
   const questions = useQuery({ queryKey: ['questions'], queryFn: () => api.questions(), refetchInterval: 30000, enabled: tab === 'action' })
+  const standing = useQuery({ queryKey: ['standing'], queryFn: api.standing, refetchInterval: 30000, enabled: tab === 'action' })
   return (
     <div className="space-y-4 max-w-6xl">
       <div className="flex items-center justify-between">
@@ -149,6 +153,7 @@ export default function Activity() {
         </div>
       </div>
       <ErrorNote error={q.error} />
+      {tab === 'action' && <OffersCard offers={standing.data?.offers ?? []} refresh={() => { void standing.refetch(); void q.refetch() }} />}
       {tab === 'action' && <QuestionsCard questions={questions.data ?? []} refresh={() => void questions.refetch()} />}
       <Card title={TABS[tab].title}>
         {q.data && items.length === 0 ? <Empty>{TABS[tab].empty}</Empty> : (

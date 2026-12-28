@@ -13,6 +13,7 @@ import { enqueueRound } from '../scheduler/index.js'
 import { maybePropose, retryFix, retryOneFinding } from '../sessions/engine.js'
 import { checkForge, writeAccess } from '../repos/access.js'
 import { deliver, getProposal, mergeBranch, rejectProposal, revertPush } from '../delivery/index.js'
+import { giveAnswer, offers, releaseUntested, STANDING_REASONS, standingAnswers, withdrawAnswer } from '../standing/index.js'
 import { qualityReport } from '../quality/index.js'
 import { usageSummary } from '../usage/index.js'
 
@@ -348,6 +349,35 @@ export const ADMIN_TOOLS: AdminTool[] = [
       }
       const p = await rejectProposal(app, id, reason, caller, { forge: caller !== 'mcp' })
       return { id: p.id, state: p.state }
+    },
+  }),
+  tool({
+    name: 'list_standing_answers', title: 'Standing answers', scope: 'both', readOnly: true,
+    description:
+      'Standing answers in force (§9.3), per repository: untested (push fixes that neither CI nor tests ran on) and failed-fix (retry a failed fix once, then mark it seen), with what was pushed under each, and the offers waiting for a person’s yes or no.',
+    schema: z.object({ repo: z.string().optional() }),
+    async run(app, { repo }) {
+      return { answers: standingAnswers(app, repo), offers: offers(app, repo) }
+    },
+  }),
+  tool({
+    name: 'withdraw_standing_answer', title: 'Withdraw a standing answer', scope: 'both',
+    description: 'Stop applying a standing answer: Lamplighter asks a person again. Giving one is only for a person, in the UI or the chat.',
+    schema: z.object({ id: z.string(), reason: z.string().max(800).optional() }),
+    async run(app, { id, reason }, caller) {
+      const r = withdrawAnswer(app, id, caller, reason)
+      return { id: r.id, repo: r.repo_key, reason: r.reason, withdrawn_at: r.withdrawn_at }
+    },
+  }),
+  tool({
+    name: 'give_standing_answer', title: 'Give a standing answer', scope: 'chat',
+    description:
+      'Answer a recurring ask once for a repository (§9.3): untested pushes fixes that neither CI nor tests ran on, those waiting included; failed-fix retries a failed fix once, then marks it seen. Decisive: needs typed confirmation (the repository key).',
+    schema: z.object({ repo: z.string(), reason: z.enum(STANDING_REASONS) }),
+    confirm: ({ repo }) => repo,
+    async run(app, { repo, reason }, caller) {
+      const r = giveAnswer(app, repo, reason, caller)
+      return { id: r.id, repo, reason, released: reason === 'untested' ? await releaseUntested(app, repo) : 0 }
     },
   }),
   tool({

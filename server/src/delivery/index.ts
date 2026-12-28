@@ -7,10 +7,11 @@ import { apiFor } from '../forges/auth.js'
 import { assertCanDeliver, commitIdentity, deliveryBlocker } from '../repos/access.js'
 import { git } from '../forges/gitcli.js'
 import { asOwnBranch, TRAILER_CHECK, TRAILER_ROUND } from '../forges/refs.js'
-import { addItem, alertBlocked, openItemFor, recordOverride, resolveFor } from '../activity/index.js'
+import { addItem, alertBlocked, openItemFor, recordOverride, resolveFor, type AskReason } from '../activity/index.js'
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
 import { deleteOwnBranch, fastForwardLine, LineMovedError, pushOwnBranch } from '../repos/push.js'
 import { renderMechanical, type Mechanical } from '../sandbox/validate.js'
+import { BY_STANDING, untestedAnswer, withdrawOnRevert, type StandingRow } from '../standing/index.js'
 import type { CiCheck, CiStatus } from '../forges/types.js'
 
 /**
@@ -194,6 +195,9 @@ export interface ProposalRow {
   auto_waiting: number
   /** JSON `CiGate`, once the CI gate ran or started. */
   ci: string | null
+  /** Who delivered it (`auto`: auto-submit), and the standing answer it was pushed under (§9.3). */
+  delivered_by: string | null
+  standing_id: string | null
   error: string | null
   created_at: string
   updated_at: string
@@ -216,10 +220,10 @@ function setState(app: App, id: string, state: ProposalState, extra: { error?: s
 }
 
 /** The proposal's change is on the line: its findings are fixed and its item is done. */
-function markLanded(app: App, p: ProposalRow, resolution: string) {
+function markLanded(app: App, p: ProposalRow, resolution: string, by?: string) {
   setState(app, p.id, 'landed')
   releaseFindings(app, p, 'fixed', false)
-  resolveFor(app.db, p.id, resolution)
+  resolveFor(app.db, p.id, resolution, undefined, by)
 }
 
 /** The line moved under the proposal: its findings go back to admitted, without blocking a retry. */
@@ -265,7 +269,7 @@ function title(p: ProposalRow): string {
   return (p.summary ?? '').split('\n')[0]!.replace(/^#+\s*/, '').slice(0, 100) || `${p.check_kind} maintenance`
 }
 
-async function visibility(app: App, repo: RepoRow): Promise<RepoRow['visibility']> {
+export async function visibility(app: App, repo: RepoRow): Promise<RepoRow['visibility']> {
   const forge = forgeRow(app.db, repo.forge_id)
   if (forge.kind === 'git') return repo.visibility
   try {
@@ -470,29 +474,52 @@ async function offer(app: App, id: string): Promise<void> {
   const s = def ? settingsFor(app, repo, def) : undefined
   const ci = ciOf(p)
   let waiting = ''
+  let ask: AskReason = 'approval'
   if (s?.auto_submit) {
     // Passing validation is the approval only with machine evidence (§7.3): the repository's CI
     // passed, or, where the repository has no CI for the branch, its tests ran in the sandbox.
-    const ciPassed = ci?.state === 'success'
-    const noCi = !ci || ci.state === 'none'
-    if (!ciPassed && !(noCi && testsOf(p)?.ran)) {
-      waiting = ci && !noCi ? ` (not auto-submitted: CI ${ci.state}${ci.detail ? `, ${ci.detail}` : ''})` : ' (not auto-submitted: neither CI nor tests ran on it)'
-    } else {
-      const r = await autoSubmit(app, id)
+    // Where nothing ran, a person's standing answer for the repository stands in for it (§9.3).
+    const evidence = evidenceOf(p)
+    const { answer, held } = evidence === 'untested' ? await untestedAnswer(app, p) : {}
+    if (evidence === 'tested' || answer) {
+      const r = await autoSubmit(app, id, answer)
       // Held only by the hourly cap, it delivers itself on a later tick: nothing for a person to do.
       if (r === 'delivered' || r === CAP_WAIT) return
       waiting = r
+      ask = 'delivery'
+    } else if (evidence === 'untested') {
+      waiting = untestedNote(held)
+      ask = 'untested'
+    } else {
+      waiting = ` (not auto-submitted: CI ${ci!.state}${ci!.detail ? `, ${ci!.detail}` : ''})`
+      ask = 'ci-unread'
     }
   }
-  askPerson(app, p, waiting)
+  askPerson(app, p, waiting, ask)
+}
+
+/**
+ * What vouches for a validated fix besides the review: the repository's CI, or, where it has none
+ * for the branch, its tests in the sandbox (`tested`); nothing at all (`untested`); or a CI that
+ * timed out or could not be read (`ci-unread`), which is not the same as having none.
+ */
+export function evidenceOf(p: ProposalRow): 'tested' | 'untested' | 'ci-unread' {
+  const ci = ciOf(p)
+  if (ci?.state === 'success') return 'tested'
+  if (ci && ci.state !== 'none') return 'ci-unread'
+  return testsOf(p)?.ran ? 'tested' : 'untested'
+}
+
+function untestedNote(held?: string): string {
+  return ` (not auto-submitted: neither CI nor tests ran on it${held ? `; your standing answer does not cover it: ${held}` : ''})`
 }
 
 /** The approval item: once per proposal while it is open (the tick may come back to one many times). */
-function askPerson(app: App, p: ProposalRow, waiting: string) {
+function askPerson(app: App, p: ProposalRow, waiting: string, ask: AskReason) {
   if (openItemFor(app.db, p.id)) return
   const ci = ciOf(p)
   addItem(app.db, {
-    kind: 'proposal-ready', repo: p.repo_key, ref: p.id, sensitive: !!p.sensitive,
+    kind: 'proposal-ready', repo: p.repo_key, ref: p.id, sensitive: !!p.sensitive, ask,
     title: title(p),
     body: `${p.check_kind} · ${JSON.parse(p.finding_ids).length} finding(s) · delivery: ${p.delivery}${ci ? ` · CI: ${ci.state}` : ''}${waiting}${landingNote(p)}`,
   })
@@ -515,7 +542,7 @@ const CAP_WAIT = ' (auto-submit waiting on the hourly delivery cap)'
  * for a person (for the approval item). Waiting on the cap marks it, and the tick tries again; no
  * item is raised for it, since it needs no one (it was 200 of the week's 400 approval items).
  */
-async function autoSubmit(app: App, id: string): Promise<string> {
+async function autoSubmit(app: App, id: string, standing?: StandingRow): Promise<string> {
   const repo = getRepo(app.db, mustGet(app, id).repo_key)
   const blocker = deliveryBlocker(app, repo)
   if (blocker) return ` (auto-submit waiting: ${blocker})`
@@ -525,7 +552,7 @@ async function autoSubmit(app: App, id: string): Promise<string> {
   }
   app.db.prepare('UPDATE proposals SET auto_waiting = 0 WHERE id = ?').run(id)
   try {
-    await deliver(app, id, 'auto')
+    await deliver(app, id, standing ? BY_STANDING : 'auto', { standing })
     return 'delivered'
   } catch (err) {
     // The fix is validated; a failed push says nothing about it. It stays ready for a person.
@@ -541,9 +568,18 @@ export async function retryAutoSubmits(app: App): Promise<void> {
   for (const { id } of waiting) {
     if (deliveriesThisHour(app) >= app.config.current.schedule.deliveries_per_hour) return
     try {
-      const r = await autoSubmit(app, id)
+      const p = mustGet(app, id)
+      const untested = evidenceOf(p) === 'untested'
+      const { answer, held } = untested ? await untestedAnswer(app, p) : {}
+      if (untested && !answer) {
+        // The standing answer it waited under was withdrawn or paused meanwhile: it asks again.
+        app.db.prepare('UPDATE proposals SET auto_waiting = 0 WHERE id = ?').run(id)
+        askPerson(app, p, untestedNote(held), 'untested')
+        continue
+      }
+      const r = await autoSubmit(app, id, answer)
       // Something other than the cap stopped it (a failed push, no way to push): now it is a person's.
-      if (r !== 'delivered' && r !== CAP_WAIT) askPerson(app, mustGet(app, id), r)
+      if (r !== 'delivered' && r !== CAP_WAIT) askPerson(app, mustGet(app, id), r, 'delivery')
     } catch (err) {
       // autoSubmit rethrows only when the proposal left 'ready': log it and go on to the next one.
       logEvent(app.db, { level: 'warn', code: 'DELIVERY_FAILED', repo: getProposal(app.db, id)?.repo_key, message: `auto-submit retry for proposal ${id}: ${(err as Error).message}`, detail: { proposal: id } })
@@ -551,7 +587,7 @@ export async function retryAutoSubmits(app: App): Promise<void> {
   }
 }
 
-export async function deliver(app: App, id: string, by: string): Promise<ProposalRow> {
+export async function deliver(app: App, id: string, by: string, opts: { standing?: StandingRow } = {}): Promise<ProposalRow> {
   const p = mustGet(app, id)
   if (p.state !== 'ready' && p.state !== 'held') throw new Error(`proposal is ${p.state}, not ready`)
   if (!p.head_sha) throw new Error('proposal has no commit')
@@ -564,8 +600,8 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
     if (p.delivery === 'push') {
       await fastForwardLine(app.mirrors, repo, p.head_sha)
       await dropCiBranch(app, p, repo)
-      markLanded(app, p, 'delivered')
-      addItem(app.db, { kind: 'pushed', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Pushed to ${repo.line}: ${title(p)}`, body: `${p.head_sha.slice(0, 10)} fast-forwarded ${repo.line}. Revert is one click.${landingNote(p)}` })
+      markLanded(app, p, 'delivered', by)
+      addItem(app.db, { kind: 'pushed', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Pushed to ${repo.line}: ${title(p)}`, body: `${p.head_sha.slice(0, 10)} fast-forwarded ${repo.line}. Revert is one click.${opts.standing ? `\nUntested: neither CI nor tests ran on it. Pushed under your standing answer of ${opts.standing.given_at.slice(0, 10)}; reverting it withdraws that answer.` : evidenceOf(p) === 'untested' ? '\nUntested: neither CI nor tests ran on it.' : ''}${landingNote(p)}` })
     } else if (p.delivery === 'pr' && forge.kind !== 'git') {
       await pushOwnBranch(app.mirrors, repo, branch, p.head_sha)
       const api = apiFor(app.db, repo)
@@ -578,12 +614,12 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
         throw err
       }
       setState(app, id, 'submitted', { submitted_ref: JSON.stringify(pr) })
-      resolveFor(app.db, id, 'delivered')
+      resolveFor(app.db, id, 'delivered', undefined, by)
       addItem(app.db, { kind: 'pr-open', repo: repo.key, ref: id, url: pr.url, sensitive: !!p.sensitive, title: `PR #${pr.number}: ${title(p)}`, body: `Review it on the forge. Lamplighter follows it and cleans up its branch when it is merged or closed.${landingNote(p)}` })
     } else {
       await pushOwnBranch(app.mirrors, repo, branch, p.head_sha)
       setState(app, id, 'submitted', { submitted_ref: JSON.stringify({ branch }) })
-      resolveFor(app.db, id, 'delivered')
+      resolveFor(app.db, id, 'delivered', undefined, by)
       addItem(app.db, { kind: 'branch-open', repo: repo.key, ref: id, sensitive: !!p.sensitive, title: `Branch ${branch}: ${title(p)}`, body: `Pushed to ${repo.key}. Merge fast-forwards ${repo.line}; Close deletes the branch.${landingNote(p)}` })
     }
   } catch (err) {
@@ -595,6 +631,7 @@ export async function deliver(app: App, id: string, by: string): Promise<Proposa
     }
     throw err
   }
+  app.db.prepare('UPDATE proposals SET delivered_by = ?, standing_id = ? WHERE id = ?').run(by, opts.standing?.id ?? null, id)
   logEvent(app.db, { code: 'DELIVERED', repo: repo.key, message: `${p.check_kind} delivered as ${p.delivery} by ${by}`, detail: { proposal: id } })
   return mustGet(app, id)
 }
@@ -679,7 +716,7 @@ export async function mergeBranch(app: App, id: string, by: string): Promise<Pro
   }
   // Best effort: a leftover own branch is harmless; the merge is what gets recorded.
   await deleteOwnBranch(app.mirrors, repo, asOwnBranch(p.branch)).catch(() => undefined)
-  markLanded(app, p, 'merged')
+  markLanded(app, p, 'merged', by)
   recordOverride(app.db, { activity: openItemFor(app.db, id)?.id, proposed: { proposal: id }, decided: 'merged' })
   logEvent(app.db, { code: 'MERGED', repo: repo.key, message: `${p.check_kind} branch merged into ${repo.line} by ${by}`, detail: { proposal: id } })
   return mustGet(app, id)
@@ -700,7 +737,7 @@ export async function rejectProposal(app: App, id: string, reason: string, by: s
   recordOverride(app.db, { activity: item?.id, proposed: { proposal: id, summary: p.summary }, decided: 'rejected', reason })
   setState(app, id, 'rejected', { error: reason || undefined })
   releaseFindings(app, p, 'admitted', true)
-  resolveFor(app.db, id, 'rejected', reason)
+  resolveFor(app.db, id, 'rejected', reason, by)
   logEvent(app.db, { code: 'REJECTED', repo: repo.key, message: `${p.check_kind} proposal rejected by ${by}: ${reason}`, detail: { proposal: id } })
   return mustGet(app, id)
 }
@@ -731,7 +768,8 @@ export async function revertPush(app: App, id: string, by: string): Promise<Prop
   const t = now()
   for (const fid of JSON.parse(p.finding_ids) as string[]) returnToAdmitted(app.db, fid, { block: true, attempt: p.id, t })
   recordOverride(app.db, { activity: openItemFor(app.db, id)?.id, proposed: { proposal: id }, decided: 'reverted' })
-  resolveFor(app.db, id, 'reverted')
+  resolveFor(app.db, id, 'reverted', undefined, by)
+  withdrawOnRevert(app, p, title(p), by)
   logEvent(app.db, { code: 'REVERTED', repo: repo.key, message: `${p.check_kind} push reverted by ${by}`, detail: { proposal: id } })
   return mustGet(app, id)
 }

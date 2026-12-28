@@ -129,6 +129,31 @@ export interface Question {
   findings: { id: string; repo: string; group: string; title: string; severity: string; anchor: string; rationale: string; at: string }[]
 }
 
+/** A recurring reason for asking that a person can answer once for a repository (§9.3). */
+export type StandingReason = 'untested' | 'failed-fix'
+
+export interface StandingAnswer {
+  id: string
+  repo: string
+  reason: StandingReason
+  text: string
+  given_by: string
+  given_at: string
+  proposal_id: string | null
+  /** Why it is not applied right now. */
+  paused?: string
+  /** Untested fixes pushed under it: how many, and the latest. */
+  pushed: number
+  pushes: { id: string; title: string; check: string; state: string; at: string }[]
+}
+
+export interface StandingOffer {
+  repo: string
+  reason: StandingReason
+  text: string
+  count: number
+}
+
 export type QuestionAnswer = { option: string } | { text: string } | { no: string }
 
 export interface Finding {
@@ -235,6 +260,8 @@ export interface ProposalRow {
   ci?: CiGate | null
   /** Delivery auto: how the validator judged it should land (§9.2). */
   landing?: Landing | null
+  /** Set when it asks because neither CI nor tests ran on it: what can be answered once for the repository. */
+  untested?: { always: boolean; waiting: number; held?: string; given: boolean; has_ci: boolean } | null
   findings?: { id: string; title: string; anchor: string; category: string; severity: string; state: string }[]
   write?: WriteAccess
   created_at: string
@@ -316,6 +343,7 @@ export interface RepoDetail extends RepoSummary {
   remote_url: string
   /** Questions this repo's deferrals wait on, grouped with the same question elsewhere. */
   questions: Question[]
+  standing: { answers: StandingAnswer[]; offers: StandingOffer[] }
   policy: string
   settings: { checks?: Record<string, Partial<CheckSettings>> }
   group: Group
@@ -536,7 +564,7 @@ export const api = {
   patchRepo: (key: string, b: Record<string, unknown>) => request(`/api/v1/repos/${encodeURIComponent(key)}`, { method: 'PATCH', json: b }),
   deleteRepo: (key: string) => request(`/api/v1/repos/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   requestRound: (key: string, check: string, scope: 'full' | 'diff' = 'full') => request(`/api/v1/repos/${encodeURIComponent(key)}/rounds`, { method: 'POST', json: { check, scope } }),
-  retryCheck: (key: string, check: string, note?: string) => request<{ unblocked: number; result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}/retry`, { method: 'POST', json: note?.trim() ? { note } : {} }),
+  retryCheck: (key: string, check: string, note?: string, always = false) => request<{ unblocked: number; result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}/retry`, { method: 'POST', json: { ...(note?.trim() && { note }), ...(always && { always }) } }),
   dismissBlocked: (key: string, check: string, reason: string) => request<{ dismissed: number }>(`/api/v1/repos/${encodeURIComponent(key)}/checks/${check}/dismiss-blocked`, { method: 'POST', json: { reason } }),
   requestFix: (key: string, check: string) => request<{ result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/fix`, { method: 'POST', json: { check } }),
   fetchRepo: (key: string) => request(`/api/v1/repos/${encodeURIComponent(key)}/fetch`, { method: 'POST' }),
@@ -550,7 +578,11 @@ export const api = {
     request<{ taken: string[]; dismissed: string[]; policy_line?: string }>(`/api/v1/findings/${id}/answer`, { method: 'POST', json: { answer, scope } }),
   round: (id: string) => request<RoundRow>(`/api/v1/rounds/${id}`),
   proposal: (id: string) => request<ProposalRow>(`/api/v1/proposals/${id}`),
-  approve: (id: string) => request(`/api/v1/proposals/${id}/approve`, { method: 'POST' }),
+  approve: (id: string, always = false) => request(`/api/v1/proposals/${id}/approve`, { method: 'POST', json: { always } }),
+  standing: () => request<{ answers: StandingAnswer[]; offers: StandingOffer[] }>('/api/v1/standing'),
+  replyStanding: (key: string, reason: StandingReason, answer: 'yes' | 'no') => request<{ given: boolean; released: number }>(`/api/v1/repos/${encodeURIComponent(key)}/standing`, { method: 'POST', json: { reason, answer } }),
+  withdrawStanding: (id: string) => request(`/api/v1/standing/${id}`, { method: 'DELETE' }),
+  requestCi: (key: string) => request<{ finding: string; result: string }>(`/api/v1/repos/${encodeURIComponent(key)}/ci`, { method: 'POST' }),
   reject: (id: string, reason: string) => request(`/api/v1/proposals/${id}/reject`, { method: 'POST', json: { reason } }),
   merge: (id: string) => request(`/api/v1/proposals/${id}/merge`, { method: 'POST' }),
   revert: (id: string) => request(`/api/v1/proposals/${id}/revert`, { method: 'POST' }),

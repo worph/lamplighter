@@ -358,4 +358,40 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX lamp_transitions_repo ON lamp_transitions(repo_key, check_kind, at);`,
   // A fix the repository's CI refused gets its own repair turn, whatever validation used (§7.3).
   `ALTER TABLE proposals ADD COLUMN ci_repairs INTEGER NOT NULL DEFAULT 0;`,
+  // 0.25.0, standing answers (§9.3): a person's answer to a recurring reason for asking, per
+  // repository. Items keep why they asked (`ask`) and who answered (`resolved_by`), and proposals who
+  // delivered them, which until now only the trimmed event log said: the past is read back from it.
+  // `line_ci` is the last verdict of the line's own CI, and `auto_retried` the input a failed
+  // finding had its one automatic retry on.
+  `CREATE TABLE standing_answers (
+     id TEXT PRIMARY KEY,
+     repo_key TEXT NOT NULL REFERENCES repos(key) ON DELETE CASCADE,
+     reason TEXT NOT NULL CHECK (reason IN ('untested','failed-fix')),
+     given_by TEXT NOT NULL,
+     given_at TEXT NOT NULL,
+     proposal_id TEXT,
+     withdrawn_at TEXT,
+     withdrawn_by TEXT,
+     withdrawn_why TEXT
+   );
+   CREATE UNIQUE INDEX standing_active ON standing_answers(repo_key, reason) WHERE withdrawn_at IS NULL;
+   CREATE TABLE standing_declined (
+     repo_key TEXT NOT NULL REFERENCES repos(key) ON DELETE CASCADE,
+     reason TEXT NOT NULL,
+     at TEXT NOT NULL,
+     PRIMARY KEY (repo_key, reason)
+   );
+   ALTER TABLE activity ADD COLUMN ask TEXT;
+   ALTER TABLE activity ADD COLUMN resolved_by TEXT;
+   ALTER TABLE proposals ADD COLUMN delivered_by TEXT;
+   ALTER TABLE proposals ADD COLUMN standing_id TEXT;
+   ALTER TABLE repos ADD COLUMN line_ci TEXT;
+   ALTER TABLE findings ADD COLUMN auto_retried TEXT;
+   UPDATE proposals SET delivered_by = (
+     SELECT substr(e.message, instr(e.message, ' by ') + 4) FROM events e
+      WHERE e.code = 'DELIVERED' AND e.detail LIKE '%"proposal":"' || proposals.id || '"%' ORDER BY e.id DESC LIMIT 1);
+   UPDATE activity SET ask = 'untested' WHERE kind = 'proposal-ready' AND body LIKE '%neither CI nor tests ran on it%';
+   UPDATE activity SET resolved_by = (SELECT delivered_by FROM proposals WHERE id = activity.ref_id)
+    WHERE kind = 'proposal-ready' AND resolution = 'delivered';
+   UPDATE activity SET resolved_by = substr(reason, 12) WHERE kind = 'alert' AND resolution = 'retried' AND reason LIKE 'retried by %';`,
 ]

@@ -24,7 +24,7 @@ function alertRed(app: App, repo: RepoRow, sha: string, failing: CiCheck[]): voi
     `The repository's CI fails on ${repo.line} at ${sha}:`,
     ...failing.map((c) => `- ${c.name}${c.url ? ` (${c.url})` : ''}`),
     '',
-    'A check already red on the line is not held against a fix, so fixes keep landing on top of it. This closes by itself once the CI passes.',
+    'A check already red on the line is not held against a fix, so tested fixes keep landing on top of it; untested ones ask you, even under a standing answer. This closes by itself once the CI passes.',
   ].join('\n')
   const open = app.db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key = ?").get(MAIN_CI_ALERT, repo.key) as { id: string } | undefined
   if (open) {
@@ -49,6 +49,9 @@ export async function watchLines(app: App, seen: LineCiSeen): Promise<void> {
       const api = apiFor(app.db, repo)
       if (!api.ciStatus) continue
       const status = await api.ciStatus(repo.owner, repo.name, sha)
+      // Kept apart from the alert, which *Mark seen* closes while the line is still red: a red line
+      // pauses the standing answer for untested fixes (§9.3).
+      if ((status.state === 'failure' || status.state === 'success') && status.state !== repo.line_ci) app.db.prepare('UPDATE repos SET line_ci = ? WHERE key = ?').run(status.state, repo.key)
       if (status.state === 'failure') alertRed(app, repo, sha, status.checks.filter((c) => c.state === 'failure'))
       else if (status.state === 'success') resolveAlerts(app.db, [MAIN_CI_ALERT], 'recovered', `CI passes on ${sha.slice(0, 10)}`, repo.key)
       seen.set(repo.key, { sha, quiet: status.state === 'success' || status.state === 'none' ? quiet + 1 : 0 })

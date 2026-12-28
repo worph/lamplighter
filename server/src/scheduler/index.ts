@@ -7,6 +7,7 @@ import { pollCi, pollPullRequests, retryAutoSubmits } from '../delivery/index.js
 import { checkAllForges } from '../repos/access.js'
 import { openAlert, recoverBlockedAlerts, recoverJobAlerts } from '../activity/index.js'
 import { runArbitration } from '../admission/arbiter.js'
+import { applyFailedFixAnswers, releaseUntested } from '../standing/index.js'
 import { sweepUntil } from '../admission/until.js'
 import { recordLamps } from '../repos/lamps.js'
 import { watchLines, type LineCiSeen } from '../repos/mainci.js'
@@ -279,6 +280,14 @@ export class Scheduler {
         this.lastCiPoll = Date.now()
         // Best effort: pollCi logs per-proposal failures itself; the next due tick tries again.
         await pollCi(this.app).catch(() => undefined)
+      }
+      // Standing answers (§9.3): untested fixes one now covers join the auto-submits below, and
+      // failed fixes get their one retry. A failure here must not stop the rest of the tick.
+      await releaseUntested(this.app).catch((err) => this.reportFailure('STANDING_FAILED', err))
+      try {
+        applyFailedFixAnswers(this.app)
+      } catch (err) {
+        this.reportFailure('STANDING_FAILED', err)
       }
       // Best effort: retryAutoSubmits logs each failed delivery itself; the next tick tries again.
       await retryAutoSubmits(this.app).catch(() => undefined)

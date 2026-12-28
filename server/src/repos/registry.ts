@@ -27,6 +27,8 @@ export interface RepoRow {
   created_at: string
   /** JSON `RepoConfig`: `.lamplighter/config.yaml` at the last fetched head (repos/inrepo.ts). */
   repo_config: string | null
+  /** The last verdict of the line's own CI (`watchLines`); null before the first one. */
+  line_ci: 'failure' | 'success' | null
 }
 
 export interface GroupRow {
