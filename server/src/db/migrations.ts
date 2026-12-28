@@ -356,4 +356,6 @@ export const MIGRATIONS: string[] = [
    );
    CREATE INDEX lamp_transitions_at ON lamp_transitions(at);
    CREATE INDEX lamp_transitions_repo ON lamp_transitions(repo_key, check_kind, at);`,
+  // A fix the repository's CI refused gets its own repair turn, whatever validation used (§7.3).
+  `ALTER TABLE proposals ADD COLUMN ci_repairs INTEGER NOT NULL DEFAULT 0;`,
 ]

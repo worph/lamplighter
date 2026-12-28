@@ -19,7 +19,7 @@ export const TOOLS_DIR = '/opt/tools'
  * that ran `mise use -g` once changed the toolchain of every later session.
  */
 export const MISE_GLOBAL_CONFIG = '/tmp/.mise-global.toml'
-export const MISE_DEFAULTS = '[tools]\nnode = "lts"\npython = "3.12"\n'
+export const miseDefaults = (node: string | null) => `[tools]\nnode = "${node ?? 'lts'}"\npython = "3.12"\n`
 const LOG_MAX = '10m'
 const REPORT_LOG_MAX = '64m'
 

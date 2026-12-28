@@ -9,6 +9,7 @@ import { openAlert, recoverBlockedAlerts, recoverJobAlerts } from '../activity/i
 import { runArbitration } from '../admission/arbiter.js'
 import { sweepUntil } from '../admission/until.js'
 import { recordLamps } from '../repos/lamps.js'
+import { watchLines, type LineCiSeen } from '../repos/mainci.js'
 import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
 
 /**
@@ -29,6 +30,8 @@ const AUTH_CHECK_MS = 30 * 60_000
 const PR_POLL_MS = 5 * 60_000
 /** How often proposals waiting on the repository's CI ask the forge for its verdict. */
 const CI_POLL_MS = 60_000
+/** How often the CI of each repository's line is read (a green commit only a few times, §7.3). */
+const LINE_CI_MS = 10 * 60_000
 /** The most repos fetched in one tick, so a large fleet does not stall the tick. */
 const MAX_POLLS_PER_TICK = 20
 /** How often deferrals are checked for what they wait for (§6.6). */
@@ -180,6 +183,9 @@ export class Scheduler {
   private lastAuthCheck = 0
   /** The credential re-check in flight, if any: it runs beside the tick, never inside it. */
   private authCheck: Promise<void> | undefined
+  private lastLineCi = 0
+  private lineCi: Promise<void> | undefined
+  private readonly lineCiSeen: LineCiSeen = new Map()
 
   constructor(private readonly app: App) {
     // A job that was running when the process died never finished: put it back in line.
@@ -253,6 +259,15 @@ export class Scheduler {
           .catch(() => undefined)
           .finally(() => {
             this.authCheck = undefined
+          })
+      }
+      // Beside the tick for the same reason: it asks the forge about every repo's line.
+      if (!this.lineCi && Date.now() - this.lastLineCi > LINE_CI_MS) {
+        this.lastLineCi = Date.now()
+        this.lineCi = watchLines(this.app, this.lineCiSeen)
+          .catch((err) => this.reportFailure('LINE_CI_FAILED', err))
+          .finally(() => {
+            this.lineCi = undefined
           })
       }
       if (Date.now() - this.lastPrPoll > PR_POLL_MS) {

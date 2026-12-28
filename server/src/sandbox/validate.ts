@@ -156,12 +156,14 @@ export async function mechanical(app: App, repo: RepoRow, base: string, head: st
   if (!env.test.length) return { ran: false, ok: true, reason: 'the repository declares no test command and none was detected', results: [] }
   const image = env.image ?? app.config.current.sandbox.base_image
 
-  const baseOut: (CommandOutcome | undefined)[] = env.test.map((c) => cached(app, repo.key, base, c, image))
+  // An outcome is only reused under the toolchain it ran with.
+  const toolchain = env.node ? `${image} node@${env.node}` : image
+  const baseOut: (CommandOutcome | undefined)[] = env.test.map((c) => cached(app, repo.key, base, c, toolchain))
   const missing = env.test.filter((_, i) => !baseOut[i])
   if (missing.length) {
     const fresh = await runAt(app, repo, base, env, missing)
     missing.forEach((c, i) => {
-      remember(app, repo.key, base, c, image, fresh[i]!)
+      remember(app, repo.key, base, c, toolchain, fresh[i]!)
       baseOut[env.test.indexOf(c)] = fresh[i]
     })
   }

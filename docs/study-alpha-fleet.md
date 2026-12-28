@@ -233,6 +233,7 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 
 - **R8. Watch `main` after a push.** A failed or overrunning run raises an Activity alert, pauses pushes to that
   repository and offers the revert; a broken build puts the lamps out, so a red is never shown as green.
+  *Partly built in 0.24.0:* the alert (architecture §7.3 step 4). Pausing pushes, the revert offer and the lamp are not.
 - **R9. CI in the flow where it exists.** Show on the lamp when the repository's CI never runs on Lamplighter's
   branches; put "Run CI on pull requests?" to a person by moving the date-deferred `missing-ci` findings (and other
   person-only categories deferred before 0.20.0) to `until: person`; build Dockerfile changes in the sandbox (Docker

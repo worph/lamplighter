@@ -127,6 +127,48 @@ export class GitHubForge extends RestForge implements ForgeApi {
     ]
     return foldCi(checks)
   }
+
+  /**
+   * The end of each failing Actions job's log (needs Actions: read on a fine-grained token), or
+   * the check's failure annotations where the log is refused or the check is another app's.
+   */
+  async ciFailure(owner: string, name: string, sha: string, failing: string[]): Promise<string | undefined> {
+    const { check_runs } = await this.req<{ check_runs: { id: number; name: string; app?: { slug?: string } | null }[] }>(`/repos/${owner}/${name}/commits/${sha}/check-runs?per_page=100`)
+    const runs = check_runs.filter((r) => failing.includes(r.name)).slice(0, CI_LOG_JOBS)
+    const parts: string[] = []
+    for (const r of runs) {
+      const log = r.app?.slug === 'github-actions' ? await this.jobLog(owner, name, r.id) : ''
+      const text = log ? logTail(log, Math.floor(CI_LOG_CHARS / runs.length)) : await this.annotations(owner, name, r.id)
+      if (text) parts.push(`${r.name}:\n\n\`\`\`\n${text}\n\`\`\``)
+    }
+    return parts.length ? parts.join('\n\n') : undefined
+  }
+
+  private async jobLog(owner: string, name: string, job: number): Promise<string> {
+    try {
+      const res = await this.fetchImpl(`${this.api}/repos/${owner}/${name}/actions/jobs/${job}/logs`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) })
+      return res.ok ? await res.text() : ''
+    } catch {
+      return ''
+    }
+  }
+
+  private async annotations(owner: string, name: string, run: number): Promise<string> {
+    const all = await this.req<{ path: string; start_line: number; annotation_level: string; title: string | null; message: string }[]>(`/repos/${owner}/${name}/check-runs/${run}/annotations`).catch(() => [])
+    return all.filter((a) => a.annotation_level === 'failure').map((a) => `${a.path}:${a.start_line} ${a.title ?? ''}\n${a.message}`).join('\n\n').slice(0, CI_LOG_CHARS)
+  }
+}
+
+/** The most failing jobs whose output is read, and the characters kept of it all together. */
+const CI_LOG_JOBS = 3
+const CI_LOG_CHARS = 6000
+
+/** A job log up to its last error (what follows is cleanup), without timestamps and colours. */
+export function logTail(log: string, max: number): string {
+  // eslint-disable-next-line no-control-regex
+  const lines = log.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ''))
+  const last = lines.map((l) => l.startsWith('##[error]')).lastIndexOf(true)
+  return (last < 0 ? lines : lines.slice(0, last + 1)).join('\n').trim().slice(-max)
 }
 
 function runConclusion(status: string, conclusion: string | null): CiCheck['state'] {

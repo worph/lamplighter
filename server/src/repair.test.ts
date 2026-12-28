@@ -13,7 +13,7 @@ import { getProposal } from './delivery/index.js'
 import { Mirrors } from './repos/mirror.js'
 import type { RepoRow } from './repos/registry.js'
 import { enqueueRound, Scheduler } from './scheduler/index.js'
-import { maybePropose, repairSubject, validate } from './sessions/engine.js'
+import { maybePropose, repairSubject, runAuthor, unfixedOnly, validate } from './sessions/engine.js'
 import { SessionRegistry } from './sessions/session.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-repair-'))
@@ -40,7 +40,10 @@ function fakeModel(category: string, opts: { rejectAlways?: boolean } = {}) {
       const text = messages.map((m) => m.content ?? '').join('\n')
       const answered = messages.some((m) => m.role === 'tool')
       res.setHeader('content-type', 'application/json')
-      if (/Your change was reviewed and rejected/.test(text)) {
+      if (/Your change failed the repository's CI/.test(text)) {
+        if (!answered) seen.push(/setItem of undefined/.test(text) ? 'ci-repair with log' : 'ci-repair')
+        res.end(JSON.stringify(answered ? call('finish', { summary: 'Made the test independent of localStorage.' }) : call('write_file', { path: 'README.md', content: '# fx\n\nWorks on CI.\n' })))
+      } else if (/Your change was reviewed and rejected/.test(text)) {
         if (!answered) seen.push('repair')
         res.end(JSON.stringify(answered ? call('finish', { summary: 'Removed the wrong sentence.' }) : call('write_file', { path: 'README.md', content: '# fx\n\nAccurate now.\n' })))
       } else if (/validator/.test(text)) {
@@ -119,6 +122,31 @@ describe('a rejected fix gets a repair turn', () => {
     const subject = execFileSync('git', ['--git-dir', mirror, 'log', '-1', '--format=%s', p.head_sha!], { encoding: 'utf8' }).trim()
     expect(subject).toBe('docs: fix (after review)')
     expect(origin).toBeTruthy()
+  })
+
+  it('a fix the CI refused is repaired with the log and validated again, even after validation used its turn', async () => {
+    const seed0 = new Checks(join(tmp(), 'checks'), seed)
+    const model = fakeModel(seed0.get('docs')!.categories[0]!)
+    servers.push(model.server)
+    const { app, db, head } = await setup(model)
+    await validate(app, getProposal(db, 'p1')!, 'test')
+    const first = getProposal(db, 'p1')!
+    expect(first.repairs).toBe(1)
+    db.prepare("UPDATE proposals SET state = 'ci', ci = ? WHERE id = 'p1'").run(JSON.stringify({ state: 'failure', sha: first.head_sha, branch_pushed: false, started_at: 'now', checks: [{ name: 'test', state: 'failure' }], failing: ['test'], log: 'setItem of undefined' }))
+    await runAuthor(app, { repo_key: 'f~r', check_kind: 'docs', trigger: 'ci' } as Parameters<typeof runAuthor>[1])
+    const p = getProposal(db, 'p1')!
+    expect(model.seen).toEqual(['review', 'repair', 'review', 'ci-repair with log', 'review'])
+    expect(p).toMatchObject({ state: 'ready', repairs: 2, ci_repairs: 1 })
+    expect(p.head_sha).not.toBe(first.head_sha)
+    expect(p.head_sha).not.toBe(head)
+  })
+
+  it('a rejection blocks only the findings it names, unless the change itself is at fault', () => {
+    const addressed = [{ id: 'f1' }, { id: 'f2' }]
+    expect(unfixedOnly([{ existing_id: 'f2' }], addressed)).toEqual(['f2'])
+    expect(unfixedOnly([{ existing_id: 'f2' }, {}], addressed)).toBeUndefined()
+    expect(unfixedOnly([{ existing_id: 'f9' }], addressed)).toBeUndefined()
+    expect(unfixedOnly([], addressed)).toBeUndefined()
   })
 
   it('the repair subject keeps the mark within 72 characters', () => {

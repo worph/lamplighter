@@ -160,12 +160,17 @@ export interface CiGate {
   checks: CiCheck[]
   /** Failing checks that fail on the base too: shown, not gating. */
   base_failing?: string[]
+  /** On `failure`: the checks held against the fix, and the end of their log when the forge gave it. */
+  failing?: string[]
+  log?: string
   detail?: string
 }
 
 export interface ProposalRow {
   /** Repair turns spent after validation rejected it (0.13.0). */
   repairs: number
+  /** Those of them that followed a CI failure: counted apart, so a turn validation used leaves one for the CI. */
+  ci_repairs: number
   /** Times it was replayed on a moved line (0.15.2). */
   rebases: number
   id: string
@@ -339,6 +344,11 @@ export async function pollCi(app: App): Promise<void> {
   for (const p of waiting) {
     try {
       const gate = ciOf(p)
+      // Refused already, waiting for its repair turn: make sure the job for it exists.
+      if (gate?.state === 'failure') {
+        queueCiRepair(app, p)
+        continue
+      }
       if (!gate) {
         await settleCi(app, p, { state: 'error', sha: p.head_sha ?? '', branch_pushed: false, started_at: now(), checks: [], detail: 'no CI record' })
         continue
@@ -372,7 +382,7 @@ async function judgeCi(app: App, p: ProposalRow, repo: RepoRow, api: ReturnType<
     const failing = status.checks.filter((c) => c.state === 'failure').map((c) => c.name)
     const onBase = await baseFailing(api, repo, p.base_sha)
     const own = failing.filter((n) => !onBase.has(n))
-    if (own.length) await ciFailed(app, p, repo, { ...next, state: 'failure' }, own)
+    if (own.length) await ciFailed(app, p, repo, api, { ...next, state: 'failure' }, own)
     else if (status.checks.some((c) => c.state === 'pending')) {
       if (elapsed >= cfg.timeout_min * 60_000) await settleCi(app, p, { ...next, state: 'timeout', base_failing: failing, detail: `CI still running after ${cfg.timeout_min} min` })
       else setCi(app, p.id, { ...next, base_failing: failing })
@@ -412,13 +422,44 @@ async function settleCi(app: App, p: ProposalRow, gate: CiGate) {
   await offer(app, p.id)
 }
 
-/** Red where the base was not: the proposal fails like a failed validation, and its branch goes. */
-async function ciFailed(app: App, p: ProposalRow, repo: RepoRow, gate: CiGate, failing: string[]) {
+/** Why a proposal the CI refused failed: the failing checks, with their links. */
+export function ciFailureReason(gate: CiGate): string {
+  const links = gate.checks.filter((c) => gate.failing?.includes(c.name)).map((c) => (c.url ? `${c.name} (${c.url})` : c.name))
+  return `CI failed on ${gate.sha.slice(0, 10)}: ${links.join(', ')}`
+}
+
+/** The proposal of this check the CI refused and whose repair turn has not started. */
+export function awaitingCiRepair(app: App, repo: string, check: string): ProposalRow | undefined {
+  return app.db
+    .prepare("SELECT * FROM proposals WHERE repo_key = ? AND check_kind = ? AND state = 'ci' AND json_extract(ci, '$.state') = 'failure' ORDER BY created_at LIMIT 1")
+    .get(repo, check) as ProposalRow | undefined
+}
+
+/** The repair is an author session, so it goes through the queue (slots, token budget) like one. */
+function queueCiRepair(app: App, p: ProposalRow): void {
+  if (app.db.prepare("SELECT 1 FROM queue WHERE job = 'author' AND repo_key = ? AND check_kind = ? AND state IN ('queued','running')").get(p.repo_key, p.check_kind)) return
+  app.db
+    .prepare("INSERT INTO queue (id, job, repo_key, check_kind, scope, foreground, tier, trigger, created_at) VALUES (?, 'author', ?, ?, 'full', 0, 2, 'ci', ?)")
+    .run(newId('q'), p.repo_key, p.check_kind, now())
+  app.kick()
+}
+
+/**
+ * Red where the base was not: the author gets a repair turn with the CI's log while one is left
+ * (the proposal stays in `ci` until it starts), else the proposal fails like a failed validation.
+ * Either way its branch goes: a repaired one is pushed again.
+ */
+async function ciFailed(app: App, p: ProposalRow, repo: RepoRow, api: ReturnType<typeof apiFor>, gate: CiGate, failing: string[]) {
   // Best effort: a leftover own branch is harmless; the CI's logs stay on the forge under the commit.
   await deleteOwnBranch(app.mirrors, repo, asOwnBranch(p.branch)).catch(() => undefined)
-  setCi(app, p.id, { ...gate, branch_pushed: false })
-  const links = gate.checks.filter((c) => failing.includes(c.name)).map((c) => (c.url ? `${c.name} (${c.url})` : c.name))
-  failProposal(app, p.id, `CI failed on ${gate.sha.slice(0, 10)}: ${links.join(', ')}`)
+  const repair = p.ci_repairs < app.config.current.schedule.repair_turns
+  // Best effort: without its log the author still knows which checks failed.
+  const log = repair ? await api.ciFailure?.(repo.owner, repo.name, gate.sha, failing).catch(() => undefined) : undefined
+  const refused: CiGate = { ...gate, branch_pushed: false, failing, ...(log ? { log } : {}) }
+  setCi(app, p.id, refused)
+  if (!repair) return failProposal(app, p.id, ciFailureReason(refused))
+  logEvent(app.db, { level: 'warn', code: 'CI_FAILURE', repo: repo.key, message: `${p.check_kind} proposal: ${ciFailureReason(refused)}; a repair turn is queued`, detail: { proposal: p.id } })
+  queueCiRepair(app, p)
 }
 
 /** Ask a person, or deliver by itself when the check auto-submits and the evidence allows it. */

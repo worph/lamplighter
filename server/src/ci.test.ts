@@ -10,11 +10,13 @@ import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { afterReady, ciOf, getProposal, pollCi, rejectProposal } from './delivery/index.js'
-import { GitHubForge } from './forges/github.js'
+import { GitHubForge, logTail } from './forges/github.js'
 import { GiteaForge } from './forges/gitea.js'
 import { foldCi, type CredentialRow, type ForgeRow } from './forges/types.js'
 import { Mirrors } from './repos/mirror.js'
+import { watchLines } from './repos/mainci.js'
 import { getRepo } from './repos/registry.js'
+import { checkReason } from './repos/status.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-ci-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -47,6 +49,19 @@ describe('CI results from the forges', () => {
     expect(s.state).toBe('pending')
     expect(s.checks.map((c) => `${c.name}:${c.state}`)).toEqual(['test:success', 'lint:pending', 'deploy:skipped', 'ci/legacy:success'])
     expect(s.checks[0]!.url).toBe('https://gh/run/1')
+  })
+
+  it('GitHub: a failing job gives the end of its log, another app its annotations', async () => {
+    const fetchImpl = (async (url: string) => {
+      const p = new URL(url).pathname
+      if (p.endsWith('/check-runs')) return new Response(JSON.stringify({ check_runs: [{ id: 7, name: 'test', app: { slug: 'github-actions' } }, { id: 8, name: 'scan', app: { slug: 'other' } }, { id: 9, name: 'lint', app: { slug: 'github-actions' } }] }))
+      if (p.endsWith('/actions/jobs/7/logs')) return new Response('2026-12-26T03:53:00.1234567Z \u001b[31mFAIL\u001b[39m a.test.ts\n2026-12-26T03:53:01.0Z ##[error]Process completed with exit code 1.\n2026-12-26T03:53:02.0Z Post job cleanup.\n')
+      if (p.endsWith('/check-runs/8/annotations')) return new Response(JSON.stringify([{ path: 'a.ts', start_line: 3, annotation_level: 'failure', title: 'T', message: 'boom' }, { path: 'b.ts', start_line: 1, annotation_level: 'warning', title: null, message: 'meh' }]))
+      return new Response('{}', { status: 404 })
+    }) as unknown as typeof fetch
+    const out = await new GitHubForge(row('github', null), cred, fetchImpl).ciFailure('o', 'r', 'abc', ['test', 'scan'])
+    expect(out).toBe('test:\n\n```\nFAIL a.test.ts\n##[error]Process completed with exit code 1.\n```\n\nscan:\n\n```\na.ts:3 T\nboom\n```')
+    expect(logTail('abcdef', 3)).toBe('def')
   })
 
   it('Gitea: commit statuses, warning counts as passed', async () => {
@@ -163,8 +178,49 @@ describe('the CI gate', () => {
     expect(p().state).toBe('ci')
   })
 
-  it('fails the proposal on red where the base was green, and removes the branch', async () => {
-    const { app, head, baseSha, remote, age, p } = await setup()
+  it('red where the base was green: a repair turn is queued once, and the branch goes', async () => {
+    const { app, db, head, baseSha, remote, age, p } = await setup()
+    await afterReady(app, 'p1')
+    statuses.set(baseSha, [{ context: 'test', status: 'success' }])
+    statuses.set(head, [{ context: 'test', status: 'failure', target_url: 'http://g/run/2' }])
+    age(2)
+    await pollCi(app)
+    await pollCi(app)
+    expect(p().state).toBe('ci')
+    expect(ciOf(p())).toMatchObject({ state: 'failure', failing: ['test'], branch_pushed: false })
+    expect(db.prepare('SELECT job, check_kind, trigger FROM queue').all()).toEqual([{ job: 'author', check_kind: 'docs', trigger: 'ci' }])
+    expect(remote('refs/heads/lamplighter/docs/x')).toBeNull()
+    expect(checkReason(app, getRepo(db, 'g~o/r'), app.checks.get('docs')!, 'dim')).toMatchObject({ code: 'fixing', proposal: 'p1' })
+  })
+
+  it("a red line is one alert, said once per commit, and closes when its CI passes", async () => {
+    const { app, db, baseSha } = await setup()
+    db.prepare('UPDATE repos SET last_head = ?').run(baseSha)
+    const alerts = () => db.prepare("SELECT state, title FROM activity WHERE ref_id = 'ci.line' ORDER BY created_at").all()
+    const seen = new Map()
+    statuses.set(baseSha, [{ context: 'build', status: 'failure', target_url: 'http://g/run/3' }, { context: 'test', status: 'success' }])
+    await watchLines(app, seen)
+    await watchLines(app, seen)
+    expect(alerts()).toEqual([{ state: 'open', title: 'CI is red on main: build' }])
+    db.prepare("UPDATE activity SET state = 'resolved'").run()
+    await watchLines(app, seen)
+    expect(alerts()).toEqual([{ state: 'resolved', title: 'CI is red on main: build' }])
+    db.prepare("UPDATE activity SET state = 'open'").run()
+    statuses.set(baseSha, [{ context: 'build', status: 'success' }])
+    await watchLines(app, seen)
+    expect(alerts()).toEqual([{ state: 'resolved', title: 'CI is red on main: build' }])
+    // Green three times: settled, so a later answer for the same commit is not asked for.
+    await watchLines(app, seen)
+    await watchLines(app, seen)
+    expect(seen.get('g~o/r')).toEqual({ sha: baseSha, quiet: 3 })
+    statuses.set(baseSha, [{ context: 'build', status: 'failure' }])
+    await watchLines(app, seen)
+    expect(alerts()).toHaveLength(1)
+  })
+
+  it('with no repair turn left, red where the base was green fails the proposal, and removes the branch', async () => {
+    const { app, db, head, baseSha, remote, age, p } = await setup()
+    db.prepare('UPDATE proposals SET ci_repairs = 1').run()
     await afterReady(app, 'p1')
     statuses.set(baseSha, [{ context: 'test', status: 'success' }])
     statuses.set(head, [{ context: 'test', status: 'failure', target_url: 'http://g/run/2' }, { context: 'lint', status: 'pending' }])

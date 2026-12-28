@@ -172,8 +172,11 @@ export function checkReason(app: App, repo: RepoRow, def: CheckDef, lamp: string
 
   // Dim: findings are open. What is in flight comes first: it is the next thing that happens.
   const inflight = app.db
-    .prepare(`SELECT id, state, delivery FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL}) ORDER BY created_at DESC LIMIT 1`)
-    .get(repo.key, def.kind) as { id: string; state: string; delivery: string } | undefined
+    .prepare(`SELECT id, state, delivery, json_extract(ci, '$.state') AS ci FROM proposals WHERE repo_key = ? AND check_kind = ? AND state IN (${IN_FLIGHT_SQL}) ORDER BY created_at DESC LIMIT 1`)
+    .get(repo.key, def.kind) as { id: string; state: string; delivery: string; ci: string | null } | undefined
+  if (inflight?.state === 'ci' && inflight.ci === 'failure') {
+    return { code: 'fixing', text: "the repository's CI failed on a fix: the author's repair turn is queued", action: 'open-proposal', proposal: inflight.id, ...blockedInfo() }
+  }
   if (inflight) {
     const r = PROPOSAL_REASON[inflight.state === 'held' && inflight.delivery === 'push' ? 'held-push' : inflight.state] ?? { code: 'fixing' as const, text: `a fix is ${inflight.state}`, action: 'open-proposal' as const }
     return { ...r, proposal: inflight.id, ...blockedInfo() }

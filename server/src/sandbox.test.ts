@@ -14,7 +14,7 @@ import type { CheckDef, ImageDetector } from './checks/index.js'
 import type { RepoRow } from './repos/registry.js'
 import { repoEnv } from './sandbox/repo.js'
 import { SandboxRuntime } from './sandbox/runtime.js'
-import { chownSpec, detectorSpec, sessionSpec } from './sandbox/spec.js'
+import { chownSpec, detectorSpec, miseDefaults, sessionSpec } from './sandbox/spec.js'
 import { largestParts, NEVER_COMMITTED, openSandbox, type SandboxWorkspace } from './sandbox/workspace.js'
 
 const cfg = sandboxSchema.parse({ enabled: true })
@@ -109,7 +109,15 @@ describe('repository environment', () => {
     const a = write(tmp(), { 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }), 'package-lock.json': '{}' })
     expect(repoEnv(a)).toMatchObject({ image: null, imageFrom: 'default', install: ['npm ci --no-audit --no-fund'], test: ['npm test'], testsFrom: 'detected' })
     const b = write(tmp(), { 'package.json': JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }) })
-    expect(repoEnv(b)).toMatchObject({ test: [], testsFrom: 'none' })
+    expect(repoEnv(b)).toMatchObject({ test: [], testsFrom: 'none', node: null })
+    // The Node its CI sets up, as mise's fallback: the highest literal version, matrix expressions skipped.
+    const w = tmp()
+    mkdirSync(join(w, '.github/workflows'), { recursive: true })
+    writeFileSync(join(w, '.github/workflows/ci.yml'), "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with: { node-version: 9 }\n  b:\n    steps:\n      - uses: actions/setup-node@v4\n        with: { node-version: '26.x' }\n  c:\n    steps:\n      - uses: actions/setup-node@v4\n        with: { node-version: '${{ matrix.node }}' }\n")
+    writeFileSync(join(w, '.github/workflows/broken.yml'), 'jobs: [')
+    expect(repoEnv(w).node).toBe('26')
+    expect(miseDefaults('26')).toContain('node = "26"')
+    expect(miseDefaults(null)).toContain('node = "lts"')
   })
 
   it('installs yarn and pnpm through corepack, creating its shim directory first', () => {

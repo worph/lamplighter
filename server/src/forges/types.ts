@@ -108,4 +108,6 @@ export interface ForgeApi {
   prState?(owner: string, name: string, number: number): Promise<'open' | 'merged' | 'closed'>
   /** What the repository's CI reports on `sha`. Read-only; needs the token to see checks/statuses. */
   ciStatus?(owner: string, name: string, sha: string): Promise<CiStatus>
+  /** What the named failing checks printed, for the author who repairs the change; undefined when the forge has none to give. */
+  ciFailure?(owner: string, name: string, sha: string, failing: string[]): Promise<string | undefined>
 }

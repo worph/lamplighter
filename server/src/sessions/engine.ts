@@ -21,7 +21,7 @@ import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWor
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
 import { LineMovedError } from '../repos/push.js'
-import { afterReady, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, type ProposalRow } from '../delivery/index.js'
+import { afterReady, awaitingCiRepair, ciFailureReason, ciOf, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, type ProposalRow } from '../delivery/index.js'
 import { recordUsage, type UsageKind } from '../usage/index.js'
 import { enqueueRound } from '../scheduler/index.js'
 
@@ -534,6 +534,9 @@ async function commitToBranch(app: App, repo: RepoRow, worktree: string, branch:
 export async function runAuthor(app: App, job: QueueRow): Promise<string | undefined> {
   const repo = getRepo(app.db, job.repo_key)
   const def = checkOf(app, job.check_kind)
+  // A fix the repository's CI refused holds this check: its repair turn comes before any new fix.
+  const refused = awaitingCiRepair(app, repo.key, def.kind)
+  if (refused) return repairAfterCi(app, refused, repo, job.trigger)
   const findings = proposalCandidates(app, repo.key, def.kind)
   if (!findings.length) return undefined
   // Queued before access was lost: drop it rather than author a fix nobody can deliver.
@@ -594,6 +597,18 @@ export async function runAuthor(app: App, job: QueueRow): Promise<string | undef
   return pid
 }
 
+/**
+ * The addressed findings a rejection is about, when it is about nothing else: the validator said
+ * which ones are not fixed, so only those are blocked and the next attempt takes the rest without
+ * them (invariant 7). Undefined (the whole attempt is blocked) when it recorded a problem of the
+ * change itself, or nothing.
+ */
+export function unfixedOnly(remaining: { existing_id?: string }[], addressed: { id: string }[]): string[] | undefined {
+  const ids = new Set(addressed.map((f) => f.id))
+  const hit = remaining.map((f) => f.existing_id).filter((id): id is string => !!id && ids.has(id))
+  return hit.length && hit.length === remaining.length ? [...new Set(hit)] : undefined
+}
+
 /** A rejection the author can act on: a repair turn while some are left, else `fail`. */
 type Reject = (objections: string, fail: () => void) => void
 
@@ -636,7 +651,8 @@ async function confirmSession(
   })
   if (ok && auto) resolveLanding(app, p.id, judged)
   if (!ok) {
-    const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`)
+    const blockOnly = unfixedOnly(remaining, addressed)
+    const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`, { blockOnly })
     if (remaining.length) {
       reject(`${remaining.map((f) => `- **${f.title}** (${f.category} @ ${f.anchor})\n  ${f.body}`).join('\n')}\n\nThe validator's summary: ${verdict.slice(0, 2000)}`, fail)
     } else fail()
@@ -717,18 +733,35 @@ export async function validate(app: App, p: ProposalRow, trigger: string): Promi
 }
 
 /**
+ * The repair turn after the repository's CI failed (§7.3 step 4): the author gets what the CI said,
+ * and the result goes through the whole validation and the CI again.
+ */
+async function repairAfterCi(app: App, p: ProposalRow, repo: RepoRow, trigger: string): Promise<string> {
+  const why = ciFailureReason(ciOf(p)!)
+  if (!writeAccess(app, repo).ok) {
+    failProposal(app, p.id, why, { block: false })
+    return p.id
+  }
+  app.db.prepare('UPDATE proposals SET ci_repairs = ci_repairs + 1 WHERE id = ?').run(p.id)
+  const changed = await repairProposal(app, p, `${why}\n\n${ciOf(p)!.log ?? 'Its log could not be read: work out the cause from the change, the repository and its workflow files.'}`, 'ci')
+  if (changed) await validate(app, getProposal(app.db, p.id)!, trigger)
+  else if (getProposal(app.db, p.id)!.state !== 'failed') failProposal(app, p.id, why)
+  return p.id
+}
+
+/**
  * One repair turn: an author session on top of the rejected commit, told what the validator
  * objected to. Returns true when it committed a change (validation then runs again), false when
  * it made none. The turn counts against `schedule.repair_turns` whatever it does.
  */
-async function repairProposal(app: App, p: ProposalRow, objections: string): Promise<boolean> {
+async function repairProposal(app: App, p: ProposalRow, objections: string, by: 'validator' | 'ci' = 'validator'): Promise<boolean> {
   const repo = getRepo(app.db, p.repo_key)
   const def = checkOf(app, p.check_kind)
   const findings = (JSON.parse(p.finding_ids) as string[])
     .map((id) => app.db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as FindingRow | undefined)
     .filter((f): f is FindingRow => !!f)
   app.db.prepare("UPDATE proposals SET state = 'drafting', repairs = repairs + 1, updated_at = ? WHERE id = ?").run(now(), p.id)
-  logEvent(app.db, { code: 'PROPOSAL_REPAIR', repo: repo.key, message: `${def.kind} proposal rejected by validation: the author gets a repair turn with the objections`, detail: { proposal: p.id } })
+  logEvent(app.db, { code: 'PROPOSAL_REPAIR', repo: repo.key, message: `${def.kind} proposal ${by === 'ci' ? "failed the repository's CI" : 'rejected by validation'}: the author gets a repair turn with ${by === 'ci' ? 'its log' : 'the objections'}`, detail: { proposal: p.id } })
   const roundId = newId('r')
   const onError = (err: unknown, infra: boolean) => {
     infraAlert(app, err)
@@ -745,7 +778,7 @@ async function repairProposal(app: App, p: ProposalRow, objections: string): Pro
       timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
     }))
     const group = getGroup(app.db, repo.group_id)
-    const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections, standards: standardsFor(app, repo) })
+    const prompt = repairPrompt({ repo, check: def, worktree, sandbox: sandboxInfo(ws), groupPolicy: group.policy, findings, lastAttempt: lastAttempts(app, findings), objections, by, standards: standardsFor(app, repo) })
     const result = await drive(app, session, prompt, roundId)
     const status = await collectChange(ws, worktree)
     if (session.done?.status === 'cannot' || !status) {

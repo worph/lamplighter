@@ -146,7 +146,7 @@ there — you, an organisation's token, a bot. A fine-grained GitHub token reach
 owner, so personal and organisation repos on github.com are two credentials on one forge. Tokens
 are set the way Touchstone sets its GitHub token: in Settings → Forges & credentials, with a guide
 to what kind of token to make and how to scope it (fine-grained; Contents and Pull requests
-read/write, Checks and Commit statuses read-only for the CI gate; only the monitored repositories). The exception is a repo owned by another personal
+read/write, Checks, Commit statuses and Actions read-only for the CI gate, Actions for the failing jobs' logs; only the monitored repositories). The exception is a repo owned by another personal
 account where the token's account is only a collaborator: fine-grained tokens cannot reach it, so
 that credential is a classic token with `public_repo` (or `repo` for private ones) and no `workflow`. They are stored in the database and **write-only**:
 no route returns them (`PUT|DELETE /api/v1/credentials/:id/token`), and no chat or admin-MCP tool

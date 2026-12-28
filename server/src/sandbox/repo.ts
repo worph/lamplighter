@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { frontmatter } from '../frontmatter.js'
+import { parse as parseYaml } from 'yaml'
 import { z } from 'zod/v3'
 
 /**
@@ -18,6 +19,8 @@ export interface RepoEnv {
   install: string[]
   test: string[]
   testsFrom: 'LAMPLIGHTER.md' | 'detected' | 'none'
+  /** The Node version its CI sets up, used when no version file of the repository names one. */
+  node: string | null
 }
 
 const commands = z.union([z.string(), z.array(z.string())]).transform((v) => (Array.isArray(v) ? v : [v]).map((c) => c.trim()).filter(Boolean))
@@ -107,6 +110,37 @@ export function detectTests(root: string): string[] {
   return out
 }
 
+const WORKFLOW_DIRS = ['.github/workflows', '.gitea/workflows']
+const NODE_VERSION = /^v?(\d+(?:\.\d+){0,2})(?:\.x)*$/
+
+/**
+ * The Node version the repository's CI runs (`actions/setup-node` with a literal version): tests
+ * that pass here on another major and fail there cost a whole fix. The highest one when workflows
+ * differ; null when none names one (a matrix expression, a version file mise reads by itself).
+ */
+export function ciNode(root: string): string | null {
+  const found: string[] = []
+  for (const dir of WORKFLOW_DIRS) {
+    if (!existsSync(join(root, dir))) continue
+    for (const file of readdirSync(join(root, dir)).filter((f) => /\.ya?ml$/.test(f)).sort()) {
+      let doc: { jobs?: Record<string, { steps?: { uses?: unknown; with?: Record<string, unknown> }[] } | null> } | null
+      try {
+        doc = parseYaml(read(root, `${dir}/${file}`) ?? '')
+      } catch {
+        continue
+      }
+      for (const job of Object.values(doc?.jobs ?? {})) {
+        for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+          if (typeof step?.uses !== 'string' || !/(^|\/)actions\/setup-node@/.test(step.uses)) continue
+          const version = NODE_VERSION.exec(String(step.with?.['node-version'] ?? '').trim())?.[1]
+          if (version) found.push(version)
+        }
+      }
+    }
+  }
+  return found.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0] ?? null
+}
+
 export function repoEnv(root: string): RepoEnv {
   const front = (() => {
     const text = read(root, 'LAMPLIGHTER.md')
@@ -135,5 +169,6 @@ export function repoEnv(root: string): RepoEnv {
     install: front?.install ?? cu?.install_commands ?? detectInstall(root),
     test,
     testsFrom: declaredTests ? 'LAMPLIGHTER.md' : test.length ? 'detected' : 'none',
+    node: ciNode(root),
   }
 }
