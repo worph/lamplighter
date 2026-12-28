@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import Fastify from 'fastify'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +17,8 @@ import { MIGRATIONS } from './db/migrations.js'
 import { afterReady, AUTO_PUSH_MAX_LINES, deliver, getProposal, rejectProposal, retryAutoSubmits, revertPush } from './delivery/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo } from './repos/registry.js'
-import { activeAnswer, applyFailedFixAnswers, BY_STANDING, declineOffer, giveAnswer, OFFER_AFTER, OFFER_AGAIN_AFTER, offers, releaseUntested, requestCi, standingAnswers, untestedAsk, withdrawAnswer } from './standing/index.js'
+import { Scheduler } from './scheduler/index.js'
+import { activeAnswer, applyFailedFixAnswers, BY_STANDING, declineOffer, giveAnswer, OFFER_AFTER, OFFER_AGAIN_AFTER, offers, releaseUntested, requestCi, standingAnswers, untestedAnswer, untestedAsk, withdrawAnswer } from './standing/index.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-standing-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -121,6 +123,8 @@ describe('an untested fix', () => {
     ['too many files', (d: App['db']) => d.prepare('UPDATE proposals SET patch = ?').run('diff --git a/x b/x\n@@\n+x\n'.repeat(16)), 'files changed'],
     ['a red line', (d: App['db']) => d.prepare("UPDATE repos SET line_ci = 'failure'").run(), 'CI is red on main'],
     ['sensitive on a public repository', (d: App['db']) => (d.prepare('UPDATE proposals SET sensitive = 1').run(), d.prepare("UPDATE repos SET visibility = 'public'").run()), 'sensitive'],
+    ['a fix to be delivered as a pull request', (d: App['db']) => d.prepare("UPDATE proposals SET delivery = 'pr'").run(), 'delivery is pr, not push'],
+    ['a check narrowed to pull requests since', (d: App['db']) => d.prepare('UPDATE repos SET settings_json = ?').run(JSON.stringify({ checks: { docs: { delivery: 'pr' } } })), 'delivery is pr, not push'],
   ])('still asks: %s', async (_name, change, why) => {
     const { app, db, p, item } = await setup()
     giveAnswer(app, KEY, 'untested', 'operator')
@@ -129,6 +133,31 @@ describe('an untested fix', () => {
     expect(p().state).toBe('ready')
     expect(item()!.body).toContain('your standing answer does not cover it')
     expect(item()!.body).toContain(why)
+  })
+
+  it('does not cover a sensitive fix once the forge says the repository went public', async () => {
+    let isPrivate = true
+    const server = createServer((req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/api/v1/repos/o/r') return res.end(JSON.stringify({ name: 'r', owner: { login: 'o' }, default_branch: 'main', private: isPrivate, clone_url: 'x' }))
+      res.statusCode = 404
+      res.end('{}')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    try {
+      const { app, db, p } = await setup({ visibility: 'private' })
+      db.prepare("UPDATE forges SET kind = 'gitea', base_url = ?").run(`http://127.0.0.1:${(server.address() as { port: number }).port}`)
+      db.prepare("INSERT INTO credentials (id, forge_id, label, token, is_default, created_at) VALUES ('c','f','bot','t',1,'now')").run()
+      db.prepare("UPDATE repos SET owner = 'o'").run()
+      db.prepare('UPDATE proposals SET sensitive = 1').run()
+      const a = giveAnswer(app, KEY, 'untested', 'operator')
+      expect(await untestedAnswer(app, p())).toEqual({ answer: a })
+      isPrivate = false
+      expect(getRepo(db, KEY).visibility).toBe('private')
+      expect(await untestedAnswer(app, p())).toEqual({ held: 'it is sensitive and the repository is public' })
+    } finally {
+      server.close()
+    }
   })
 
   it('does not turn auto-submit on, nor override the repository’s own file', async () => {
@@ -304,6 +333,20 @@ describe('a failed fix', () => {
     again()
     applyFailedFixAnswers(app)
     expect(f()).toEqual({ blocked_input: null, auto_retried: 'h2' })
+  })
+
+  it('is retried by the scheduler tick, which also delivers the untested fixes an answer covers', async () => {
+    const { app, db, p, item, f } = await failed()
+    // Just failed: the sweep leaves the check alone for a while, so this tick starts no session.
+    db.prepare("UPDATE proposals SET updated_at = ? WHERE id = 'px'").run(new Date().toISOString())
+    await afterReady(app, 'p1')
+    expect(item()).toMatchObject({ ask: 'untested', state: 'open' })
+    giveAnswer(app, KEY, 'untested', 'operator')
+    giveAnswer(app, KEY, 'failed-fix', 'operator')
+    await new Scheduler(app).tick()
+    expect(f()).toEqual({ blocked_input: null, auto_retried: 'h' })
+    expect(p()).toMatchObject({ state: 'landed', delivered_by: BY_STANDING })
+    expect(item()).toMatchObject({ state: 'resolved', resolution: 'released' })
   })
 
   it.each([['a person rejected it', 'rejected', true], ['the check is not armed', 'failed', false]])('stays with the person when %s', async (_n, state, armed) => {

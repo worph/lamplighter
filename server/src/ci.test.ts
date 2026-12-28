@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
@@ -17,6 +17,7 @@ import { Mirrors } from './repos/mirror.js'
 import { watchLines } from './repos/mainci.js'
 import { getRepo } from './repos/registry.js'
 import { checkReason } from './repos/status.js'
+import { Scheduler } from './scheduler/index.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-ci-'))
 const seed = fileURLToPath(new URL('../../seed', import.meta.url))
@@ -197,18 +198,23 @@ describe('the CI gate', () => {
     const { app, db, baseSha } = await setup()
     db.prepare('UPDATE repos SET last_head = ?').run(baseSha)
     const alerts = () => db.prepare("SELECT state, title FROM activity WHERE ref_id = 'ci.line' ORDER BY created_at").all()
+    // What pauses a standing answer for untested fixes, whatever became of the alert.
+    const lineCi = () => getRepo(db, 'g~o/r').line_ci
     const seen = new Map()
     statuses.set(baseSha, [{ context: 'build', status: 'failure', target_url: 'http://g/run/3' }, { context: 'test', status: 'success' }])
     await watchLines(app, seen)
     await watchLines(app, seen)
     expect(alerts()).toEqual([{ state: 'open', title: 'CI is red on main: build' }])
+    expect(lineCi()).toBe('failure')
     db.prepare("UPDATE activity SET state = 'resolved'").run()
     await watchLines(app, seen)
     expect(alerts()).toEqual([{ state: 'resolved', title: 'CI is red on main: build' }])
+    expect(lineCi()).toBe('failure')
     db.prepare("UPDATE activity SET state = 'open'").run()
     statuses.set(baseSha, [{ context: 'build', status: 'success' }])
     await watchLines(app, seen)
     expect(alerts()).toEqual([{ state: 'resolved', title: 'CI is red on main: build' }])
+    expect(lineCi()).toBe('success')
     // Green three times: settled, so a later answer for the same commit is not asked for.
     await watchLines(app, seen)
     await watchLines(app, seen)
@@ -216,6 +222,15 @@ describe('the CI gate', () => {
     statuses.set(baseSha, [{ context: 'build', status: 'failure' }])
     await watchLines(app, seen)
     expect(alerts()).toHaveLength(1)
+  })
+
+  it('the scheduler tick reads the CI of the line', async () => {
+    const { app, db, baseSha } = await setup()
+    db.prepare('UPDATE repos SET last_head = ?').run(baseSha)
+    statuses.set(baseSha, [{ context: 'build', status: 'failure' }])
+    await new Scheduler(app).tick()
+    // The tick does not wait for this read.
+    await vi.waitFor(() => expect(db.prepare("SELECT state, title FROM activity WHERE ref_id = 'ci.line'").all()).toEqual([{ state: 'open', title: 'CI is red on main: build' }]), { timeout: 5000 })
   })
 
   it('with no repair turn left, red where the base was green fails the proposal, and removes the branch', async () => {

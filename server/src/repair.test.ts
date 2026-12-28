@@ -27,9 +27,11 @@ const call = (name: string, args: unknown) => ({
 
 /**
  * A scripted model. The validator rejects the first change with one objection and accepts the
- * next; the repair turn rewrites README.md. `rejectAlways` makes the validator reject every time.
+ * next; the repair turn rewrites README.md. `rejectAlways` makes the validator reject every time,
+ * `existingId` makes its objection about that finding, and `ciRepairIdle` makes the repair turn
+ * after a CI failure change nothing.
  */
-function fakeModel(category: string, opts: { rejectAlways?: boolean } = {}) {
+function fakeModel(category: string, opts: { rejectAlways?: boolean; existingId?: string; ciRepairIdle?: boolean } = {}) {
   let reviews = 0
   const seen: string[] = []
   const server = createServer((req, res) => {
@@ -42,7 +44,7 @@ function fakeModel(category: string, opts: { rejectAlways?: boolean } = {}) {
       res.setHeader('content-type', 'application/json')
       if (/Your change failed the repository's CI/.test(text)) {
         if (!answered) seen.push(/setItem of undefined/.test(text) ? 'ci-repair with log' : 'ci-repair')
-        res.end(JSON.stringify(answered ? call('finish', { summary: 'Made the test independent of localStorage.' }) : call('write_file', { path: 'README.md', content: '# fx\n\nWorks on CI.\n' })))
+        res.end(JSON.stringify(answered || opts.ciRepairIdle ? call('finish', { summary: 'Made the test independent of localStorage.' }) : call('write_file', { path: 'README.md', content: '# fx\n\nWorks on CI.\n' })))
       } else if (/Your change was reviewed and rejected/.test(text)) {
         if (!answered) seen.push('repair')
         res.end(JSON.stringify(answered ? call('finish', { summary: 'Removed the wrong sentence.' }) : call('write_file', { path: 'README.md', content: '# fx\n\nAccurate now.\n' })))
@@ -51,7 +53,7 @@ function fakeModel(category: string, opts: { rejectAlways?: boolean } = {}) {
           reviews++
           seen.push('review')
           if (reviews === 1 || opts.rejectAlways) {
-            res.end(JSON.stringify(call('record_finding', { category, anchor: 'README.md', title: 'README now claims something untrue', body: 'The new sentence is wrong.', severity: 'minor' })))
+            res.end(JSON.stringify(call('record_finding', { category, anchor: 'README.md', title: 'README now claims something untrue', body: 'The new sentence is wrong.', severity: 'minor', existing_id: opts.existingId })))
             return
           }
         }
@@ -139,6 +141,35 @@ describe('a rejected fix gets a repair turn', () => {
     expect(p).toMatchObject({ state: 'ready', repairs: 2, ci_repairs: 1 })
     expect(p.head_sha).not.toBe(first.head_sha)
     expect(p.head_sha).not.toBe(head)
+  })
+
+  it('a repair turn after a CI failure that changes nothing fails the proposal, and hands its finding back', async () => {
+    const seed0 = new Checks(join(tmp(), 'checks'), seed)
+    const model = fakeModel(seed0.get('docs')!.categories[0]!, { ciRepairIdle: true })
+    servers.push(model.server)
+    const { app, db, head } = await setup(model)
+    db.prepare("UPDATE proposals SET state = 'ci', ci = ? WHERE id = 'p1'").run(JSON.stringify({ state: 'failure', sha: head, branch_pushed: false, started_at: 'now', checks: [{ name: 'test', state: 'failure' }], failing: ['test'], log: 'setItem of undefined' }))
+    await runAuthor(app, { repo_key: 'f~r', check_kind: 'docs', trigger: 'ci' } as Parameters<typeof runAuthor>[1])
+    expect(model.seen).toEqual(['ci-repair with log'])
+    const p = getProposal(db, 'p1')!
+    expect(p).toMatchObject({ state: 'failed', head_sha: head, ci_repairs: 1 })
+    expect(p.error).toMatch(/^CI failed on .*test/)
+    expect(db.prepare("SELECT state, proposal_id FROM findings WHERE id = 'f1'").get()).toEqual({ state: 'admitted', proposal_id: null })
+  })
+
+  it('a validation that finds one finding unfixed blocks that one, and frees the other', async () => {
+    const seed0 = new Checks(join(tmp(), 'checks'), seed)
+    const model = fakeModel(seed0.get('docs')!.categories[0]!, { existingId: 'f2' })
+    servers.push(model.server)
+    const { app, db } = await setup(model, 0)
+    db.prepare("INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, state, input_hash, first_round, last_round, proposal_id, created_at, updated_at) VALUES ('f2', 'f~r', 'docs', 'fp2', 'stale', 'README.md', 't2', '', 'minor', 'proposed', 'h2', 'r0', 'r0', 'p1', 'now', 'now')").run()
+    db.prepare("UPDATE proposals SET finding_ids = ? WHERE id = 'p1'").run(JSON.stringify(['f1', 'f2']))
+    await validate(app, getProposal(db, 'p1')!, 'test')
+    expect(getProposal(db, 'p1')!.state).toBe('failed')
+    expect(db.prepare('SELECT id, state, blocked_input FROM findings ORDER BY id').all()).toEqual([
+      { id: 'f1', state: 'admitted', blocked_input: null },
+      { id: 'f2', state: 'admitted', blocked_input: 'h2' },
+    ])
   })
 
   it('a rejection blocks only the findings it names, unless the change itself is at fault', () => {
