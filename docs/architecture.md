@@ -59,7 +59,7 @@ The family's habit is to be careful with words and rename before building, not a
 | **policy** | prose, per group and per repo, telling the checks what this codebase considers acceptable, the way Newsdesk's charter is prose. Plus the repo's own `LAMPLIGHTER.md` and `CLAUDE.md`, read as context. |
 | **session** | one model run against one worktree (a review round, a fixing session or a validation session), with its own token and toolset (§10). A **slot** is one concurrent session. |
 | **sandbox** | the credential-free container a session's tools run in, for the session's whole life (§10.1). |
-| **budget** | what the scheduler may spend: agent sessions per hour, and **attention**: open activity items and deliveries per hour (§8.3). |
+| **budget** | what the scheduler may spend: model tokens per hour, and **attention**: open activity items and deliveries per hour (§8.3). |
 
 ---
 
@@ -160,14 +160,17 @@ lamplighter (backend, one Node process)          server/src/
 ├── findings/      fingerprinting, dedup, lifecycle, decisions
 ├── admission/     rules, the arbiter session, precedents (§6.4)
 ├── delivery/      proposals after validation: deliver, merge, reject, revert, PR polling
+├── standing/      standing answers: given, offered, withdrawn, applied (§9.3)
 ├── inference/     drivers for the inference backend (claude-code, OpenAI-compatible, text)
 ├── tools/         the session workspace toolset (workspace) and the admin/chat tools (admin)
 ├── activity/      items, actions, overrides (the event log is events.ts)
+├── quality/       the quality report per check, lamp changes (§11.4)
+├── usage/         token usage per day (§11.5)
 ├── chat/          administrator chat (the Touchstone/Newsdesk loop)
 ├── mcp/           serves the admin MCP and the session workspace (MCP and plain HTTP)
 ├── sandbox/       session containers through the Docker API: clone in, exec, patch out, scanners, caches
 ├── api/           REST for the SPA
-└── web/           React SPA: Chat · Repos · Activity · Settings (web/src/)
+└── web/           React SPA: Chat · Repos · Activity · Metrics · Settings · How it works (web/src/)
 
 lamplighter-mcp    (beaconify sidecar: announces the admin MCP to Beacon)
 lamplighter        (AppShield sidecar: SSO in front of everything, /hooks included)
@@ -196,9 +199,10 @@ maintenance: its open findings became `gone`).
 ```markdown
 ---
 kind: cve
+title: Known vulnerabilities
 revision: 3                 # bumping it re-eligibles every repo for a full round
 scopes: [diff, full]        # which scopes make sense for this check
-cadence: { full: 7d }       # how stale a full round may get before it is due
+agent: none                 # none | review: whether a model session reads the code
 detectors:                  # deterministic tools run before the agent, output handed to it
   - name: osv-scanner         # an official image, run in the sandbox against the clone
     image: ghcr.io/google/osv-scanner:v2.7.1@sha256:…
@@ -208,18 +212,18 @@ detectors:                  # deterministic tools run before the agent, output h
     fallback: osv             # the built-in that runs without the sandbox
 fix_tools:                    # static binaries copied onto a fixing session's PATH
   - { image: "ghcr.io/google/osv-scanner:v2.7.1@sha256:…", path: /osv-scanner }
-agent: triage               # none | triage | review: how much of the round is the model
-delivery:
-  mode: pr                  # report | branch | pr | push
-  auto_submit: false        # true: passing validation is the approval
-  batch: per-finding        # per-finding | per-round | weekly
-  sensitive: when-reachable # never | when-reachable | always (§9)
-defaults: { enabled: true, delivery: report, auto_submit: false, armed: false, cadence_days: 1,
-            admission: always,  # always | arbiter | manual (§6.4); overridable like delivery
+categories: [vulnerable-dependency]   # the closed list a finding's category comes from
+sensitive: never            # never | always (§9.1)
+defaults: { enabled: true,
+            delivery: report,  # report | branch | pr | auto | push
+            auto_submit: false, # true: passing validation is the approval
+            armed: false,
+            cadence_days: 1,   # how stale a full round may get before it is due
+            admission: always, # always | arbiter | manual (§6.4); overridable like delivery
             lean: admit }       # admit | defer: the arbiter's starting position for this check
 always_when: { severity: [critical, major] }   # rule tier: these skip the arbiter (security uses it)
 ---
-You are triaging vulnerability reports for one repository…
+Detector-only: osv-scanner reads every lockfile and manifest it knows…
 ```
 
 - **Detectors** run before any agent call, and before anything is installed. Their output is
@@ -234,8 +238,7 @@ You are triaging vulnerability reports for one repository…
   `npm-lockfile` (lockfile committed, specs pinned), `npm-licenses` (shipped packages' licenses against the
   project's) and `npm-maintained` (deprecated or abandoned direct dependencies). **v1 mode:** an
   image detector runs its `fallback` built-in, or is reported as not run, never as clean.
-- **`agent: triage`**: the model gets detector output and decides which items are real.
-  **`agent: review`**: the model reads the code itself; detectors are hints.
+- **`agent: review`**: the model reads the code itself; detectors are hints.
 - **Revision** works like Touchstone's *standard in force*: a finding raised under an older revision
   carries an `older check` chip, and the check moving makes its repos eligible for a full round.
 
@@ -246,10 +249,10 @@ Default shape of the thirteen:
 | docs | review | diff, full | push, auto | per-round | arbiter, lean admit |
 | cve | none | diff, full | report | per-finding | always when a fix exists; else deferred by rule until one does |
 | deps | none | full | report | patch+minor weekly; major per-finding | arbiter, lean admit |
-| dead-code | triage | full | pr | weekly | arbiter, lean admit |
+| dead-code | review | full | pr | weekly | arbiter, lean admit |
 | refactor | review, `record: hinted` | full | pr | weekly | arbiter, lean admit |
-| quality | triage | diff, full | pr | weekly | arbiter, lean admit |
-| patterns | triage | diff, full | pr | weekly | arbiter, lean admit |
+| quality | review | diff, full | pr | weekly | arbiter, lean admit |
+| patterns | review | diff, full | pr | weekly | arbiter, lean admit |
 | bugs | review | diff, full | pr | per-finding | arbiter, lean defer |
 | tests | review | diff, full | pr | per-finding | arbiter, lean admit |
 | supply-chain | none | full | report | per-finding | arbiter, lean defer |
@@ -365,14 +368,15 @@ standards:
 Line numbers move and wording varies, so a finding is identified by:
 
 ```
-fingerprint = hash(check kind, rule/category, primary symbol or file path, normalised claim)
+fingerprint = hash(check kind, category, normalised anchor)   # line numbers dropped, case and spaces folded
 ```
 
 - **Detector findings** have a natural key (`CVE id + package`, `unused export X in file Y`).
 - **Agent findings** are asked for a `category` from the check's closed list and an `anchor`
-  (symbol, file, or module). Then, like Newsdesk's managing editor, **one dedup call** compares new
-  agent findings against the open and dismissed findings for that repo and check, and links what
-  matches. Same anchor + same category is the fast path. The model decides only the rest.
+  (symbol, file, or module). The prompt lists the findings already known for that repo and check,
+  with their ids, and the model passes `existing_id` when it records one of them again. Without
+  one, the fingerprint decides: same anchor + same category is the same finding, whatever it
+  claims.
 
 ### 6.2 Lifecycle
 
@@ -527,7 +531,7 @@ issue it cannot place under a check is dropped the same way, with *"unclear"*.
 
 ### 6.6 Not now, until (D13)
 
-**Built in 0.20.0.** Two parts stay future: the §6.1 dedup call as a way to group questions
+**Built in 0.20.0.** Two parts stay future: a dedup call as a way to group questions
 (they are grouped by check, category and wording, and the arbiter is given the fleet's recurring
 questions word for word), and the optional `lockfile-refresh` finding. The sweep runs every
 5 minutes from the scheduler's tick (`admission/until.ts`), not from hooks in each path that
@@ -603,7 +607,7 @@ but nothing came back to them afterwards:
 
 **3. Ask a fleet question once.** The same `person` question on several repos is one question:
 
-- **Grouping.** Questions with the same check and category, and questions the §6.1 dedup call
+- **Grouping.** Questions with the same check and category, and questions a dedup call (future)
   judges equal (*"add a pull_request trigger to CI?"*), are grouped across repos.
 - **Answering for a group.** The answer offers a scope: this repo, its group, or the fleet. A
   group or fleet answer takes or dismisses every grouped finding with the same guidance. It is
@@ -684,8 +688,8 @@ drafting → validating → ci → ready → (awaiting approval) → submitted �
 
 1. The backend creates a worktree from the mirror at the round's commit:
    `/DATA/work/<proposal-id>`, on a local branch `lamplighter/<kind>/<slug>-<yyyymmdd>-<id6>`.
-2. One agent session (`query_claude`, `workdir` = the worktree, `sessionId` = the proposal id) gets
-   the findings (**admitted** ones only, §6.4), the check's prompt, the policy, the repo's `CLAUDE.md`/`LAMPLIGHTER.md`, and the
+2. One agent session, on whichever driver is configured, gets the workspace toolset on that
+   worktree (§10), the findings (**admitted** ones only, §6.4), the check's prompt, the policy, the repo's `CLAUDE.md`/`LAMPLIGHTER.md`, and the
    commands it may run. It edits files and may run the repo's build/tests to iterate. It
    **commits nothing**. The backend commits, so authorship and the trailer are not up to the model.
 3. Bounded: a round count and a wall-clock cap. A session that ends without a diff is `failed`, not
@@ -809,7 +813,6 @@ Touchstone's model, copied. **Foreground** first (what a person asked for, FIFO)
 3. other diff rounds
 4. full rounds whose check revision moved
 5. full rounds that are past their cadence, stalest first
-6. full rounds that are merely the oldest (filler: idle capacity has nothing better to do)
 
 Fixing comes before finding more (since 0.13.0; until then diff rounds came first). With the
 budget tight, a check's backlog drains instead of growing with every push.
@@ -990,7 +993,10 @@ repository reaches the model only through the **workspace toolset** of one sessi
 | `list_files(glob?)`, `read_file(path, start_line?, end_line?)`, `grep(pattern, glob?)` | all | read the worktree |
 | `git_log(limit?, path?)`, `git_diff(path?, stat?)` | all | history; the session's diff range (diff review, validation) or the fixer's own edits |
 | `record_finding(category, anchor, title, body, severity, existing_id?)` | review, validation | `existing_id` is how the model links a repeat (the semantic half of dedup) |
-| `write_file(path, content)`, `delete_file(path)` | fixing only | the only way code changes |
+| `write_file(path, content)`, `delete_file(path)` | fixing only | the only way code changes without a sandbox; with one, `run` can change files too |
+| `run(command, timeout_s?)` | review, fixing, validation, with the sandbox only | a shell command at the repository root (§10.1) |
+| `decide(finding_id, decision, rationale, precedents?, until?, duplicate_of?, lead?)` | arbiter only | one admission decision per candidate (§6.4, §6.6) |
+| `judge_landing(landing, why)` | validation of an `auto` delivery only | how the fix lands: `push`, `review` or `report` (§9.2) |
 | `finish(summary)` / `cannot(reason)` | all | end the session; a fix's summary becomes the commit and PR text |
 
 Paths are resolved inside the worktree and `.git` is refused (Touchstone's `checkRel`).
@@ -1129,19 +1135,23 @@ in the job). It is one step below hosted coding agents (Copilot, Codex, Jules), 
 
 ### 11.1 Activity
 
-Two halves on one page:
+One page: a flat list, newest first, in three tabs, with the system events underneath. Each row
+names its repo, and a sensitive one is marked.
 
-- **Inbox** (things awaiting a person), newest first, grouped by repo, filterable by check, group
-  and `sensitive`. Kinds: `proposal-ready` (approve / reject / edit-and-approve),
-  `pr-open` / `branch-open` (link, merge for bare git, close), `report` (read, mark read, turn into
-  a proposal), `pushed` (revert), `alert`. Every item can be **dismissed with a reason**.
+- **Action needed** (things awaiting a person): `proposal-ready` (approve / reject), `held`
+  (deliver under a neutral message / reject), `pr-open` (link, close), `branch-open` (merge with a
+  typed confirmation, close) and `alert` (mark seen; retry for a failed fix; a blocked-findings
+  alert can also be **dismissed with a reason**, which dismisses its findings).
   Deferred and declined findings are **not** inbox items (they would spend the attention the
   arbiter saved); they live on a **Not now** list per repo and fleet-wide, each with its
   rationale and cited precedents, and *take it* / *dismiss* actions (§6.4). Since 0.20.0
   (§6.6) each shows what it waits for, and a deferral that waits for a person's choice is a
   question with options in **Your call**, under the repo's *Needs you* and on Activity, not
   counted against the attention cap.
-- **Log**: every round, finding change, proposal step, delivery, decision and alert, as events.
+- **Log** (open records, acknowledging is optional): `pushed` (revert, mark seen) and `report`
+  (read, mark read; the report of an overhaul, §9.2, is marked seen or dismissed).
+- **Resolved**: the items already settled, with how and why.
+- **System events**: every round, finding change, proposal step, delivery, decision and alert.
 
 **Where a person looks first is the lamp, so the lamp explains itself** (since 0.11.0):
 
@@ -1167,9 +1177,10 @@ Two halves on one page:
   as `retried`) beside **Mark seen** (its findings stay blocked until their code changes); every
   other alert and record is **Mark seen**, a round's report **Mark read**.
 
-Every decision is stored next to what the model proposed (Newsdesk's override log). The repo
-and group policy pages show recent overrides beside the policy prose, so the operator can tighten
-the wording and watch the override rate fall.
+A merge, a rejection, a revert or a closed PR is stored next to what the model proposed
+(Newsdesk's override log). The repo and group policy pages are to show recent overrides beside the
+policy prose, so the operator can tighten the wording and watch the override rate fall. **v1:** not
+built; overrides are recorded, but no page shows them. See [implementation.md §7](implementation.md#7-next).
 
 Web push (as Newsdesk and Touchstone do) for: sensitive findings, CVEs, PRs opened, alerts.
 **v1:** not built; nothing is pushed to a browser or device. See [implementation.md §7](implementation.md#7-next).

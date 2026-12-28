@@ -56,7 +56,7 @@ server/src/
   chat/               administrator chat loop + prompt.md
   mcp/                /mcp/admin, /api/v1/mcp/workspace, /api/v1/ws/:tool
   api/                REST for the SPA; /status/activity, the public probe for an uptime monitor
-web/src/pages/        Chat, Repos, Repo, Check, Round, Proposal, Activity, Metrics, Settings
+web/src/pages/        Chat, Repos, Repo, Check, Round, Proposal, Activity, Metrics, Settings, Info (How it works)
 seed/checks/          the thirteen checks;  seed/policy/default.md
 deploy/Dockerfile     backend image (Debian slim + git, curl, openssh-client)
 deploy/dev/           docker-compose.yml (lamplighter, +gitea, +mcp profiles), seed-fixtures.sh
