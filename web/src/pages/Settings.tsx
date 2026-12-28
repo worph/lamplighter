@@ -168,9 +168,9 @@ function Ci({ s }: { s: SettingsView }) {
     <Card title="CI gate" actions={<Button variant="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Button>}>
       <p className="text-xs text-stone-500 mb-3">
         After validation, Lamplighter pushes the proposal’s own <code>lamplighter/…</code> branch and waits for the repository’s CI on it (GitHub checks and
-        statuses, Gitea Actions). It runs none of the workflows itself. Red where the base was green fails the proposal; green lets auto-submit deliver it.
+        statuses, Gitea Actions). It runs none of the workflows itself. Red where the base was green gives the author a repair turn with the CI’s log, and fails the proposal if that does not fix it; green lets auto-submit deliver it.
         No CI on the branch, a timeout or an unreadable CI leave the decision to a person. For this to gate, the repository’s CI must run on pushes to
-        <code>{' lamplighter/**'}</code>, and a fine-grained GitHub token needs Checks and Commit statuses, read-only. Never on bare git, and a sensitive fix on a
+        <code>{' lamplighter/**'}</code>, and a fine-grained GitHub token needs Checks and Commit statuses, read-only, and Actions, read-only, for the failing jobs’ logs. Never on bare git, and a sensitive fix on a
         public repository is held before anything is pushed.
       </p>
       <label className="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Wait for the repository’s CI before a proposal is ready</label>
@@ -352,7 +352,7 @@ function TokenGuide({ forge: x, owners }: { forge: Forge; owners: string[] }) {
           <li>Open <a className="underline" href={GH_TOKENS_URL} target="_blank" rel="noreferrer">github.com/settings/tokens</a> → <em>Fine-grained tokens</em> → <em>Generate new token</em> (or go <a className="underline" href={GH_NEW_FINE_GRAINED_URL} target="_blank" rel="noreferrer">straight to the form</a>).</li>
           <li><strong>Resource owner:</strong> one token reaches one owner, so add <strong>one credential per owner</strong>{owners.length ? <> ({list(owners)})</> : ''}. Each repository then uses the credential that may push there, with no pinning. For an organisation, pick the organisation, not your own account.</li>
           <li><strong>Repository access:</strong> <em>Only select repositories</em> → the ones Lamplighter monitors under that owner. Add new ones to the token as you add them here.</li>
-          <li><strong>Repository permissions:</strong> <em>Contents</em> read and write (to push its <code>lamplighter/…</code> branches, or the line for <code>push</code> delivery), <em>Pull requests</em> read and write, <em>Checks</em> and <em>Commit statuses</em> read-only (the CI gate reads the repository’s CI on its branches), <em>Metadata</em> read-only (GitHub adds it). Nothing else.</li>
+          <li><strong>Repository permissions:</strong> <em>Contents</em> read and write (to push its <code>lamplighter/…</code> branches, or the line for <code>push</code> delivery), <em>Pull requests</em> read and write, <em>Checks</em> and <em>Commit statuses</em> read-only (the CI gate reads the repository’s CI on its branches), <em>Actions</em> read-only (the failing jobs’ logs, for the repair turn), <em>Metadata</em> read-only (GitHub adds it). Nothing else.</li>
           <li><strong>Expiration</strong> is your call. When it lapses the credential turns failing and an alert opens; paste a new one here.</li>
           <li>If the organisation requires approval, an owner approves it under the organisation’s <em>Settings → Personal access tokens</em>; until then GitHub refuses it.</li>
         </ol>
@@ -562,7 +562,7 @@ function Schedule({ s }: { s: SettingsView }) {
         {num('poll_min', 'Poll every (min)')}
         {num('debounce_min', 'Debounce pushes (min)')}
         {num('quiet_min', 'Quiet before diff rounds (min)', 'not security or cve')}
-        {num('repair_turns', 'Repair turns', 'after a rejected validation')}
+        {num('repair_turns', 'Repair turns', 'after a rejected validation, and as many after a red CI')}
         {num('tick_s', 'Tick (s)')}
       </div>
       <div className="mt-4 scroll-mt-4" id="queue">

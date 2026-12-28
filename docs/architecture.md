@@ -746,7 +746,8 @@ lockfile.
    **The line's own CI** is read too, every ten minutes (a green commit three times, then no more):
    a workflow that runs on the line alone, an image build most often, never shows on a proposal's
    branch. Red, it is an alert on the repository (`ci.line`), said once per commit when a person
-   marks it seen, and closed when the CI passes. It holds nothing back: fixes still land.
+   marks it seen, and closed when the CI passes. Tested fixes still land meanwhile; untested ones
+   under a standing answer ask a person again until it passes (§9.3).
 
    The branch stays while the proposal waits for approval; `pr` and `branch` delivery reuse it, a
    `push` delivery deletes it once the line is fast-forwarded, and a rejection deletes it (not over
@@ -955,8 +956,8 @@ An answer never spreads to another reason or repository. Questions (§6.6) are n
   only after 20 more. A rejection, a revert or a withdrawal starts the count over.
 - **It replaces missing evidence, nothing else.** An untested fix still asks when its check does not
   auto-submit, its delivery is not `push`, the repository's own file requires approval (§5.4), the
-  diff is over the size cap of §9.2, or it is sensitive and the repository is not private. The item
-  says which.
+  diff is over the size cap of §9.2, or it is sensitive and the repository is not private. With
+  auto-submit on, the item says which.
 - **It pauses while the line's CI is red** (`repos.line_ci`, read by the watch of §7.3) and resumes
   by itself when it passes. It follows the CI, not the alert: marking `ci.line` seen does not resume it.
 - **Reverting** a fix that was pushed under one withdraws it, and Activity says so. *Ask me again* on

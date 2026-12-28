@@ -111,9 +111,12 @@ so a repository that meets them has nothing left to do
    never judges it**: a fresh, independent session reviews the diff and must find the issues gone
    and nothing new. With the sandbox on, the fix is also judged by the repository's own tests, run on
    the base and on the proposal in fresh containers, and by the scanners run again on both. Last,
-   the repository's **own CI** judges it: Lamplighter pushes the proposal's branch, waits for
-   GitHub or Gitea Actions, and fails the proposal if a check is red there and not on the base.
-   Auto-submit needs that CI green, or, where the repo has no CI, the sandbox tests.
+   the repository's **own CI** judges it: Lamplighter pushes the proposal's branch and waits for
+   GitHub or Gitea Actions. If a check is red there and not on the base, the author first gets a
+   repair turn with the CI's log, and the proposal fails if that does not fix it.
+   Auto-submit needs that CI green, or, where the repo has no CI, the sandbox tests. The exception
+   is a fix that neither ran on: a person's **standing answer** for the repo can let it be pushed
+   untested ([architecture §9.3](docs/architecture.md#93-standing-answers)).
 5. **Delivery.** Per check, per repo group, per repo, for every check alike: `report` (the round's
    report lands in Activity, no code), `branch`, `pr` or `push`, or `auto`, where the validator
    judges each fix: a push when it is plain, a PR when it decides something or is unsure, a

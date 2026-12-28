@@ -58,7 +58,7 @@ export default function Info() {
             </Step>
             <Step n={6} title="Repository CI">
               The fix’s branch is pushed and Lamplighter waits for the forge’s own CI. A check that fails on the fix but not on
-              the base fails it. No CI on the branch is fine; a timeout leaves the decision to you.
+              the base gives the fixer a repair turn with the CI’s log; if that does not help, the fix fails. No CI on the branch is fine; a timeout leaves the decision to you.
             </Step>
             <Step n={7} title="Delivery">
               Per check: <Badge>report</Badge> <Badge>branch</Badge> <Badge>pr</Badge> <Badge>push</Badge> or{' '}

@@ -166,7 +166,7 @@ schedule:
   poll_min: 15               # how often each remote is fetched (webhooks make it immediate)
   debounce_min: 2            # pushes closer than this coalesce into one diff round
   quiet_min: 30              # diff rounds other than security and cve wait for this long without a push
-  repair_turns: 1            # after validation rejects a fix, the author gets this many more turns with the objections
+  repair_turns: 1            # after validation rejects a fix, the author gets this many more turns with the objections; and as many, counted apart, after the repository's CI fails it
   slots: 2                  # concurrent agent sessions
   tokens_per_hour: 5000000   # model tokens (in + out) per rolling hour across the fleet; detector-only rounds are free
   deliveries_per_hour: 2     # branches / PRs / pushes per rolling hour across the fleet

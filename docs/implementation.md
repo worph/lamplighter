@@ -39,7 +39,7 @@ server/src/
   checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest, under the standard's major lag), runtime-eol (runtimes → endoflife.date); formats.ts reads SARIF, osv JSON, lizard CSV, jscpd JSON;
                       supply.ts: npm-lockfile, npm-licenses, npm-maintained
   forges/             gitcli, refs (OwnBranch brand, trailers), github, gitea, git, http, auth (credential resolution)
-  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
+  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), mainci (the watch on the line's own CI, alert `ci.line`), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
   inference/          types, claude-code (MCP query_claude), openai (tool loop), text (tool loop without function calling), driverFor, extractJson
   tools/              workspace (the session toolset), admin (the MCP + chat registry)
   sessions/           session registry, prompts, engine (round, author, validate)
@@ -47,6 +47,7 @@ server/src/
   findings/           fingerprint, input hash, reconcile, dismiss/reopen
   admission/          rule per check, per-repo arbiter with precedents (admit / defer / decline); until.ts: what a deferral waits for, the sweep that re-judges it, duplicates that follow their twin, leads queued as probe rounds (queue.probe); questions.ts: choices left to a person, grouped across repos (§6.6)
   delivery/           afterReady, deliver, merge, reject, revert, PR polling
+  standing/           standing answers (architecture §9.3): given, offered, withdrawn; which untested fixes they cover, the retry of failed ones, the request for CI on Lamplighter's branches
   scheduler/          queue, tiers, poll, rotation, budget, slots, view
   activity/           inbox items, overrides
   quality/            the per-check quality report (architecture §11.4): outcomes, a person's judgements, follow-ups on the mirror, tokens
@@ -105,10 +106,14 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    **held** first and nothing is pushed (since 0.12.0 a sensitive `push` goes on, neutrally named).
    Otherwise, on GitHub and Gitea with `ci.enabled`, the own branch is pushed and the
    proposal waits in state `ci`; the tick reads the forge's checks and statuses on its commit once
-   a minute. Red where the base is not → `failed`, branch deleted. Green, none within
+   a minute. Red where the base is not → branch deleted, and while `proposals.ci_repairs` is below
+   `schedule.repair_turns` the proposal stays in `ci` with an author job queued (`queueCiRepair`):
+   a repair turn with the CI's log (`repairAfterCi` in `sessions/engine.ts`), then validation and
+   the CI again. With no turn left, or a repair that does not work out → `failed`. Green, none within
    `ci.appear_min`, a timeout or an unreadable CI → **ready**, with the result on `proposals.ci`.
-7. **Ready.** With auto-submit, machine evidence (CI passed, or no CI and the sandbox tests ran),
-   and under the hourly delivery cap, it is **delivered**;
+7. **Ready.** With auto-submit, machine evidence (CI passed, or no CI and the sandbox tests ran) or,
+   for a fix nothing tested, an `untested` standing answer that covers it (`untestedAnswer` in
+   `standing/`, architecture §9.3), and under the hourly delivery cap, it is **delivered**;
    failing that, an Activity item asks for approval. One held back only by the cap is marked
    `auto_waiting`, and the tick delivers it when the hour allows.
 8. **Delivery.**
