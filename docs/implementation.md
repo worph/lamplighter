@@ -240,8 +240,10 @@ point Settings → Inference at an OpenAI-compatible API with function calling (
 for an endpoint without function calling such as the claude-code container's OpenAI API, use the
 `text` driver.
 
-Releases: tag, build and push `ghcr.io/worph/lamplighter:<v>`, then bump the image in
-`Apps/Lamplighter/docker-compose.yml`.
+Releases: bump the versions (`package.json`, `server/package.json`, `web/package.json`,
+`package-lock.json`, and the image and `version` in `Apps/Lamplighter/docker-compose.yml`), commit,
+tag `vX.Y.Z` and push both. The tag makes `.github/workflows/docker-publish.yml` build and push
+`ghcr.io/worph/lamplighter:X.Y.Z`.
 
 ## 6. Verification done for v1
 

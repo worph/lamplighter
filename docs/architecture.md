@@ -239,8 +239,8 @@ Detector-only: osv-scanner reads every lockfile and manifest it knows…
   project's) and `npm-maintained` (deprecated or abandoned direct dependencies). **v1 mode:** an
   image detector runs its `fallback` built-in, or is reported as not run, never as clean.
 - **`agent: review`**: the model reads the code itself; detectors are hints.
-- **Revision** works like Touchstone's *standard in force*: a finding raised under an older revision
-  carries an `older check` chip, and the check moving makes its repos eligible for a full round.
+- **Revision** works like Touchstone's *standard in force*: the check moving makes its repos
+  eligible for a full round.
 
 Default shape of the thirteen:
 
@@ -253,7 +253,7 @@ Default shape of the thirteen:
 | refactor | review, `record: hinted` | full | pr | weekly | arbiter, lean admit |
 | quality | review | diff, full | pr | weekly | arbiter, lean admit |
 | patterns | review | diff, full | pr | weekly | arbiter, lean admit |
-| bugs | review | diff, full | pr | per-finding | arbiter, lean defer |
+| bugs | review | diff, full | pr | per-finding | arbiter, lean admit |
 | tests | review | diff, full | pr | per-finding | arbiter, lean admit |
 | supply-chain | none | full | report | per-finding | arbiter, lean defer |
 | build | review | diff, full | pr | per-finding | arbiter, lean defer |
@@ -679,9 +679,13 @@ first sweep then judges all of them again once, which is what the review above a
 ### 7.1 Lifecycle
 
 ```
-drafting → validating → ci → ready → (awaiting approval) → submitted → landed | rejected | abandoned
+drafting → validating → ci → ready → (awaiting approval) → submitted → landed | rejected
                       ↘ failed (with reason; remembered against its input)
                               ↘ failed (CI red where the base was not)
+                      ↘ held (sensitive fix on a public repo, before anything is pushed; a person delivers or rejects it)
+                      ↘ reported (delivery `auto` judged it an overhaul; nothing is delivered)
+                                     ↘ stale (the line moved: a push could not be replayed, or a branch no longer fast-forwards)
+ready → landed (delivery `push`) → reverted (a person undid the push)
 ```
 
 ### 7.2 Authoring
@@ -1209,7 +1213,7 @@ deleted by delivery itself (§9).
 | `dismiss_finding(id, reason)`, `reopen_finding(id)` | judgement on a finding, not on code |
 | `list_not_now(repo?)`, `take_finding(id, reason?)` | judgement on a finding (§6.4). An MCP take is recorded `by: mcp`, never as a person's, so it sets no precedent. `submit_feedback(repo, text)` is future (§6.5) |
 | `list_questions(repo?)`, `answer_question(id, answer, scope?)` | judgement on a question left to a person (§6.6): the answer is an option, free text or *no*; `scope` (`repo`, `group` or `fleet`, default `repo`) answers every finding grouped with it |
-| `set_policy(group|repo, id, prose)`, `set_check_settings(global|group|repo, id?, check, settings)` | configure |
+| `set_policy(group|repo, id, prose)`, `set_check_settings(global|group|repo, id?, check, settings)`, `set_standards(global|group|repo, id?, standards)` (§5.5) | configure |
 | `add_repo` | registry |
 | `list_standing_answers(repo?)`, `withdraw_standing_answer(id, reason?)` | read, and stop, a standing answer (§9.3). Giving one is chat-only, with a typed confirmation |
 
