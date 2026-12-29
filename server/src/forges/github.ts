@@ -148,7 +148,7 @@ export class GitHubForge extends RestForge implements ForgeApi {
   private async jobLog(owner: string, name: string, job: number): Promise<string> {
     try {
       const res = await this.fetchImpl(`${this.api}/repos/${owner}/${name}/actions/jobs/${job}/logs`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) })
-      return res.ok ? await res.text() : ''
+      return res.ok ? await readTail(res, CI_LOG_READ_BYTES) : ''
     } catch {
       return ''
     }
@@ -163,6 +163,28 @@ export class GitHubForge extends RestForge implements ForgeApi {
 /** The most failing jobs whose output is read, and the characters kept of it all together. */
 const CI_LOG_JOBS = 3
 const CI_LOG_CHARS = 6000
+/** The end of a job log that is searched for its last error: well above what is kept, as cleanup follows it. */
+const CI_LOG_READ_BYTES = 1024 * 1024
+
+/** The last `max` bytes of a response as text, never holding much more than twice that. */
+export async function readTail(res: Response, max: number): Promise<string> {
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  let chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    size += value.byteLength
+    // Cut at twice the size, not at every chunk, so each byte is copied about once.
+    if (size > 2 * max) {
+      chunks = [Buffer.concat(chunks).subarray(-max)]
+      size = max
+    }
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(-max))
+}
 
 /** A job log up to its last error (what follows is cleanup), without timestamps and colours. */
 export function logTail(log: string, max: number): string {
