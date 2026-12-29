@@ -10,7 +10,7 @@ import { runArbitration } from '../admission/arbiter.js'
 import { applyFailedFixAnswers, releaseUntested } from '../standing/index.js'
 import { sweepUntil } from '../admission/until.js'
 import { recordLamps } from '../repos/lamps.js'
-import { watchLines, type LineCiSeen } from '../repos/mainci.js'
+import { watchLines, type LineCiSeen } from '../repos/lineci.js'
 import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
 
 /**

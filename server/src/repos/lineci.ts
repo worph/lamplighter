@@ -11,7 +11,7 @@ import { listRepos, type RepoRow } from './registry.js'
  * repository's image build failed for days, under a row of lit lamps, while fixes kept landing on
  * it. A red line is an alert on the repository, closed when its CI passes again.
  */
-export const MAIN_CI_ALERT = 'ci.line'
+export const LINE_CI_ALERT = 'ci.line'
 
 /** After this many reads in a row that found the same commit green (or without CI), it is not read again. */
 const SETTLED_READS = 3
@@ -30,14 +30,14 @@ function alertRed(app: App, repo: RepoRow, sha: string, failing: CiCheck[]): voi
     '',
     'A check already red on the line is not held against a fix, so tested fixes keep landing on top of it; untested ones ask you, even under a standing answer. This closes by itself once the CI passes.',
   ].join('\n')
-  const open = app.db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key = ?").get(MAIN_CI_ALERT, repo.key) as { id: string } | undefined
+  const open = app.db.prepare("SELECT id FROM activity WHERE kind = 'alert' AND ref_id = ? AND state = 'open' AND repo_key = ?").get(LINE_CI_ALERT, repo.key) as { id: string } | undefined
   if (open) {
     app.db.prepare('UPDATE activity SET title = ?, body = ? WHERE id = ?').run(title, body, open.id)
     return
   }
   // Marked seen by a person: said once per commit, not again at every read.
-  const said = app.db.prepare("SELECT 1 FROM activity WHERE kind = 'alert' AND ref_id = ? AND repo_key = ? AND instr(body, ?) > 0 LIMIT 1").get(MAIN_CI_ALERT, repo.key, sha)
-  if (!said) addItem(app.db, { kind: 'alert', ref: MAIN_CI_ALERT, title, body, repo: repo.key })
+  const said = app.db.prepare("SELECT 1 FROM activity WHERE kind = 'alert' AND ref_id = ? AND repo_key = ? AND instr(body, ?) > 0 LIMIT 1").get(LINE_CI_ALERT, repo.key, sha)
+  if (!said) addItem(app.db, { kind: 'alert', ref: LINE_CI_ALERT, title, body, repo: repo.key })
 }
 
 /** Read the CI of every repository's line, and open or close its alert. */
@@ -68,7 +68,7 @@ export async function watchLines(app: App, seen: LineCiSeen): Promise<void> {
     // pauses the standing answer for untested fixes (§9.3).
     if ((status.state === 'failure' || status.state === 'success') && status.state !== repo.line_ci) app.db.prepare('UPDATE repos SET line_ci = ? WHERE key = ?').run(status.state, repo.key)
     if (status.state === 'failure') alertRed(app, repo, sha, status.checks.filter((c) => c.state === 'failure'))
-    else if (status.state === 'success') resolveAlerts(app.db, [MAIN_CI_ALERT], 'recovered', `CI passes on ${sha.slice(0, 10)}`, repo.key)
+    else if (status.state === 'success') resolveAlerts(app.db, [LINE_CI_ALERT], 'recovered', `CI passes on ${sha.slice(0, 10)}`, repo.key)
     seen.set(repo.key, { sha, quiet: status.state === 'success' || status.state === 'none' ? quiet + 1 : 0 })
   }
 }

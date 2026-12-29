@@ -39,7 +39,7 @@ server/src/
   checks/detectors/   osv (package-lock.json → api.osv.dev), npm-outdated (registry latest, under the standard's major lag), runtime-eol (runtimes → endoflife.date); formats.ts reads SARIF, osv JSON, lizard CSV, jscpd JSON;
                       supply.ts: npm-lockfile, npm-licenses, npm-maintained
   forges/             gitcli, refs (OwnBranch brand, trailers), github, gitea, git, http, auth (credential resolution)
-  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), mainci (the watch on the line's own CI, alert `ci.line`), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
+  repos/              registry (reads and the settings/policy writes), access (write access, credential check, forge alert), mirror (bare clone, fetch, worktrees, loop guard), push (the only ref writes), lineci (the watch on the line's own CI, alert `ci.line`), inrepo (the repository's `.lamplighter/` folder: read at fetch, narrows settings, check guidance)
   inference/          types, claude-code (MCP query_claude), openai (tool loop), text (tool loop without function calling), driverFor, extractJson
   tools/              workspace (the session toolset), admin (the MCP + chat registry)
   sessions/           session registry, prompts, engine (round, author, validate)

@@ -28,7 +28,7 @@ function OfferRow({ o, refresh }: { o: StandingOffer; refresh: () => void }) {
           On <Link className="underline" to={`/repos/${encodeURIComponent(o.repo)}`}>{o.repo}</Link>, you {o.reason === 'untested' ? 'approved the last' : 'retried the last'} {o.count} by hand: <strong>{o.text}</strong>?
         </span>
         <Button variant="primary" className="!py-1 text-xs" onClick={() => reply.mutate('yes')} disabled={reply.isPending}>Yes, always on this repo</Button>
-        <Button className="!py-1 text-xs" onClick={() => reply.mutate('no')} disabled={reply.isPending} title="Asked again only after 20 more">No, keep asking me</Button>
+        <Button className="!py-1 text-xs" onClick={() => reply.mutate('no')} disabled={reply.isPending} title="Asked again only after many more">No, keep asking me</Button>
       </div>
       <ErrorNote error={reply.error} />
     </li>

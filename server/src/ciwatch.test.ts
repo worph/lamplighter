@@ -7,7 +7,7 @@ import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { getProposal, pollCi } from './delivery/index.js'
-import { watchLines, type LineCiSeen } from './repos/mainci.js'
+import { watchLines, type LineCiSeen } from './repos/lineci.js'
 
 /** What the CI polls do when they cannot get on: a CI that cannot be read, a check that is not loaded. */
 describe('CI polls that cannot get on', () => {
