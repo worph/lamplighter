@@ -55,7 +55,7 @@ describe('CI results from the forges', () => {
   it('GitHub: a failing job gives the end of its log, another app its annotations', async () => {
     const fetchImpl = (async (url: string) => {
       const p = new URL(url).pathname
-      if (p.endsWith('/check-runs')) return new Response(JSON.stringify({ check_runs: [{ id: 7, name: 'test', app: { slug: 'github-actions' } }, { id: 8, name: 'scan', app: { slug: 'other' } }, { id: 9, name: 'lint', app: { slug: 'github-actions' } }] }))
+      if (p.endsWith('/check-runs')) return new Response(JSON.stringify({ check_runs: [{ id: 7, name: 'test', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }, { id: 8, name: 'scan', status: 'completed', conclusion: 'failure', app: { slug: 'other' } }, { id: 9, name: 'lint', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }] }))
       if (p.endsWith('/actions/jobs/7/logs')) return new Response('2026-12-26T03:53:00.1234567Z \u001b[31mFAIL\u001b[39m a.test.ts\n2026-12-26T03:53:01.0Z ##[error]Process completed with exit code 1.\n2026-12-26T03:53:02.0Z Post job cleanup.\n')
       if (p.endsWith('/check-runs/8/annotations')) return new Response(JSON.stringify([{ path: 'a.ts', start_line: 3, annotation_level: 'failure', title: 'T', message: 'boom' }, { path: 'b.ts', start_line: 1, annotation_level: 'warning', title: null, message: 'meh' }]))
       return new Response('{}', { status: 404 })
@@ -63,6 +63,17 @@ describe('CI results from the forges', () => {
     const out = await new GitHubForge(row('github', null), cred, fetchImpl).ciFailure('o', 'r', 'abc', ['test', 'scan'])
     expect(out).toBe('test:\n\n```\nFAIL a.test.ts\n##[error]Process completed with exit code 1.\n```\n\nscan:\n\n```\na.ts:3 T\nboom\n```')
     expect(logTail('abcdef', 3)).toBe('def')
+  })
+
+  it('GitHub: only the failing one of several jobs with the same name is read', async () => {
+    const run = (id: number, conclusion: string) => ({ id, name: 'build', status: 'completed', conclusion, app: { slug: 'github-actions' } })
+    const fetchImpl = (async (url: string) => {
+      const p = new URL(url).pathname
+      if (p.endsWith('/check-runs')) return new Response(JSON.stringify({ check_runs: [run(1, 'success'), run(2, 'success'), run(3, 'success'), run(4, 'failure')] }))
+      return new Response(p.endsWith('/actions/jobs/4/logs') ? 'REAL ERROR' : 'all good')
+    }) as unknown as typeof fetch
+    const out = await new GitHubForge(row('github', null), cred, fetchImpl).ciFailure('o', 'r', 'abc', ['build'])
+    expect(out).toBe('build:\n\n```\nREAL ERROR\n```')
   })
 
   it('Gitea: commit statuses, warning counts as passed', async () => {

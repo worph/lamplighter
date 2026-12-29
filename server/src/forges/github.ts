@@ -133,8 +133,9 @@ export class GitHubForge extends RestForge implements ForgeApi {
    * the check's failure annotations where the log is refused or the check is another app's.
    */
   async ciFailure(owner: string, name: string, sha: string, failing: string[]): Promise<string | undefined> {
-    const { check_runs } = await this.req<{ check_runs: { id: number; name: string; app?: { slug?: string } | null }[] }>(`/repos/${owner}/${name}/commits/${sha}/check-runs?per_page=100`)
-    const runs = check_runs.filter((r) => failing.includes(r.name)).slice(0, CI_LOG_JOBS)
+    const { check_runs } = await this.req<{ check_runs: { id: number; name: string; status: string; conclusion: string | null; app?: { slug?: string } | null }[] }>(`/repos/${owner}/${name}/commits/${sha}/check-runs?per_page=100`)
+    // Jobs of different workflows may share a name: only the runs that failed are read.
+    const runs = check_runs.filter((r) => failing.includes(r.name) && runConclusion(r.status, r.conclusion) === 'failure').slice(0, CI_LOG_JOBS)
     const parts: string[] = []
     for (const r of runs) {
       const log = r.app?.slug === 'github-actions' ? await this.jobLog(owner, name, r.id) : ''

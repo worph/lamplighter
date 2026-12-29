@@ -83,10 +83,12 @@ async function setup(o: { fixes?: number; checks?: Record<string, unknown>; sche
   return { app, db, p, item, line, heads, api, config }
 }
 
-/** `n` resolved approval items on the repo, as a person's plain yes to an untested fix. */
+/** `n` resolved approval items on the repo, as a person's plain yes to an untested fix that was pushed. */
 function approvals(db: App['db'], n: number, at: (i: number) => string, by = 'operator') {
   for (let i = 0; i < n; i++) {
-    db.prepare("INSERT INTO activity (id, kind, repo_key, title, state, resolution, ask, resolved_by, created_at, resolved_at) VALUES (?, 'proposal-ready', ?, 't', 'resolved', 'delivered', 'untested', ?, 'x', ?)").run(`${by}-${at(i)}`, KEY, by, at(i))
+    const id = `${by}-${at(i)}`
+    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, state, delivery, finding_ids, created_at, updated_at) VALUES (?, ?, 'docs', 'b', 'b', 'landed', 'push', '[]', 'x', ?)").run(id, KEY, at(i))
+    db.prepare("INSERT INTO activity (id, kind, repo_key, ref_id, title, state, resolution, ask, resolved_by, created_at, resolved_at) VALUES (?, 'proposal-ready', ?, ?, 't', 'resolved', 'delivered', 'untested', ?, 'x', ?)").run(id, KEY, id, by, at(i))
   }
 }
 const day = (d: number) => new Date(Date.UTC(2020, 0, d)).toISOString()
@@ -302,6 +304,19 @@ describe('the offer', () => {
     expect(offers(app)).toEqual([])
     expect(activeAnswer(db, KEY, 'untested')).toBeDefined()
   })
+
+  it('does not count a fix delivered as a branch, which the answer would not cover', async () => {
+    const { app, db, p, item } = await setup({ checks: { docs: { enabled: true, delivery: 'pr', auto_submit: true, armed: true } } })
+    db.prepare("UPDATE proposals SET delivery = 'branch'").run()
+    approvals(db, OFFER_AFTER - 1, (i) => day(i + 1))
+    await afterReady(app, 'p1')
+    expect(item()).toMatchObject({ ask: 'untested', state: 'open' })
+    expect(await untestedAsk(app, p())).toBeNull()
+    await deliver(app, 'p1', 'operator')
+    expect(p().state).toBe('submitted')
+    expect(item()).toMatchObject({ resolution: 'delivered', resolved_by: 'operator' })
+    expect(offers(app)).toEqual([])
+  })
 })
 
 describe('a failed fix', () => {
@@ -379,6 +394,14 @@ describe('asking for CI', () => {
     // A fix delivered as a push never opens a pull request, so that trigger alone would not test it.
     expect(f.body).toContain('lamplighter/**')
     expect(await requestCi(app, KEY, 'operator')).toEqual({ finding, result: 'already asked for' })
+  })
+
+  it.each(['fixed', 'gone'])('asked again once the finding is %s, it is admitted again and free for a new fix', async (state) => {
+    const { app, db } = await setup()
+    const { finding } = await requestCi(app, KEY, 'operator')
+    db.prepare("UPDATE findings SET state = ?, proposal_id = 'p1', blocked_input = input_hash WHERE id = ?").run(state, finding)
+    expect(await requestCi(app, KEY, 'operator')).toEqual({ finding, result: 'a fix is on its way when the build check is armed' })
+    expect(db.prepare('SELECT state, proposal_id, blocked_input FROM findings WHERE id = ?').get(finding)).toEqual({ state: 'admitted', proposal_id: null, blocked_input: null })
   })
 })
 

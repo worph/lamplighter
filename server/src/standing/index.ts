@@ -4,7 +4,7 @@ import type { Db } from '../db/index.js'
 import { newId, now } from '../db/index.js'
 import { AUTO_PUSH_MAX_FILES, AUTO_PUSH_MAX_LINES, diffStats, evidenceOf, PATCH_MAX, visibility, type ProposalRow } from '../delivery/index.js'
 import { logEvent } from '../events.js'
-import { blockedFindings, fingerprint, getFinding, retryFinding, type FindingRow } from '../findings/index.js'
+import { blockedFindings, decide, decidedBy, fingerprint, getFinding, retryFinding, type FindingRow } from '../findings/index.js'
 import { git } from '../forges/gitcli.js'
 import { personDecides } from '../admission/index.js'
 import { getRepo, settingsFor, type RepoRow } from '../repos/registry.js'
@@ -246,9 +246,9 @@ export interface StandingOffer {
 
 const NOT_A_PERSON = `('auto', 'mcp', '${BY_STANDING}')`
 
-/** The plain yes and the no of each reason, as resolved Activity items. */
+/** The plain yes and the no of each reason, as resolved Activity items (`a`). A yes counts only where the answer could apply: pushes. */
 const YES: Record<StandingReason, string> = {
-  untested: "kind = 'proposal-ready' AND ask = 'untested' AND sensitive = 0 AND resolution = 'delivered'",
+  untested: "kind = 'proposal-ready' AND ask = 'untested' AND sensitive = 0 AND resolution = 'delivered' AND EXISTS (SELECT 1 FROM proposals p WHERE p.id = a.ref_id AND p.delivery = 'push')",
   'failed-fix': `kind = 'alert' AND ref_id LIKE '${BLOCKED_PREFIX}%' AND resolution = 'retried'`,
 }
 const NO: Record<StandingReason, string> = {
@@ -362,17 +362,25 @@ export async function requestCi(app: App, key: string, by: string): Promise<{ fi
     'Do not publish, release or deploy from these branches, and give the job read-only permissions.',
   ].join('\n\n')
   const t = now()
-  if (known) app.db.prepare('UPDATE findings SET title = ?, body = ?, updated_at = ? WHERE id = ?').run(title, body, t, known.id)
   const id = known?.id ?? newId('f')
-  if (!known) {
-    app.db
-      .prepare(
-        `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, input_hash, state, first_round, last_round, source, created_at, updated_at)
-         VALUES (?, ?, 'build', ?, ?, ?, ?, ?, 'major', ?, 'open', '', '', 'feedback', ?, ?)`,
-      )
-      .run(id, key, print, CI_CATEGORY, CI_ANCHOR, title, body, print, t, t)
-  }
-  personDecides(app, id, 'take', "Asked for CI on Lamplighter's branches.", by)
+  // Together, so a refused decision leaves nothing half-written.
+  app.db.transaction(() => {
+    if (known) app.db.prepare('UPDATE findings SET title = ?, body = ?, updated_at = ? WHERE id = ?').run(title, body, t, known.id)
+    else {
+      app.db
+        .prepare(
+          `INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, input_hash, state, first_round, last_round, source, created_at, updated_at)
+           VALUES (?, ?, 'build', ?, ?, ?, ?, ?, 'major', ?, 'open', '', '', 'feedback', ?, ?)`,
+        )
+        .run(id, key, print, CI_CATEGORY, CI_ANCHOR, title, body, print, t, t)
+    }
+    if (known && ['fixed', 'gone'].includes(known.state)) {
+      // Settled once and asked for again: new work, held by no old proposal and blocked by no old attempt.
+      decide(app.db, { id, decision: 'reopen', by: decidedBy(by), actor: by, rationale: `Asked for again after it was ${known.state}.`, checkRevision: app.checks.get('build')?.revision })
+      app.db.prepare('UPDATE findings SET blocked_input = NULL WHERE id = ?').run(id)
+    }
+    personDecides(app, id, 'take', "Asked for CI on Lamplighter's branches.", by)
+  })()
   const state = getFinding(app.db, id)!.state
   return { finding: id, result: state === 'admitted' ? 'a fix is on its way when the build check is armed' : state }
 }
