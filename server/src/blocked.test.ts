@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -231,13 +231,14 @@ describe('a block ends when its file changes on the line', () => {
   const OWN = 'Fix it\n\nLamplighter-Round: r_x\nLamplighter-Check: bugs'
 
   it("Lamplighter's own commit to the file lifts it, though it starts no round, and the alert closes", async () => {
-    const { app, db, id, commit, poll, events, alerts } = blockedOnBase()
+    const { app, db, g, id, commit, poll, events, alerts } = blockedOnBase()
     const head = commit('README.md', '# fixed\n', OWN)
     await poll()
     expect(events('OWN_COMMITS')).toHaveLength(1)
     expect(db.prepare('SELECT COUNT(*) AS n FROM queue').get()).toEqual({ n: 0 })
     expect(events('BLOCKS_LIFTED')).toHaveLength(1)
-    expect(getFinding(db, id)).toMatchObject({ state: 'admitted', blocked_input: null, failed_by: 'p1' })
+    // The hash is the new version's, so a failure on it is not taken for one already retried.
+    expect(getFinding(db, id)).toMatchObject({ state: 'admitted', blocked_input: null, failed_by: 'p1', input_hash: g('rev-parse', 'HEAD:README.md') })
     expect(recoverBlockedAlerts(db)).toBe(1)
     expect(alerts()).toEqual([])
     // A fix written on the new version that fails blocks again, and stays blocked.
@@ -268,6 +269,22 @@ describe('a block ends when its file changes on the line', () => {
     const { db, g, id, poll } = blockedOnBase()
     g('rm', '-q', 'README.md')
     g('commit', '-qm', OWN)
+    await poll()
+    const f = getFinding(db, id)!
+    expect(f.blocked_input).toBeNull()
+    expect(f.input_hash).not.toBe('h')
+  })
+
+  it('a change to any file of a folder lifts a finding about the folder', async () => {
+    const { db, origin, id, commit, poll } = blockedOnBase()
+    mkdirSync(join(origin, 'docs'))
+    writeFileSync(join(origin, 'docs', 'a.md'), 'a\n')
+    const tried = commit('docs/b.md', 'b\n', OWN)
+    db.prepare("UPDATE proposals SET base_sha = ? WHERE id = 'p1'").run(tried)
+    db.prepare("UPDATE repos SET last_head = ? WHERE key = 'f~r'").run(tried)
+    db.prepare("UPDATE findings SET anchor = 'docs/' WHERE id = ?").run(id)
+    // Not the first entry of the folder, which is all a listing of it would compare.
+    commit('docs/b.md', 'changed\n', OWN)
     await poll()
     expect(getFinding(db, id)!.blocked_input).toBeNull()
   })

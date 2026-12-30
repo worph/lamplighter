@@ -220,6 +220,15 @@ describe('delivery auto, end to end through validation', () => {
     expect(getProposal(db, 'p1')!).toMatchObject({ state: 'ready', delivery: 'branch' })
   })
 
+  it('a noted fix whose validator stops without a verdict goes to review, not to a push', async () => {
+    // It reads a file, then answers in plain text: the session ends with no finish and no judge_landing.
+    const text = { choices: [{ message: { role: 'assistant', content: 'The change looks correct.' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }
+    const { db } = await start((n) => (n === 0 ? call('read_file', { path: 'README.md' }) : text), { delivery: 'push', guidance: note })
+    const p = getProposal(db, 'p1')!
+    expect(p).toMatchObject({ state: 'ready', delivery: 'branch' })
+    expect(landingOf(p)).toMatchObject({ from: 'push', verdict: 'none' })
+  })
+
   it('a push without a note is not judged, and a gentler delivery is left alone', async () => {
     const finish = () => call('finish', { summary: 'The change is correct.' })
     const plain = await start(finish, { delivery: 'push' })
