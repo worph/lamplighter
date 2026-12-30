@@ -282,6 +282,7 @@ export class SandboxRuntime {
     try {
       await api('start', () => c.start())
     } catch (err) {
+      // Best effort: the start failure is what the caller must see; the boot-time reap collects a leftover container.
       await this.remove(c.id).catch(() => undefined)
       if (err instanceof SandboxError) throw err
       throw new SandboxError(`cannot start the sandbox: ${(err as Error).message}`, 'container')
@@ -306,6 +307,7 @@ export class SandboxRuntime {
       ])) as { StatusCode: number }
       return r.StatusCode
     } finally {
+      // Best effort: the helper's outcome is what matters; the boot-time reap collects a leftover container.
       await this.remove(id).catch(() => undefined)
     }
   }
@@ -322,12 +324,14 @@ export class SandboxRuntime {
       ])
       if (!waited) {
         timedOut = true
+        // Best effort: it may have just ended by itself, and the forced removal below stops it either way.
         await api('kill', () => c.kill()).catch(() => undefined)
       }
       const raw = (await api('logs', () => c.logs({ stdout: true, stderr: true, follow: false }))) as unknown as Buffer
       const { stdout, stderr } = demux(raw)
       return { code: waited?.StatusCode ?? -1, stdout, stderr, timedOut }
     } finally {
+      // Best effort: the scanner's outcome is what matters; the boot-time reap collects a leftover container.
       await this.remove(id).catch(() => undefined)
     }
   }

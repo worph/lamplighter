@@ -73,6 +73,7 @@ export async function osv(worktree: string, fetchImpl: Fetch = fetch): Promise<D
   const pkgs = lockPackages(JSON.parse(readFileSync(lockFile, 'utf8')))
   const entries = [...pkgs.entries()]
   const findings: RecordedFinding[] = []
+  const unread = new Set<string>()
   for (let i = 0; i < entries.length; i += OSV_BATCH_SIZE) {
     const batch = entries.slice(i, i + OSV_BATCH_SIZE)
     const res = await fetchImpl('https://api.osv.dev/v1/querybatch', {
@@ -89,11 +90,17 @@ export async function osv(worktree: string, fetchImpl: Fetch = fetch): Promise<D
       const [id] = batch[j]!
       // Details for the headline; at most a few lookups per package.
       const details = await Promise.all(
-        vulns.slice(0, MAX_VULN_DETAILS).map(async (v) => {
+        vulns.slice(0, MAX_VULN_DETAILS).map(async (v): Promise<{ id: string; summary?: string; aliases?: string[]; database_specific?: { severity?: string } }> => {
           try {
             const r = await fetchImpl(`https://api.osv.dev/v1/vulns/${v.id}`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+            if (!r.ok) {
+              await r.body?.cancel()
+              throw new Error(`OSV vulns → ${r.status}`)
+            }
             return (await r.json()) as { id: string; summary?: string; aliases?: string[]; database_specific?: { severity?: string } }
           } catch {
+            // The vulnerability is known even when its details are not: keep it, and name it in a note.
+            unread.add(v.id)
             return { id: v.id }
           }
         }),
@@ -108,6 +115,7 @@ export async function osv(worktree: string, fetchImpl: Fetch = fetch): Promise<D
       })
     }
   }
+  if (unread.size) notes.push(`severity unknown, counted as minor (OSV details could not be read): ${[...unread].sort().join(', ')}`)
   return { findings, notes: [...notes, `${entries.length} packages checked against OSV`] }
 }
 

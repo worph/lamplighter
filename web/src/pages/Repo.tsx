@@ -325,7 +325,7 @@ export function FindingsCard({ findings, refresh, title }: { findings: Finding[]
   const retry = useMutation({ mutationFn: (a: { id: string; note?: string }) => api.retryFinding(a.id, a.note), onSuccess: refresh })
   const retryAll = useMutation({
     mutationFn: async (fs: Finding[]) => {
-      const pairs = [...new Set(fs.map((f) => `${f.repo_key} ${f.check_kind}`))].map((k) => k.split(' ') as [string, string])
+      const pairs = [...new Set(fs.map((f) => `${f.repo_key}\u0000${f.check_kind}`))].map((k) => k.split('\u0000') as [string, string])
       for (const [repo, check] of pairs) await api.retryCheck(repo, check)
     },
     onSuccess: refresh,

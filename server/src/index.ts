@@ -84,7 +84,7 @@ async function main() {
     if (note) logEvent(db, { level: note.includes('failed') ? 'warn' : 'info', code: 'SANDBOX', message: note })
   }
   void housekeeping('reap')
-  setInterval(() => void housekeeping('trim'), SANDBOX_TRIM_MS).unref()
+  setInterval(() => void housekeeping('trim'), HOUSEKEEPING_MS).unref()
 
   const trimLog = () => {
     const n = trimEvents(db, config.current.schedule.events_keep_days)
@@ -93,10 +93,11 @@ async function main() {
     if (lampRows) logEvent(db, { code: 'EVENTS_TRIMMED', message: `${lampRows} lamp changes older than ${LAMP_HISTORY_DAYS} days deleted` })
   }
   trimLog()
-  setInterval(trimLog, SANDBOX_TRIM_MS).unref()
+  setInterval(trimLog, HOUSEKEEPING_MS).unref()
 }
 
-const SANDBOX_TRIM_MS = 24 * 3600 * 1000
+/** How often the sandbox caches, the event log and the lamp history are trimmed. */
+const HOUSEKEEPING_MS = 24 * 3600 * 1000
 
 main().catch((err) => {
   console.error(err)

@@ -19,7 +19,8 @@ import { LABEL, miseDefaults, MISE_GLOBAL_CONFIG, REPO_DIR, sessionSpec, sourceS
 const READ_MAX = 5_000_000
 const GIT_MAX = 64 * 1024 * 1024
 const GIT_TIMEOUT_MS = 120_000
-const PATCH_MAX = 5_000_000
+/** The longest patch `exportPatch` returns; a larger change is refused, not cut. */
+const EXPORT_PATCH_MAX = 5_000_000
 /** Time allowed to bundle the worktree, and to clone that bundle inside the sandbox. */
 const BUNDLE_TIMEOUT_MS = 600_000
 const CLONE_TIMEOUT_MS = 600_000
@@ -113,11 +114,11 @@ export class SandboxWorkspace implements Workspace {
   async exportPatch(): Promise<string> {
     await this.git(['add', '-A', '--', '.', ...NEVER_COMMITTED])
     const patch = await this.git(['diff', '--cached', '--binary', 'HEAD'])
-    if (patch.length > PATCH_MAX) {
+    if (patch.length > EXPORT_PATCH_MAX) {
       // Say where the bulk is, so the alert names the cause (once, a package store in the clone).
       const sizes = await this.exec("git diff --cached --name-only -z --diff-filter=d HEAD | xargs -0 -r stat -c '%s %n' --", { timeoutMs: GIT_TIMEOUT_MS, maxBytes: GIT_MAX }).catch(() => undefined)
       const where = sizes?.code === 0 ? largestParts(sizes.stdout) : ''
-      throw new Error(`the change is ${patch.length} bytes, over the ${PATCH_MAX} limit${where ? `; most of it is ${where}` : ''}`)
+      throw new Error(`the change is ${patch.length} bytes, over the ${EXPORT_PATCH_MAX} limit${where ? `; most of it is ${where}` : ''}`)
     }
     return patch
   }
@@ -128,9 +129,11 @@ export class SandboxWorkspace implements Workspace {
     await this.rt.putArchive(this.container, '/opt', await packTar([{ name: 'tools', type: 'directory' }, ...files.map((f) => ({ name: `tools/${f.name}`, content: f.content, mode: 0o755 }))], this.cfg.uid))
   }
 
+  /** Never throws: a failed removal is logged, and the boot-time reap collects what is left. */
   async dispose(): Promise<void> {
-    await this.rt.remove(this.container).catch(() => undefined)
-    await this.rt.removeVolume(workVolume(this.sessionId)).catch(() => undefined)
+    const warn = (what: string) => (err: unknown) => console.warn(`sandbox ${this.sessionId}: ${what} not removed: ${(err as Error).message}`)
+    await this.rt.remove(this.container).catch(warn('container'))
+    await this.rt.removeVolume(workVolume(this.sessionId)).catch(warn('work volume'))
   }
 }
 
@@ -162,6 +165,7 @@ export async function openSandbox(rt: SandboxRuntime, cfg: SandboxConfig, o: { s
   try {
     container = await rt.start(sessionSpec(cfg, { sessionId: o.sessionId, image }))
   } catch (err) {
+    // Best effort: the start failure is what the caller must see; the boot-time reap collects a leftover volume.
     await rt.removeVolume(vol).catch(() => undefined)
     throw err
   }

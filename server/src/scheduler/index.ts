@@ -35,6 +35,10 @@ const CI_POLL_MS = 60_000
 const LINE_CI_MS = 10 * 60_000
 /** The most repos fetched in one tick, so a large fleet does not stall the tick. */
 const MAX_POLLS_PER_TICK = 20
+/** The most full rounds one rotation queues; the next tick's rotation adds the rest. */
+const MAX_ROUNDS_PER_ROTATION = 50
+/** The most queued jobs one dispatch considers, taken from the front of the queue. */
+const MAX_JOBS_PER_DISPATCH = 200
 /** How often deferrals are checked for what they wait for (§6.6). */
 const UNTIL_SWEEP_MS = 5 * 60_000
 /** How often each lamp's colour is compared with the last one kept, to record its changes (§11.4). */
@@ -386,15 +390,15 @@ export class Scheduler {
         if (queued) continue
         enqueueRound(this.app, { repo: repo.key, check: def.kind, scope: 'full', tier: moved ? 4 : 5, trigger: moved ? 'revision' : 'cadence' })
         added.push(`${repo.key}/${def.kind}`)
-        if (added.length >= 50) return
+        if (added.length >= MAX_ROUNDS_PER_ROTATION) return
       }
     }
   }
 
   private nextJobs(): QueueRow[] {
     return this.app.db
-      .prepare("SELECT * FROM queue WHERE state = 'queued' ORDER BY foreground DESC, tier ASC, created_at ASC LIMIT 200")
-      .all() as QueueRow[]
+      .prepare("SELECT * FROM queue WHERE state = 'queued' ORDER BY foreground DESC, tier ASC, created_at ASC LIMIT ?")
+      .all(MAX_JOBS_PER_DISPATCH) as QueueRow[]
   }
 
   private waitingReason(j: QueueRow): string | undefined {
