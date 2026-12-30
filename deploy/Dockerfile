@@ -24,14 +24,14 @@ ENV NODE_ENV=production \
     LAMPLIGHTER_DATA_DIR=/DATA \
     LAMPLIGHTER_PORT=8080 \
     LAMPLIGHTER_HOST=0.0.0.0
-# Packages pinned to the versions bookworm (incl. bookworm-security) ships, so two builds of a commit get
-# the same git, ssh and curl. When Debian supersedes one, the build fails at apt-get: bump it on purpose.
+# Versions are not pinned (pins_required is off, architecture §5.5): Debian removes a superseded version
+# from its archive, so a pin breaks the build at the next update and holds back security fixes.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      git=1:2.39.5-0+deb12u3 \
-      ca-certificates=20250419~deb12u2 \
-      openssh-client=1:9.2p1-2+deb12u10 \
-      curl=7.88.1-10+deb12u15 \
+      git \
+      ca-certificates \
+      openssh-client \
+      curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules        ./node_modules

@@ -220,9 +220,11 @@ For the goal in §1 this is a hidden red: a repository whose build is broken sho
 > supported past the window, LTS where there is LTS (Node 18 goes to 22 while 22 has life left, not
 > to 26). A deferral that waits only for a date comes back only if its input or check revision moved,
 > both in the sweep and when a round raises it again after the cadence; a date behind another
-> condition still works as the backstop. Seeds: deps revision 5, build revision 2. **Not done:**
-> the fleet's existing pins. That stays a person's call on the 2026-12-15 answer: unpin, or keep
-> them and add Renovate.
+> condition still works as the backstop. Seeds: deps revision 5, build revision 2. **The
+> fleet's existing pins** were removed on 2026-12-30, Worph's call, from browser-mcp, nextcloud-mcp,
+> open-keep, Touchstone, lamplighter and NSL-SH/files. By then browser-mcp could no longer build: its
+> pinned `curl` had left Ubuntu's archive. Base image digests stay pinned. browser-mcp keeps
+> `nodejs=26.*`, so a failed nodesource setup cannot install Ubuntu's Node 12.
 - **R6b. A person's guidance is carried out in full, or the fix fails.** Validation checks the fix against the
   answer it was admitted on (here: "with Renovate keeping them current"), not only against the finding.
 - **R7. Reviewable changes.** One refactor finding per proposal (or a line budget); magic-value findings batched
