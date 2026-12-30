@@ -11,7 +11,7 @@ import { Badge, Button, Card, ErrorNote, stateTone } from './ui'
 export function OffersCard({ offers, refresh }: { offers: StandingOffer[]; refresh: () => void }) {
   if (!offers.length) return null
   return (
-    <Card title={`Do this myself from now on? (${offers.length})`} actions={<span className="text-xs text-stone-500">you gave the same answer several times in a row</span>}>
+    <Card title={`Stop asking you about these? (${offers.length})`} actions={<span className="text-xs text-stone-500">if you keep being asked, this comes back only after many more</span>}>
       <ul className="divide-y divide-stone-100 dark:divide-stone-800 -my-1.5">
         {offers.map((o) => <OfferRow key={`${o.repo}/${o.reason}`} o={o} refresh={refresh} />)}
       </ul>
@@ -19,16 +19,31 @@ export function OffersCard({ offers, refresh }: { offers: StandingOffer[]; refre
   )
 }
 
+/** What the person did so far, and what the button does instead of asking. */
+const OFFER: Record<StandingOffer['reason'], { did: (n: number) => string; yes: string; effect: string }> = {
+  untested: {
+    did: (n) => `you approved the last ${n} fixes that neither CI nor tests ran on`,
+    yes: 'Push them without asking',
+    effect: 'On this repository only, including the ones already waiting that this covers. The repository page takes it back.',
+  },
+  'failed-fix': {
+    did: (n) => `you retried failed fixes the last ${n} times`,
+    yes: 'Retry once without asking',
+    effect: 'On this repository only; a fix that fails again is marked seen. The repository page takes it back.',
+  },
+}
+
 function OfferRow({ o, refresh }: { o: StandingOffer; refresh: () => void }) {
   const reply = useMutation({ mutationFn: (answer: 'yes' | 'no') => api.replyStanding(o.repo, o.reason, answer), onSuccess: refresh })
+  const t = OFFER[o.reason]
   return (
     <li className="py-2 space-y-1.5">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="flex-1 min-w-[16rem]">
-          On <Link className="underline" to={`/repos/${encodeURIComponent(o.repo)}`}>{o.repo}</Link>, you {o.reason === 'untested' ? 'approved the last' : 'retried the last'} {o.count} by hand: <strong>{o.text}</strong>?
+          On <Link className="underline" to={`/repos/${encodeURIComponent(o.repo)}`}>{o.repo}</Link>, {t.did(o.count)}.
         </span>
-        <Button variant="primary" className="!py-1 text-xs" onClick={() => reply.mutate('yes')} disabled={reply.isPending}>Yes, always on this repo</Button>
-        <Button className="!py-1 text-xs" onClick={() => reply.mutate('no')} disabled={reply.isPending} title="Asked again only after many more">No, keep asking me</Button>
+        <Button variant="primary" className="!py-1 text-xs" onClick={() => reply.mutate('yes')} disabled={reply.isPending} title={t.effect}>{t.yes}</Button>
+        <Button className="!py-1 text-xs" onClick={() => reply.mutate('no')} disabled={reply.isPending}>Keep asking me</Button>
       </div>
       <ErrorNote error={reply.error} />
     </li>
