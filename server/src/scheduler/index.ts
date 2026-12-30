@@ -11,7 +11,7 @@ import { applyFailedFixAnswers, releaseUntested } from '../standing/index.js'
 import { sweepUntil } from '../admission/until.js'
 import { recordLamps } from '../repos/lamps.js'
 import { watchLines, type LineCiSeen } from '../repos/lineci.js'
-import { parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
+import { liftStaleBlocks, parseJson, returnToAdmitted, type Probe } from '../findings/index.js'
 
 /**
  * One queue, served in order (Touchstone's model): foreground (what a person asked for, first in
@@ -337,6 +337,12 @@ export class Scheduler {
     } catch (err) {
       logEvent(this.app.db, { level: 'warn', code: 'FETCH_FAILED', repo: repo.key, message: (err as Error).message })
       return
+    }
+    // At every fetch, not only when the line moved: it may have moved while the failed fix was
+    // being written, before there was a block to lift. `sweepFixes` then starts the next fix.
+    const lifted = await liftStaleBlocks(this.app.db, repo.key, this.app.mirrors.gitDir(repo), head)
+    if (lifted.length) {
+      logEvent(this.app.db, { code: 'BLOCKS_LIFTED', repo: repo.key, message: `${lifted.length} blocked finding(s) can be fixed again: their file changed since the fix that failed`, detail: { findings: lifted.map((f) => f.id) } })
     }
     if (!repo.last_head) {
       this.app.db.prepare('UPDATE repos SET last_head = ? WHERE key = ?').run(head, repo.key)

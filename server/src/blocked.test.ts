@@ -14,10 +14,11 @@ import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { failProposal } from './delivery/index.js'
-import { decisionsOf, getFinding, reconcile } from './findings/index.js'
+import { decisionsOf, getFinding, liftStaleBlocks, reconcile } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo, type RepoRow } from './repos/registry.js'
 import { retryFix, runAuthor, type QueueRow } from './sessions/engine.js'
+import { Scheduler } from './scheduler/index.js'
 import { SessionRegistry } from './sessions/session.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'll-blocked-'))
@@ -70,7 +71,7 @@ function setup(port = 1) {
     for (const f of findingIds) db.prepare("UPDATE findings SET state = 'proposed', proposal_id = ? WHERE id = ?").run(id, f)
   }
   const alerts = (state: 'open' | 'resolved' = 'open') => listItems(db, { state }).filter((i) => i.ref_id === 'blocked.docs')
-  return { app, db, finding, proposal, alerts, repo: () => getRepo(db, 'f~r') as RepoRow }
+  return { app, db, g, origin, finding, proposal, alerts, repo: () => getRepo(db, 'f~r') as RepoRow }
 }
 
 describe('findings a failed fix blocked ask a person in Activity', () => {
@@ -203,5 +204,87 @@ describe('an author that changes nothing', () => {
     await reconcile(db, { repo: 'f~r', check: 'docs', revision: 1, cadenceDays: 7, roundId: 'r1', scope: 'full', sensitive: false, worktree: '', commit: '', recorded: [] })
     expect(getFinding(db, a)!.state).toBe('gone')
     expect(recoverBlockedAlerts(db)).toBe(1)
+  })
+})
+
+describe('a block ends when its file changes on the line', () => {
+  /** A finding on README.md, blocked by a fix written on the line's first commit. */
+  function blockedOnBase() {
+    const s = setup()
+    const base = s.g('rev-parse', 'HEAD')
+    const id = s.finding()
+    s.proposal('p1', [id])
+    s.db.prepare("UPDATE proposals SET base_sha = ? WHERE id = 'p1'").run(base)
+    failProposal(s.app, 'p1', 'validation: the change loses data')
+    s.db.prepare("UPDATE repos SET last_head = ? WHERE key = 'f~r'").run(base)
+    const commit = (file: string, text: string, message: string) => {
+      writeFileSync(join(s.origin, file), text)
+      s.g('add', '-A')
+      s.g('commit', '-qm', message)
+      return s.g('rev-parse', 'HEAD')
+    }
+    const poll = () => new Scheduler(s.app).pollOne(s.repo())
+    const events = (code: string) => s.db.prepare('SELECT message FROM events WHERE code = ?').all(code)
+    return { ...s, base, id, commit, poll, events }
+  }
+  const OWN = 'Fix it\n\nLamplighter-Round: r_x\nLamplighter-Check: bugs'
+
+  it("Lamplighter's own commit to the file lifts it, though it starts no round, and the alert closes", async () => {
+    const { app, db, id, commit, poll, events, alerts } = blockedOnBase()
+    const head = commit('README.md', '# fixed\n', OWN)
+    await poll()
+    expect(events('OWN_COMMITS')).toHaveLength(1)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM queue').get()).toEqual({ n: 0 })
+    expect(events('BLOCKS_LIFTED')).toHaveLength(1)
+    expect(getFinding(db, id)).toMatchObject({ state: 'admitted', blocked_input: null, failed_by: 'p1' })
+    expect(recoverBlockedAlerts(db)).toBe(1)
+    expect(alerts()).toEqual([])
+    // A fix written on the new version that fails blocks again, and stays blocked.
+    db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, state, delivery, finding_ids, created_at, updated_at) VALUES ('p2', 'f~r', 'docs', 'lamplighter/docs/y', ?, 'validating', 'push', ?, 'now', 'now')").run(head, JSON.stringify([id]))
+    db.prepare("UPDATE findings SET state = 'proposed', proposal_id = 'p2' WHERE id = ?").run(id)
+    failProposal(app, 'p2', 'validation: still wrong')
+    await poll()
+    expect(events('BLOCKS_LIFTED')).toHaveLength(1)
+    expect(getFinding(db, id)).toMatchObject({ failed_by: 'p2', blocked_input: getFinding(db, id)!.input_hash })
+  })
+
+  it('a change to another file does not', async () => {
+    const { db, id, commit, poll } = blockedOnBase()
+    commit('other.md', 'x\n', OWN)
+    await poll()
+    expect(getFinding(db, id)!.blocked_input).toBe('h')
+  })
+
+  it('a line that moved while the fix was being written lifts it at the next fetch', async () => {
+    const { db, id, commit, poll } = blockedOnBase()
+    // The head is already known: nothing moves at this fetch.
+    db.prepare("UPDATE repos SET last_head = ? WHERE key = 'f~r'").run(commit('README.md', '# moved\n', OWN))
+    await poll()
+    expect(getFinding(db, id)!.blocked_input).toBeNull()
+  })
+
+  it('a deleted file lifts it', async () => {
+    const { db, g, id, poll } = blockedOnBase()
+    g('rm', '-q', 'README.md')
+    g('commit', '-qm', OWN)
+    await poll()
+    expect(getFinding(db, id)!.blocked_input).toBeNull()
+  })
+
+  it('what a person rejected or reverted, a finding about no file, and an unknown commit stay blocked', async () => {
+    const { app, db, base, id, commit, repo } = blockedOnBase()
+    commit('README.md', '# changed\n', OWN)
+    const head = await app.mirrors.fetch(repo())
+    const lift = () => liftStaleBlocks(db, 'f~r', app.mirrors.gitDir(repo()), head)
+    for (const state of ['rejected', 'reverted', 'reported']) {
+      db.prepare("UPDATE proposals SET state = ? WHERE id = 'p1'").run(state)
+      expect(await lift()).toEqual([])
+    }
+    db.prepare("UPDATE proposals SET state = 'failed', base_sha = ? WHERE id = 'p1'").run('1'.repeat(40))
+    expect(await lift()).toEqual([])
+    db.prepare("UPDATE proposals SET base_sha = ? WHERE id = 'p1'").run(base)
+    db.prepare("UPDATE findings SET anchor = 'zod@3.25.76' WHERE id = ?").run(id)
+    expect(await lift()).toEqual([])
+    expect(getFinding(db, id)!.blocked_input).toBe('h')
   })
 })

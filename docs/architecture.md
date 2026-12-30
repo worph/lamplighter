@@ -104,6 +104,9 @@ These are the rules the design is built around. Code that breaks one is a bug ev
    closes by itself once nothing of the check is blocked. An author that changes nothing (most
    often: "already fixed", "no longer a dependency") still blocks, and queues a full round of the
    check at once: what that round no longer raises is gone, the rest waits on the alert.
+   Every fetch compares a failed fix's blocked files with the commit that fix was written on
+   (since 0.25.3), so Lamplighter's own commits, which start no round, lift a block too. A fix a
+   person rejected or reverted, or an overhaul reported, is not lifted this way.
 8. **Attention is a budget.** The scheduler may not open a PR, push a branch or raise an item past
    the attention caps, however much token budget is left.
 9. **MCP cannot decide.** The admin MCP reads, configures, requests and dismisses, and may reject

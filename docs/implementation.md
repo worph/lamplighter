@@ -102,7 +102,10 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    blocks nothing), and a person may retry a check's blocked findings (architecture invariant 7).
    Since 0.12.0 `failed_by` names the attempt: its error is shown on the finding and given to the
    next author, with a person's `guidance` note if they retried with one
-   (`POST /api/v1/findings/:id/retry`).
+   (`POST /api/v1/findings/:id/retry`). `liftStaleBlocks` (`findings/`), run by the scheduler
+   after each fetch, unblocks a failed fix's findings once their file differs from the attempt's
+   `base_sha`; if the code was fixed meanwhile, the next author changes nothing and the
+   confirming round clears them.
 6. **CI** (`delivery/index.ts` `startCi` / `pollCi`, architecture §7.3 step 4). If the change is
    sensitive, the repo is public (visibility re-read) and delivery is `pr` or `branch`, it is
    **held** first and nothing is pushed (since 0.12.0 a sensitive `push` goes on, neutrally named).

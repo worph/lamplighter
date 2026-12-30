@@ -465,3 +465,46 @@ export function unblockFindings(db: Db, repo: string, check: string): number {
     )
     .run(now(), repo, check).changes
 }
+
+/** The blob id of a file at a commit, or '' when that path is not there. Throws when git cannot tell (a missing commit). */
+async function blobAt(gitDir: string, commit: string, path: string): Promise<string> {
+  const line = (await git(['--literal-pathspecs', 'ls-tree', commit, '--', path], { gitDir })).split('\n')[0]!
+  return line.split(/\s+/)[2] ?? ''
+}
+
+/**
+ * Lift the blocks whose file has changed on the line since the attempt that failed (invariant 7).
+ * A round only refreshes what it raises again, so without this a block outlived its reason: the
+ * loop guard starts no round for Lamplighter's own commits, and a diff round may not raise the
+ * finding again. The comparison is with the commit the failed fix was written on, not with
+ * `input_hash`, which is as old as the last round that raised the finding.
+ *
+ * Only a failed attempt's block is lifted: one a person rejected or reverted, or an overhaul that
+ * became a report, is not tried again because a neighbouring line moved. A finding that is not
+ * about a file, or whose attempt's commit is gone, stays blocked. Returns the lifted findings.
+ */
+export async function liftStaleBlocks(db: Db, repo: string, gitDir: string, head: string): Promise<FindingRow[]> {
+  const blocked = db
+    .prepare(
+      `SELECT f.*, p.base_sha AS tried_on FROM findings f JOIN proposals p ON p.id = f.failed_by
+        WHERE f.repo_key = ? AND p.state = 'failed' AND f.state = 'admitted' AND f.proposal_id IS NULL
+          AND f.blocked_input IS NOT NULL AND f.blocked_input = f.input_hash`,
+    )
+    .all(repo) as (FindingRow & { tried_on: string })[]
+  const lift = db.prepare(`UPDATE findings SET blocked_input = NULL, input_hash = ?, updated_at = ? WHERE id = ? AND failed_by = ? AND ${BLOCKED_SQL}`)
+  const lifted: FindingRow[] = []
+  for (const f of blocked) {
+    // Without a trailing slash, or ls-tree lists what a folder holds instead of the folder.
+    const path = anchorPath(f.anchor).replace(/\/+$/, '')
+    if (!path || path.includes(':') || f.tried_on === head) continue
+    try {
+      const [tried, current] = [await blobAt(gitDir, f.tried_on, path), await blobAt(gitDir, head, path)]
+      if (tried === current) continue
+      // The hash a round at `head` would store for it (`inputHash`).
+      if (lift.run(current || sha(`anchor|${f.anchor}`), now(), f.id, f.failed_by).changes) lifted.push(f)
+    } catch {
+      /* git could not compare: the block stands, and a person may still retry it */
+    }
+  }
+  return lifted
+}
