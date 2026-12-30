@@ -66,8 +66,10 @@ export function diffStats(patch: string, truncated = false): DiffStats {
   return { files, lines, truncated }
 }
 
-/** How an `auto` proposal was judged to land, kept on the proposal (`landing`). */
+/** How a proposal was judged to land, kept on the proposal (`landing`). */
 export interface Landing {
+  /** The mode it was judged from, when that is not `auto`: a push that follows a person's note. */
+  from?: 'push'
   /** What the validator said; `none` when it gave no verdict. */
   verdict: 'push' | 'review' | 'report' | 'none'
   /** The mode it resolved to. */
@@ -101,11 +103,11 @@ export function landingOf(p: ProposalRow): Landing | undefined {
   return p.landing ? (JSON.parse(p.landing) as Landing) : undefined
 }
 
-/** One line for an Activity item: how `auto` decided, or nothing for a fixed mode. */
+/** One line for an Activity item: how the validator's judgement decided, or nothing for a fixed mode. */
 function landingNote(p: ProposalRow): string {
   const l = landingOf(p)
   if (!l) return ''
-  return `\nauto → ${l.delivery}: ${l.why}${l.capped ? ` (pushed only below the size cap: ${l.capped})` : ''}`
+  return `\n${l.from ?? 'auto'} → ${l.delivery}: ${l.why}${l.capped ? ` (pushed only below the size cap: ${l.capped})` : ''}`
 }
 
 /**
@@ -117,11 +119,29 @@ export function resolveLanding(app: App, id: string, verdict: { landing: 'push' 
   const repo = getRepo(app.db, p.repo_key)
   const patch = p.patch ?? ''
   const landing = judgeLanding(verdict, diffStats(patch, patch.length >= PATCH_MAX), forgeRow(app.db, repo.forge_id).kind)
-  app.db.prepare('UPDATE proposals SET delivery = ?, landing = ?, updated_at = ? WHERE id = ?').run(landing.delivery, JSON.stringify(landing), now(), id)
+  return recordLanding(app, p, landing)
+}
+
+/**
+ * The same for a `push` proposal that follows a person's note. The operator already chose push, so
+ * a push verdict changes nothing (no size cap); anything else, a missing verdict included, goes to
+ * review. Never a report: a person asked for this change.
+ */
+export function resolveNotedPush(app: App, id: string, verdict: { landing: 'push' | 'review' | 'report'; why: string } | undefined): Landing | undefined {
+  if (verdict?.landing === 'push') return undefined
+  const p = mustGet(app, id)
+  const patch = p.patch ?? ''
+  const kind = forgeRow(app.db, getRepo(app.db, p.repo_key).forge_id).kind
+  const landing = judgeLanding(verdict && { ...verdict, landing: 'review' }, diffStats(patch, patch.length >= PATCH_MAX), kind)
+  return recordLanding(app, p, { from: 'push', ...landing })
+}
+
+function recordLanding(app: App, p: ProposalRow, landing: Landing): Landing {
+  app.db.prepare('UPDATE proposals SET delivery = ?, landing = ?, updated_at = ? WHERE id = ?').run(landing.delivery, JSON.stringify(landing), now(), p.id)
   logEvent(app.db, {
-    code: 'LANDING_JUDGED', repo: repo.key,
-    message: `${p.check_kind} proposal: auto → ${landing.delivery} (${landing.verdict === 'none' ? 'no verdict' : `validator: ${landing.verdict}`}${landing.capped ? `; capped: ${landing.capped}` : ''})`,
-    detail: { proposal: id },
+    code: 'LANDING_JUDGED', repo: p.repo_key,
+    message: `${p.check_kind} proposal: ${landing.from ?? 'auto'} → ${landing.delivery} (${landing.verdict === 'none' ? 'no verdict' : `validator: ${landing.verdict}`}${landing.capped ? `; capped: ${landing.capped}` : ''})`,
+    detail: { proposal: p.id },
   })
   return landing
 }

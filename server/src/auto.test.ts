@@ -97,7 +97,7 @@ const judging = (landing: 'push' | 'review' | 'report', why: string) => (n: numb
   n === 0 ? call('judge_landing', { landing, why }) : call('finish', { summary: 'The change is correct.' })
 
 /** A bare-git repo, a docs finding and a validating proposal with delivery auto that edits README.md. */
-async function setup(model: ReturnType<typeof fakeValidator>) {
+async function setup(model: ReturnType<typeof fakeValidator>, opts: { delivery?: string; guidance?: string } = {}) {
   await new Promise<void>((r) => model.server.listen(0, '127.0.0.1', r))
   const port = (model.server.address() as { port: number }).port
   const origin = tmp()
@@ -129,6 +129,8 @@ async function setup(model: ReturnType<typeof fakeValidator>) {
   const patch = execFileSync('git', ['diff', base, head], { cwd: origin, encoding: 'utf8' })
   db.prepare("INSERT INTO findings (id, repo_key, check_kind, fingerprint, category, anchor, title, body, severity, state, input_hash, first_round, last_round, proposal_id, created_at, updated_at) VALUES ('f1', 'f~r', 'docs', 'fp1', 'stale', 'README.md', 't', '', 'minor', 'proposed', 'h', 'r0', 'r0', 'p1', 'now', 'now')").run()
   db.prepare("INSERT INTO proposals (id, repo_key, check_kind, branch, base_sha, head_sha, state, delivery, summary, patch, finding_ids, created_at, updated_at) VALUES ('p1', 'f~r', 'docs', 'lamplighter/docs/p1', ?, ?, 'validating', 'auto', 'docs: fix', ?, '[\"f1\"]', 'now', 'now')").run(base, head, patch)
+  if (opts.delivery) db.prepare('UPDATE proposals SET delivery = ?').run(opts.delivery)
+  if (opts.guidance) db.prepare('UPDATE findings SET guidance = ?').run(opts.guidance)
   return { app, db }
 }
 
@@ -136,10 +138,10 @@ async function setup(model: ReturnType<typeof fakeValidator>) {
 describe('delivery auto, end to end through validation', () => {
   const servers: Server[] = []
   afterAll(() => servers.forEach((s) => s.close()))
-  const start = async (script: Parameters<typeof fakeValidator>[0]) => {
+  const start = async (script: Parameters<typeof fakeValidator>[0], opts?: Parameters<typeof setup>[1]) => {
     const model = fakeValidator(script)
     servers.push(model.server)
-    const env = await setup(model)
+    const env = await setup(model, opts)
     await validate(env.app, getProposal(env.db, 'p1')!, 'test')
     return { ...env, model }
   }
@@ -192,5 +194,40 @@ describe('delivery auto, end to end through validation', () => {
     })
     expect(refusal).toMatch(/call judge_landing first/)
     expect(getProposal(db, 'p1')!.delivery).toBe('push')
+  })
+
+  const note = 'Fix the client so uploads resume, and word the README to match'
+
+  it("the validator sees a person's note, and what only the note allows goes to review, not to a push", async () => {
+    const { db, model } = await start(judging('review', 'it changes code, which only the note allows'), { delivery: 'push', guidance: note })
+    expect(model.prompts[0]).toMatch(/## What a person decided/)
+    expect(model.prompts[0]).toContain(`[f1] ${note}`)
+    const p = getProposal(db, 'p1')!
+    expect(p).toMatchObject({ state: 'ready', delivery: 'branch' })
+    expect(landingOf(p)).toMatchObject({ from: 'push', verdict: 'review' })
+    expect(listItems(db, { state: 'open' }).find((i) => i.ref_id === 'p1')!.body).toMatch(/push → branch: it changes code/)
+  })
+
+  it('a noted fix the check allows anyway stays a push', async () => {
+    const { db } = await start(judging('push', 'it only corrects the README'), { delivery: 'push', guidance: note })
+    const p = getProposal(db, 'p1')!
+    expect(p).toMatchObject({ state: 'ready', delivery: 'push' })
+    expect(landingOf(p)).toBeUndefined()
+  })
+
+  it('a noted fix judged an overhaul goes to review: a person asked for it', async () => {
+    const { db } = await start(judging('report', 'it rewrites the upload client'), { delivery: 'push', guidance: note })
+    expect(getProposal(db, 'p1')!).toMatchObject({ state: 'ready', delivery: 'branch' })
+  })
+
+  it('a push without a note is not judged, and a gentler delivery is left alone', async () => {
+    const finish = () => call('finish', { summary: 'The change is correct.' })
+    const plain = await start(finish, { delivery: 'push' })
+    expect(plain.model.prompts[0]).not.toMatch(/## (What a person decided|How it lands)/)
+    expect(getProposal(plain.db, 'p1')!).toMatchObject({ state: 'ready', delivery: 'push' })
+    const pr = await start(finish, { delivery: 'branch', guidance: note })
+    expect(pr.model.prompts[0]).toMatch(/## What a person decided/)
+    expect(pr.model.prompts[0]).not.toMatch(/## How it lands/)
+    expect(getProposal(pr.db, 'p1')!).toMatchObject({ state: 'ready', delivery: 'branch' })
   })
 })

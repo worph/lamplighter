@@ -166,11 +166,11 @@ function CiCard({ ci }: { ci: CiGate }) {
   )
 }
 
-/** Delivery auto: how the validator judged the fix should land, and the size cap when it applied. */
+/** Delivery auto, or a push that follows a person's note: how the validator judged the fix should land, and the size cap when it applied. */
 function LandingNote({ landing }: { landing: Landing }) {
   return (
     <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
-      <strong>Delivery auto → {landing.delivery}</strong>{landing.verdict === 'none' ? '' : ` (validator: ${landing.verdict})`}: {landing.why}
+      <strong>Delivery {landing.from ?? 'auto'} → {landing.delivery}</strong>{landing.verdict === 'none' ? '' : ` (validator: ${landing.verdict})`}: {landing.why}
       {landing.capped && <> Not pushed: {landing.capped}.</>}
       <span className="text-xs text-stone-500"> · {landing.stats.files} file(s), {landing.stats.lines} line(s) changed, lockfiles aside</span>
     </p>
@@ -215,7 +215,7 @@ export default function Proposal() {
           <Badge tone={stateTone(p.state)}>{p.state}</Badge>
           <Badge>{p.check_kind}</Badge>
           <Badge>delivery: {p.delivery}</Badge>
-          {p.landing && <Badge tone="blue">auto → {p.landing.delivery}</Badge>}
+          {p.landing && <Badge tone="blue">{p.landing.from ?? 'auto'} → {p.landing.delivery}</Badge>}
           {p.sensitive ? <Badge tone="red">sensitive</Badge> : null}
           <code>{p.branch}</code>
           <span><Sha sha={p.base_sha} />..<Sha sha={p.head_sha} /></span>

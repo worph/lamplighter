@@ -312,7 +312,7 @@ describe('a fix that did not land says why, and a person can retry it', () => {
     expect(f.guidance).toMatch(/Leave the Dockerfile alone/)
     const prompt = authorPrompt({ repo: repo(), check: app.checks.get('docs')!, worktree: tmp(), groupPolicy: '', findings: [f], lastAttempt: lastAttempts(app, [f]) })
     expect(prompt).toMatch(/did not land: failed: validation: the Dockerfile comment is now wrong/)
-    expect(prompt).toMatch(/A person's note for this attempt \(follow it\): Leave the Dockerfile alone/)
+    expect(prompt).toMatch(/A person's note for this attempt \(follow it: [^)]*\): Leave the Dockerfile alone/)
     // Not an admitted finding waiting for a fix: nothing to retry.
     const g = finding({ state: 'open' })
     expect(retryFinding(app.db, g)).toBe(false)

@@ -357,7 +357,9 @@ standards:
 - **Scope in every prompt**: the reviewer, the arbiter, the author and the validator each get
   invariant 14 in the words their role needs (`scopeBlock`): the arbiter declines what only an
   out-of-scope change would fix, and the validator rejects a change that adds or removes a
-  capability.
+  capability. Where a person decided how a finding is fixed (its `guidance`: an answer, §6.6, or a
+  retry note), that decision wins over the scope and the check's own rules for that finding, and
+  the validator is shown it like the author (§9.2 says how such a fix lands).
 
 ---
 
@@ -601,8 +603,8 @@ but nothing came back to them afterwards:
     call* list, answerable there. They are **not** inbox items, and they spend no attention
     (invariant 8, §11.1).
   - **What an answer does.** Picking an option **takes** the finding with that option as its
-    `guidance` (the column a retry note uses, §3 invariant 7), so the author is told what was
-    chosen. The other answers are *no* (dismiss, with the reason) or *something else* (take,
+    `guidance` (the column a retry note uses, §3 invariant 7), so the author and the validator are
+    told what was chosen. The other answers are *no* (dismiss, with the reason) or *something else* (take,
     with free text).
 
 **3. Ask a fleet question once.** The same `person` question on several repos is one question:
@@ -933,6 +935,11 @@ also judges how it lands, with `judge_landing` before `finish`:
   `AUTO_PUSH_MAX_FILES` (15) files, lockfiles not counted, becomes a review. The validator judges
   "simple to medium"; the cap makes sure a misjudgement never fast-forwards a large change. No
   verdict counts as a doubt, so a review. The why goes into the Activity item and the PR body.
+- **A `push` that follows a person's note** is judged too. The person's decision may allow what the
+  check does not (code under `docs`, a behaviour the README promised), and they chose what to do
+  without reading how it was done. `push` leaves the fix as it is, with no size cap, since the
+  operator already chose push; anything else, a missing verdict included, sends it to `pr`
+  (`branch` on bare git). It is never a report: a person asked for it.
 - **An overhaul** ends the proposal `reported`: nothing reaches the forge, its findings return to
   admitted and blocked until their input changes (so the same overhaul is not written again every
   round), and a `report` item in Activity carries it, linked to the proposal and its diff. A person
@@ -1001,7 +1008,7 @@ repository reaches the model only through the **workspace toolset** of one sessi
 | `write_file(path, content)`, `delete_file(path)` | fixing only | the only way code changes without a sandbox; with one, `run` can change files too |
 | `run(command, timeout_s?)` | review, fixing, validation, with the sandbox only | a shell command at the repository root (§10.1) |
 | `decide(finding_id, decision, rationale, precedents?, until?, duplicate_of?, lead?)` | arbiter only | one admission decision per candidate (§6.4, §6.6) |
-| `judge_landing(landing, why)` | validation of an `auto` delivery only | how the fix lands: `push`, `review` or `report` (§9.2) |
+| `judge_landing(landing, why)` | validation of an `auto` delivery, or of a `push` that follows a person's note | how the fix lands: `push`, `review` or `report` (§9.2) |
 | `finish(summary)` / `cannot(reason)` | all | end the session; a fix's summary becomes the commit and PR text |
 
 Paths are resolved inside the worktree and `.git` is refused (Touchstone's `checkRel`).

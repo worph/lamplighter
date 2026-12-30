@@ -21,7 +21,7 @@ import { isSandbox, openWorkspace, SandboxError, sandboxRuntime, type SessionWor
 import { mechanical, renderMechanical, renderScan, scanCheck } from '../sandbox/validate.js'
 import { installFixTools } from '../sandbox/workspace.js'
 import { LineMovedError } from '../repos/push.js'
-import { afterReady, awaitingCiRepair, ciFailureReason, ciOf, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, type ProposalRow } from '../delivery/index.js'
+import { afterReady, awaitingCiRepair, ciFailureReason, ciOf, failProposal, getProposal, IN_FLIGHT_SQL, PATCH_MAX, resolveLanding, resolveNotedPush, type ProposalRow } from '../delivery/index.js'
 import { recordUsage, type UsageKind } from '../usage/index.js'
 import { enqueueRound } from '../scheduler/index.js'
 
@@ -614,8 +614,8 @@ type Reject = (objections: string, fail: () => void) => void
 
 /**
  * The review, once the tests and the scanners pass: a fresh session, which did not write the
- * change, reviews it as a diff (for delivery auto, it also judges how it lands). What it records
- * is rejected; nothing recorded makes the proposal ready.
+ * change, reviews it as a diff (for delivery auto, or a push that follows a person's note, it also
+ * judges how it lands). What it records is rejected; nothing recorded makes the proposal ready.
  */
 async function confirmSession(
   app: App,
@@ -628,13 +628,16 @@ async function confirmSession(
   const worktree = (r.worktree = await app.mirrors.addWorktree(repo, roundId, p.head_sha!))
   const ws = (r.ws = await openWorkspace(app, { sessionId: roundId, worktree, head: p.head_sha! }))
   // Delivery auto: the validator, who did not write the change, also judges how it lands (§9.2).
+  // So it does for a push that follows a person's note, which may go past what the check allows.
   const auto = p.delivery === 'auto'
+  const noted = p.delivery === 'push' && addressed.some((f) => f.guidance)
+  const judges = auto || noted
   const session = (r.session = app.sessions.open({
     id: roundId, kind: 'confirm', repo, check: def, worktree, ws, base: p.base_sha, head: p.head_sha!, allowWrite: false,
-    ...(auto ? { landing: {} } : {}),
+    ...(judges ? { landing: {} } : {}),
     timeoutS: app.config.current.inference.timeout_s, runTimeoutS: app.config.current.sandbox.run_timeout_s,
   }))
-  const landingArgs = auto ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const) } : undefined
+  const landingArgs = judges ? { line: repo.line, review: forgeRow(app.db, repo.forge_id).kind === 'git' ? ('a branch' as const) : ('a pull request' as const), noted } : undefined
   const result = await drive(app, session, confirmPrompt({ repo, check: def, sandbox: sandboxInfo(ws), base: p.base_sha, head: p.head_sha!, addressed, landing: landingArgs, standards: standardsFor(app, repo) }), roundId)
   const remaining = session.findings
   const ok = remaining.length === 0 && session.done?.status !== 'cannot'
@@ -642,7 +645,7 @@ async function confirmSession(
   const validation = { ok, round: roundId, verdict, remaining, mechanical: tests, scan }
   app.db.prepare('UPDATE proposals SET validation = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(validation), now(), p.id)
   const judged = session.landing?.verdict
-  const landingReport = auto && ok ? `\n\n## Landing\n\n${judged ? `**${judged.landing}**: ${judged.why}` : 'No verdict: a person reviews it.'}` : ''
+  const landingReport = judges && ok ? `\n\n## Landing\n\n${judged ? `**${judged.landing}**: ${judged.why}` : 'No verdict: a person reviews it.'}` : ''
   endRound(app, roundId, {
     status: 'done',
     summary: ok ? 'validated' : `${remaining.length} problem(s) remain`,
@@ -650,6 +653,7 @@ async function confirmSession(
     usage: result.usage,
   })
   if (ok && auto) resolveLanding(app, p.id, judged)
+  else if (ok && noted) resolveNotedPush(app, p.id, judged)
   if (!ok) {
     const blockOnly = unfixedOnly(remaining, addressed)
     const fail = () => failProposal(app, p.id, `validation: ${remaining.map((f) => f.title).join('; ') || verdict}`, { blockOnly })

@@ -94,7 +94,9 @@ Apps/Lamplighter/     store listing for a Yundera box: backend + beaconify + App
    delivery `auto` (architecture §9.2) the validation session is also offered `judge_landing`
    (`finish` refuses an accepted change without it), and `resolveLanding` turns the verdict, under
    the size cap of `judgeLanding`, into the proposal's real `delivery`; `report` ends it `reported`
-   with a report item (`dismissReport` in `admission/` dismisses its findings). If validation still records anything once the repair turns are spent (or a repair makes no change), the proposal fails, and its findings return to admitted with
+   with a report item (`dismissReport` in `admission/` dismisses its findings). The session is shown a
+   person's `guidance` on the addressed findings (`decidedBlock`), and a `push` that follows one is
+   judged too: `resolveNotedPush` sends it to review unless the validator says push. If validation still records anything once the repair turns are spent (or a repair makes no change), the proposal fails, and its findings return to admitted with
    `blocked_input` set, so the same input is not tried again. Since 0.11.0 only what the attempt
    showed is blocked (a re-scan that still reports some findings blocks only those; a moved line
    blocks nothing), and a person may retry a check's blocked findings (architecture invariant 7).

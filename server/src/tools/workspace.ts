@@ -285,10 +285,10 @@ export const WORKSPACE_TOOLS = [
   def({
     name: 'judge_landing',
     description:
-      'Validator of an auto-delivered change only, before finish: how the change should land. push: a simple to medium fix with nothing for a person to decide. review: it makes a design decision, or you are unsure (a pull request). report: a big overhaul, not delivered (a person reads it).',
+      'Validator only, when the prompt asks how the change lands, before finish: how the change should land. push: a simple to medium fix with nothing for a person to decide. review: it makes a design decision, or you are unsure (a pull request). report: a big overhaul, not delivered (a person reads it).',
     schema: z.object({ landing: z.enum(LANDINGS), why: z.string().min(10).max(800) }),
     async run(s, { landing, why }) {
-      if (!s.landing) throw new ToolInputError('only the validator of an auto-delivered change judges how it lands')
+      if (!s.landing) throw new ToolInputError('this session does not judge how the change lands')
       s.landing.verdict = { landing, why }
       return `landing recorded: ${landing}`
     },

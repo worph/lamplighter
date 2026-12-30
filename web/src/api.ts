@@ -235,6 +235,7 @@ export interface Standards {
 
 /** Delivery auto: the validator's verdict, the mode it resolved to, and the size cap when it applied. */
 export interface Landing {
+  from?: 'push'
   verdict: 'push' | 'review' | 'report' | 'none'
   delivery: 'push' | 'pr' | 'branch' | 'report'
   why: string

@@ -220,11 +220,14 @@ export interface AuthorPromptArgs {
   standards?: Standards
 }
 
+/** As much of a person's note as a prompt carries: the author and the validator read the same text. */
+const NOTE_MAX = 1500
+
 /** What an earlier attempt and a person said about one finding, for the next author. */
 function attemptNotes(f: FindingRow, lastAttempt?: string): string {
   const notes: string[] = []
   if (lastAttempt) notes.push(`An earlier fix for this finding did not land: ${lastAttempt.slice(0, 600)}\nDo not repeat that mistake.`)
-  if (f.guidance) notes.push(`A person's note for this attempt (follow it): ${f.guidance.slice(0, 1500)}`)
+  if (f.guidance) notes.push(`A person's note for this attempt (follow it: as far as it goes, it wins over the check's rules, the scope and an earlier rejection): ${f.guidance.slice(0, NOTE_MAX)}`)
   return notes.length ? `\n\n${notes.join('\n\n')}` : ''
 }
 
@@ -287,9 +290,44 @@ export interface ConfirmPromptArgs {
   base: string
   head: string
   addressed: FindingRow[]
-  /** Delivery `auto`: the validator also judges how the change lands (§9.2). */
-  landing?: { line: string; review: 'a pull request' | 'a branch' }
+  /**
+   * The validator also judges how the change lands (§9.2): delivery `auto`, or (`noted`) delivery
+   * `push` of a change that follows a person's note.
+   */
+  landing?: { line: string; review: 'a pull request' | 'a branch'; noted?: boolean }
   standards?: Standards
+}
+
+/**
+ * A person's decision on a finding, for the validator. The author was told to follow it, so a
+ * validator that never saw it would reject exactly what the person chose (§7.3).
+ */
+function decidedBlock(addressed: FindingRow[]): string {
+  const noted = addressed.filter((f) => f.guidance)
+  if (!noted.length) return ''
+  return [
+    '## What a person decided',
+    '',
+    'A person answered how these findings are to be fixed, and the author was told to follow it:',
+    '',
+    ...noted.map((f) => `- [${f.id}] ${f.guidance!.slice(0, NOTE_MAX)}`),
+    '',
+    "For these findings the person's decision wins over the check's rules on what a fix may change and over the scope above, as far as it goes. A code change it asks for is not a reason to reject, even under a documentation check, nor is what that change needs to be safe (a guard, a test). Judge instead whether the change does what was decided, does it correctly, and adds nothing the decision does not call for. If it does not carry the decision out, record that with the finding's id as existing_id. Every other finding keeps the rules above.",
+  ].join('\n')
+}
+
+/** Delivery `push` with a person's note: does the change still land unread? */
+function notedLandingBlock(l: NonNullable<ConfirmPromptArgs['landing']>): string {
+  return [
+    '## How it lands',
+    '',
+    'This check pushes its fixes without review, but a person\'s decision shaped this one. If the change is correct, call judge_landing before finish, with one of:',
+    '',
+    `- **push**: the change is one this check and the scope allow without the person's decision. It is fast-forwarded onto ${l.line}.`,
+    `- **review**: only the decision allows it (it adds or changes behaviour, or touches code under a check that may not), or you are not sure. It goes to ${l.review}: the person chose what to do, but has not read how it was done.`,
+    '',
+    '`why` is one or two sentences a maintainer reads beside the change.',
+  ].join('\n')
 }
 
 /** Delivery `auto`: what the validator weighs when it judges how a correct change lands. */
@@ -320,6 +358,7 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
     '',
     scopeBlock('validator'),
     '',
+    decidedBlock(a.addressed),
     standardsBlock(a.standards, a.check.kind),
     sandboxBlock(a.sandbox, false),
     '',
@@ -331,7 +370,7 @@ export function confirmPrompt(a: ConfirmPromptArgs): string {
     a.landing
       ? '4. Record nothing when the change is correct; then call judge_landing (below). Then call finish with a short verdict.'
       : '4. Record nothing when the change is correct. Then call finish with a short verdict.',
-    ...(a.landing ? ['', landingBlock(a.landing)] : []),
+    ...(a.landing ? ['', a.landing.noted ? notedLandingBlock(a.landing) : landingBlock(a.landing)] : []),
   ].join('\n')
 }
 

@@ -36,11 +36,11 @@ export interface ArbiterBrief {
   checks?: Map<string, string[]>
 }
 
-/** How a fix should land, as the validator of a delivery-`auto` proposal judges it (§9.2). */
+/** How a fix should land, as its validator judges it (§9.2). */
 export const LANDINGS = ['push', 'review', 'report'] as const
 export type LandingVerdict = (typeof LANDINGS)[number]
 
-/** A validation session of a delivery-`auto` proposal: it also judges how the fix lands. */
+/** A validation session of a delivery-`auto` proposal, or of a push that follows a person's note: it also judges how the fix lands. */
 export interface LandingBrief {
   verdict?: { landing: LandingVerdict; why: string }
 }
@@ -60,7 +60,7 @@ export interface Session {
   check?: CheckDef
   /** Arbiter sessions only. */
   arbiter?: ArbiterBrief
-  /** Validation sessions of a delivery-`auto` proposal only. */
+  /** Validation sessions that also judge how the fix lands only. */
   landing?: LandingBrief
   /** The host worktree: commits, fingerprints and repo context are read from it, never by running its code. */
   worktree: string
