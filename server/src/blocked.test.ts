@@ -8,13 +8,14 @@ import Fastify from 'fastify'
 import { afterAll, describe, expect, it } from 'vitest'
 import { backfillBlockedAlerts, listItems, openCount, recoverBlockedAlerts } from './activity/index.js'
 import { personDecides } from './admission/index.js'
+import { heldFindings, metCondition } from './admission/until.js'
 import { registerApi } from './api/index.js'
 import { Checks } from './checks/index.js'
 import { configSchema } from './config/index.js'
 import type { App } from './context.js'
 import { openDb } from './db/index.js'
 import { failProposal } from './delivery/index.js'
-import { decisionsOf, getFinding, liftStaleBlocks, reconcile } from './findings/index.js'
+import { decide, decisionsOf, getFinding, liftStaleBlocks, reconcile } from './findings/index.js'
 import { Mirrors } from './repos/mirror.js'
 import { getRepo, type RepoRow } from './repos/registry.js'
 import { retryFix, runAuthor, type QueueRow } from './sessions/engine.js'
@@ -269,6 +270,21 @@ describe('a block ends when its file changes on the line', () => {
     g('commit', '-qm', OWN)
     await poll()
     expect(getFinding(db, id)!.blocked_input).toBeNull()
+  })
+
+  it('lifting it does not end a deferral that waits for its fix; a later fix turned down does', async () => {
+    const { app, db, id, finding, proposal, commit, poll } = blockedOnBase()
+    const waiting = finding({ state: 'open' })
+    decide(db, { id: waiting, decision: 'defer', by: 'arbiter', actor: 'arbiter', rationale: 'The two fixes would conflict.', until: { lands: [id] } })
+    const met = () => metCondition(app, heldFindings(app).find((h) => h.f.id === waiting)!)
+    expect(met()).toBeUndefined()
+    commit('README.md', '# changed\n', OWN)
+    await poll()
+    expect(getFinding(db, id)!.blocked_input).toBeNull()
+    expect(met()).toBeUndefined()
+    proposal('p2', [id])
+    failProposal(app, 'p2', 'validation: still wrong')
+    expect(met()).toBe(`What it waited for has ended (${id}).`)
   })
 
   it('what a person rejected or reverted, a finding about no file, and an unknown commit stay blocked', async () => {

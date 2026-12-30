@@ -491,7 +491,8 @@ export async function liftStaleBlocks(db: Db, repo: string, gitDir: string, head
           AND f.blocked_input IS NOT NULL AND f.blocked_input = f.input_hash`,
     )
     .all(repo) as (FindingRow & { tried_on: string })[]
-  const lift = db.prepare(`UPDATE findings SET blocked_input = NULL, input_hash = ?, updated_at = ? WHERE id = ? AND failed_by = ? AND ${BLOCKED_SQL}`)
+  // `updated_at` stays: `metCondition` reads a later one, with `failed_by` set, as a fix turned down since.
+  const lift = db.prepare(`UPDATE findings SET blocked_input = NULL, input_hash = ? WHERE id = ? AND failed_by = ? AND ${BLOCKED_SQL}`)
   const lifted: FindingRow[] = []
   for (const f of blocked) {
     // Without a trailing slash, or ls-tree lists what a folder holds instead of the folder.
@@ -501,7 +502,7 @@ export async function liftStaleBlocks(db: Db, repo: string, gitDir: string, head
       const [tried, current] = [await blobAt(gitDir, f.tried_on, path), await blobAt(gitDir, head, path)]
       if (tried === current) continue
       // The hash a round at `head` would store for it (`inputHash`).
-      if (lift.run(current || sha(`anchor|${f.anchor}`), now(), f.id, f.failed_by).changes) lifted.push(f)
+      if (lift.run(current || sha(`anchor|${f.anchor}`), f.id, f.failed_by).changes) lifted.push(f)
     } catch {
       /* git could not compare: the block stands, and a person may still retry it */
     }
