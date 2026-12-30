@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -43,6 +43,11 @@ describe('the scope (invariant 14) reaches every session', () => {
     expect(prompts.arbiter).toContain('out of scope: invariant 14')
     expect(prompts.author).toContain('change nothing for it')
     expect(prompts.validator).toContain('is not a fix')
+  })
+  it('asks for CI that reaches the branches Lamplighter pushes, not pull requests alone', () => {
+    expect(prompts.arbiter).toContain("Run CI on pull requests and on Lamplighter's branches?")
+    expect(prompts.arbiter).toContain('`lamplighter/**`')
+    expect(readFileSync(join(seed, 'checks', 'build.md'), 'utf8')).toContain('`lamplighter/**`')
   })
 })
 

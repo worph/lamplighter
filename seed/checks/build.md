@@ -58,9 +58,13 @@ When fixing, in the sandbox: build what you changed (`docker build` is not avail
 Dockerfile's steps in the sandbox where you can, and say which you could not), and run the tests.
 Removing a suppression means fixing what it hid, in the same change. Making CI stop ignoring a
 failure is only a fix if that step passes today: if it fails, leave the CI alone and describe the
-failure instead, so a person decides. Pin a download to its checksum; pin a base image to a tag
-plus its digest, and package versions, only under `pins_required`. Never add a suppression, and
+failure instead, so a person decides. CI you add for `missing-ci` runs on pushes to
+`lamplighter/**` branches as well as on pull requests: Lamplighter pushes a fix as a branch and
+reads its result without opening a pull request, so a `pull_request` trigger alone never tests it.
+It has read-only permissions, and publishes and deploys nothing. Pin a download to its checksum;
+pin a base image to a tag plus its digest, and package versions, only under `pins_required`. Never add a suppression, and
 never weaken a CI step, to make a finding go away.
 
 When validating: the scanners run again on the proposal; nothing new may appear. Check that a
-step the proposal makes blocking passes in the sandbox, and that no suppression was added.
+step the proposal makes blocking passes in the sandbox, that CI it adds runs on pushes to
+`lamplighter/**` and publishes nothing from them, and that no suppression was added.

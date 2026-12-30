@@ -974,7 +974,8 @@ An answer never spreads to another reason or repository. Questions (§6.6) are n
 - **CI ends the question for good**, so it is offered beside the button: *Set up CI here*, or *Run CI
   on Lamplighter's branches* when workflows exist but report nothing on them. It admits a `build`
   finding asking for a run on pushes to `lamplighter/**`; a `pull_request` trigger alone would not
-  do, since a fix delivered as a push is a branch with no pull request.
+  do, since a fix delivered as a push is a branch with no pull request. The arbiter's own question
+  about CI (§6.6) and the `build` check's fixes ask for the same.
 
 ---
 
